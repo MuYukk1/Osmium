@@ -2,12 +2,21 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using Osmium.Core.Models;
 
 namespace Osmium.Core.Network;
 
 internal static class LanNetwork
 {
     private const int MaxAddresses = 16;
+    private static volatile int _adapterPolicy;
+    private static volatile string _preferredAdapterId = string.Empty;
+
+    public static void ConfigureAdapterPreference(NetworkAdapterPolicy policy, string? preferredAdapterId)
+    {
+        _adapterPolicy = (int)policy;
+        _preferredAdapterId = preferredAdapterId?.Trim() ?? string.Empty;
+    }
 
     internal readonly record struct Interface(IPAddress Address, IPAddress Broadcast, uint Network, uint Mask, int Index)
     {
@@ -48,10 +57,19 @@ internal static class LanNetwork
         catch (NetworkInformationException) { return []; }
 
         var addresses = new List<Interface>();
+        var preferredAddresses = new List<Interface>();
+        var policy = (NetworkAdapterPolicy)_adapterPolicy;
+        string preferredId = _preferredAdapterId;
+        bool hasPref = policy != NetworkAdapterPolicy.Auto && !string.IsNullOrEmpty(preferredId);
+
         foreach (var adapter in adapters)
         {
             if (adapter.OperationalStatus != OperationalStatus.Up ||
                 adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                continue;
+
+            bool isPreferred = hasPref && string.Equals(adapter.Id, preferredId, StringComparison.OrdinalIgnoreCase);
+            if (hasPref && policy == NetworkAdapterPolicy.OnlySelected && !isPreferred)
                 continue;
 
             UnicastIPAddressInformationCollection unicast;
@@ -70,11 +88,21 @@ internal static class LanNetwork
                 uint mask = uint.MaxValue << (32 - entry.PrefixLength);
                 uint network = ToNumber(entry.Address) & mask;
                 var broadcast = entry.PrefixLength == 31 ? IPAddress.None : FromNumber(network | ~mask);
-                addresses.Add(new Interface(entry.Address, broadcast, network, mask, index));
-                if (addresses.Count == MaxAddresses) return addresses.ToArray();
+                var iface = new Interface(entry.Address, broadcast, network, mask, index);
+                if (isPreferred) preferredAddresses.Add(iface);
+                else addresses.Add(iface);
+                if (preferredAddresses.Count + addresses.Count == MaxAddresses) break;
             }
+            if (preferredAddresses.Count + addresses.Count >= MaxAddresses) break;
         }
 
+        if (preferredAddresses.Count > 0)
+        {
+            if (policy == NetworkAdapterPolicy.OnlySelected)
+                return preferredAddresses.ToArray();
+            preferredAddresses.AddRange(addresses);
+            return preferredAddresses.ToArray();
+        }
         return addresses.ToArray();
     }
 

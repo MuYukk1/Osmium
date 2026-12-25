@@ -250,10 +250,16 @@ public sealed class EngineService : IDisposable
             }
 
             _initialized = true;
+            try
+            {
+                NativeMethods.Osmium_SetDataDirectory(SettingsService.DataDirectory);
+            }
+            catch (EntryPointNotFoundException) { }
             _sleepPrevention = new WindowsSleepPrevention(sleepPreventionReason, Logging);
             SettingsService.KeepAwakeSaved += ApplyKeepAwakeSetting;
             ApplyKeepAwakeSetting(SettingsService.Settings.KeepAwake);
             ApplyAdvancedTuning();
+            ApplyNetworkPreferences();
             RefreshDisplays();
             RefreshGpus();
             _ = Task.Run(ProbeCapabilitiesSafe);
@@ -304,6 +310,27 @@ public sealed class EngineService : IDisposable
         catch (Exception ex)
         {
             Logging.Warn($"Failed to apply native advanced tuning: {ex.Message}");
+        }
+    }
+
+    public void ApplyNetworkPreferences()
+    {
+        var s = SettingsService.Settings;
+        int packetSize = s.PacketSize <= 0 ? 0 : Math.Clamp(s.PacketSize, 512, 1380);
+        int policy = (int)s.NetworkAdapterPolicy;
+        string? adapterId = string.IsNullOrWhiteSpace(s.PreferredNetworkAdapterId)
+            ? null
+            : s.PreferredNetworkAdapterId.Trim();
+        LanNetwork.ConfigureAdapterPreference(s.NetworkAdapterPolicy, adapterId);
+        if (!_initialized) return;
+        try
+        {
+            NativeMethods.Osmium_SetNetworkPreferences(packetSize, policy, adapterId);
+        }
+        catch (EntryPointNotFoundException) { }
+        catch (Exception ex)
+        {
+            Logging.Warn($"Failed to apply native network preferences: {ex.Message}");
         }
     }
 

@@ -107,6 +107,37 @@ public sealed partial class SettingsService
                 Settings.SettingsSchemaVersion = 3;
             }
 
+            if (Settings.SettingsSchemaVersion < 4)
+            {
+                if (Settings.PacketSize == 1240)
+                {
+                    Settings.PacketSize = 0;
+                }
+                Settings.RemoteSessionProfiles ??= new(StringComparer.Ordinal);
+                var migratedProfiles = new Dictionary<string, RemoteSessionProfile>(StringComparer.Ordinal);
+                foreach (var kv in Settings.RemoteSessionProfiles)
+                {
+                    if (kv.Value == null) continue;
+                    if (kv.Value.IsSparse)
+                    {
+                        if (kv.Value.HasAnyOverride()) migratedProfiles[kv.Key] = kv.Value;
+                        continue;
+                    }
+                    // Legacy profiles snapshotted every global setting on connect; keep only
+                    // explicit device-specific display/privacy state so global settings take effect.
+                    var sparse = new RemoteSessionProfile
+                    {
+                        IsSparse = true,
+                        DisplayIndex = kv.Value.DisplayIndex is >= 0 ? kv.Value.DisplayIndex : null,
+                        DisplayKey = string.IsNullOrEmpty(kv.Value.DisplayKey) ? null : kv.Value.DisplayKey,
+                        PrivacyScreen = kv.Value.PrivacyScreen == true ? true : null
+                    };
+                    if (sparse.HasAnyOverride()) migratedProfiles[kv.Key] = sparse;
+                }
+                Settings.RemoteSessionProfiles = migratedProfiles;
+                Settings.SettingsSchemaVersion = 4;
+            }
+
             NormalizeStreamPreferences();
 
             DeviceIdentity? loadedIdentity = TryLoadEncryptedIdentity(_identityPath, _isServiceHostMode);
@@ -152,12 +183,20 @@ public sealed partial class SettingsService
         foreach (var profile in Settings.RemoteSessionProfiles.Values)
         {
             if (profile == null) continue;
-            if (InvalidSize(profile.TargetWidth, profile.TargetHeight))
+            if (profile.TargetWidth.HasValue || profile.TargetHeight.HasValue)
             {
-                profile.TargetWidth = Settings.TargetWidth;
-                profile.TargetHeight = Settings.TargetHeight;
+                int w = profile.TargetWidth ?? 0;
+                int h = profile.TargetHeight ?? 0;
+                if (InvalidSize(w, h))
+                {
+                    profile.TargetWidth = null;
+                    profile.TargetHeight = null;
+                }
             }
             if (profile.Fps == legacyControllerFps) profile.Fps = OsmiumSettings.FollowHostFps;
+            if (profile.Fps == 0) profile.Fps = null;
+            if (profile.BitrateKbps is <= 0) profile.BitrateKbps = null;
+            if (profile.DisplayIndex is < 0) profile.DisplayIndex = null;
         }
     }
 
@@ -415,8 +454,30 @@ public sealed partial class SettingsService
         {
             string normalized = NormalizeSessionTargetId(targetDeviceId);
             if (string.IsNullOrEmpty(normalized)) return;
+            profile.IsSparse = true;
+            if (!profile.HasAnyOverride())
+            {
+                if (Settings.RemoteSessionProfiles.Remove(normalized))
+                {
+                    SaveSettings();
+                }
+                return;
+            }
             Settings.RemoteSessionProfiles[normalized] = profile;
             SaveSettings();
+        }
+    }
+
+    public void ClearSessionProfile(string targetDeviceId)
+    {
+        lock (_lock)
+        {
+            string normalized = NormalizeSessionTargetId(targetDeviceId);
+            if (string.IsNullOrEmpty(normalized)) return;
+            if (Settings.RemoteSessionProfiles.Remove(normalized))
+            {
+                SaveSettings();
+            }
         }
     }
 

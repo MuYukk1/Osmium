@@ -283,14 +283,14 @@ public sealed partial class RemoteSessionWindow
             !Enum.IsDefined((RemoteKeyboardMapping)value)) return;
         ReleaseSessionKeyboard();
         _keyboardMapping = (RemoteKeyboardMapping)value;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.KeyboardMapping = _keyboardMapping);
         UpdateKeyboardStatus();
     }
 
     private void VirtualKeyboardMenuItem_Click(object sender, RoutedEventArgs e)
     {
         _preferVirtualKeyboard = VirtualKeyboardMenuItem.IsChecked;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.PreferVirtualKeyboard = _preferVirtualKeyboard);
         UpdateKeyboardStatus();
     }
 

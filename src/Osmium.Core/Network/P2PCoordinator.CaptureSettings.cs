@@ -96,15 +96,16 @@ public sealed partial class P2PCoordinator
     {
         var settings = _settings.Settings;
         var profile = _settings.GetSessionProfile(target);
-        int fpsPreference = profile is { Fps: not 0 } ? profile.Fps : settings.Fps;
+        int fpsPreference = profile?.Fps is int pf && pf != 0 ? pf : settings.Fps;
         int fps = OsmiumSettings.ResolveStreamFps(fpsPreference);
         int targetWidth = profile?.TargetWidth ?? settings.TargetWidth;
         int targetHeight = profile?.TargetHeight ?? settings.TargetHeight;
         bool enableYuv444 = profile?.EnableYuv444 ?? settings.EnableYuv444;
-        int bitrateKbps = (profile?.AutoAdjustBitrate ?? settings.AutoAdjustBitrate)
+        bool autoBitrate = profile?.AutoAdjustBitrate ?? settings.AutoAdjustBitrate;
+        int bitrateKbps = autoBitrate
             ? Math.Min(OsmiumSettings.GetDefaultBitrateKbps(targetWidth, targetHeight, fps, enableYuv444),
                 settings.UnlockBitrate ? 500000 : 150000)
-            : profile?.BitrateKbps > 0 ? profile.BitrateKbps : settings.BitrateKbps;
+            : (profile?.BitrateKbps is int pb && pb > 0 ? pb : settings.BitrateKbps);
         string micId = profile?.LocalMicDeviceId ?? settings.PreferredLocalMicDeviceId;
         return new OsmiumClientConfig
         {

@@ -297,6 +297,19 @@
   <data name="Set_UdpPort" xml:space="preserve"><value>STUN端口覆盖</value></data>
   <data name="Set_UdpPortDesc" xml:space="preserve"><value>0为自动使用信令服务端下发的STUN端口</value></data>
   <data name="Set_Mtu" xml:space="preserve"><value>UDP分片大小</value></data>
+  <data name="Set_MtuDesc" xml:space="preserve"><value>默认自动探测路径 MTU（PLPMTUD），兼容虚拟网卡隧道并跑满物理内网吞吐</value></data>
+  <data name="Set_MtuAuto" xml:space="preserve"><value>自动探测（推荐）</value></data>
+  <data name="Set_AdapterPolicy" xml:space="preserve"><value>网络路径策略</value></data>
+  <data name="Set_AdapterPolicyDesc" xml:space="preserve"><value>默认按实测延迟自动择优；仅在需要优先或锁定指定网卡/虚拟局域网时手动更改</value></data>
+  <data name="Set_AdapterPolicyAuto" xml:space="preserve"><value>自动择优（最低延迟）</value></data>
+  <data name="Set_AdapterPolicyPrefer" xml:space="preserve"><value>优先使用指定网卡</value></data>
+  <data name="Set_AdapterPolicyOnly" xml:space="preserve"><value>仅使用指定网卡</value></data>
+  <data name="Set_PreferredAdapter" xml:space="preserve"><value>指定网络适配器</value></data>
+  <data name="Set_PreferredAdapterDesc" xml:space="preserve"><value>选择需要优先或锁定的物理网卡 / 虚拟网卡（如 EasyTier、UU、WireGuard）</value></data>
+  <data name="Set_PreferredAdapterNone" xml:space="preserve"><value>未指定</value></data>
+  <data name="Set_PreferredAdapterOffline" xml:space="preserve"><value>离线</value></data>
+  <data name="Session_ResetProfileToGlobal" xml:space="preserve"><value>恢复此设备为全局默认设置</value></data>
+  <data name="Session_ToastProfileResetToGlobal" xml:space="preserve"><value>已恢复此设备为全局默认设置</value></data>
   <data name="Set_EnableEncryption" xml:space="preserve"><value>加密传输</value></data>
   <data name="Set_EnableEncryptionDesc" xml:space="preserve"><value>支持强制加密的主服务会自动启用AES-256-GCM。其他主服务需双方设置一致。</value></data>
   <data name="Set_DisableEncryptionWarnTitle" xml:space="preserve"><value>关闭加密传输警告</value></data>

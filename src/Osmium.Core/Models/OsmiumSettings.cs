@@ -72,6 +72,13 @@ public enum RemoteConnectionMode
     RelayOnly = 3
 }
 
+public enum NetworkAdapterPolicy
+{
+    Auto = 0,
+    PreferSelected = 1,
+    OnlySelected = 2
+}
+
 public enum UiWindowDisplayMode
 {
     Windowed = 0,
@@ -161,113 +168,102 @@ public sealed class RecentSessionRecord
 
 public sealed class RemoteSessionProfile
 {
-    public int TargetWidth
-    {
-        get;
-        set;
-    }
-
-    public int TargetHeight
-    {
-        get;
-        set;
-    }
-
-    public int ScalePercent
-    {
-        get;
-        set;
-    } = 100;
-
-    public int Fps
-    {
-        get;
-        set;
-    }
-
-    public bool AutoAdjustBitrate
-    {
-        get;
-        set;
-    }
-
-    public int BitrateKbps
-    {
-        get;
-        set;
-    }
-
-    public bool EnableHdr
-    {
-        get;
-        set;
-    }
-
-    public bool EnableYuv444
-    {
-        get;
-        set;
-    }
-
-    public bool EnableVsync
-    {
-        get;
-        set;
-    }
+    public bool IsSparse { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public RemoteMouseMode? MouseMode
-    {
-        get;
-        set;
-    }
+    public int? TargetWidth { get; set; }
 
-    public RemoteKeyboardMapping KeyboardMapping { get; set; }
-    public bool PreferVirtualKeyboard { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TargetHeight { get; set; }
 
-    public bool VirtualSpeaker
-    {
-        get;
-        set;
-    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? ScalePercent { get; set; }
 
-    public bool VirtualMic
-    {
-        get;
-        set;
-    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Fps { get; set; }
 
-    public string LocalMicDeviceId
-    {
-        get;
-        set;
-    } = string.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AutoAdjustBitrate { get; set; }
 
-    public bool SharedClipboard
-    {
-        get;
-        set;
-    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BitrateKbps { get; set; }
 
-    public bool FileTransfer
-    {
-        get;
-        set;
-    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EnableHdr { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EnableYuv444 { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? EnableVsync { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteMouseMode? MouseMode { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteKeyboardMapping? KeyboardMapping { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PreferVirtualKeyboard { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? VirtualSpeaker { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? VirtualMic { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LocalMicDeviceId { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SharedClipboard { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? FileTransfer { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DisplayKey { get; set; }
 
-    public int DisplayIndex
-    {
-        get;
-        set;
-    } = -1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? DisplayIndex { get; set; }
 
-    public bool PrivacyScreen
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PrivacyScreen { get; set; }
+
+    public RemoteSessionProfile Clone() => new()
     {
-        get;
-        set;
-    }
+        IsSparse = true,
+        TargetWidth = TargetWidth,
+        TargetHeight = TargetHeight,
+        ScalePercent = ScalePercent,
+        Fps = Fps,
+        AutoAdjustBitrate = AutoAdjustBitrate,
+        BitrateKbps = BitrateKbps,
+        EnableHdr = EnableHdr,
+        EnableYuv444 = EnableYuv444,
+        EnableVsync = EnableVsync,
+        MouseMode = MouseMode,
+        KeyboardMapping = KeyboardMapping,
+        PreferVirtualKeyboard = PreferVirtualKeyboard,
+        VirtualSpeaker = VirtualSpeaker,
+        VirtualMic = VirtualMic,
+        LocalMicDeviceId = LocalMicDeviceId,
+        SharedClipboard = SharedClipboard,
+        FileTransfer = FileTransfer,
+        DisplayKey = DisplayKey,
+        DisplayIndex = DisplayIndex,
+        PrivacyScreen = PrivacyScreen
+    };
+
+    public bool HasAnyOverride() =>
+        TargetWidth.HasValue || TargetHeight.HasValue || ScalePercent.HasValue || Fps.HasValue ||
+        AutoAdjustBitrate.HasValue || BitrateKbps.HasValue || EnableHdr.HasValue ||
+        EnableYuv444.HasValue || EnableVsync.HasValue || MouseMode.HasValue ||
+        KeyboardMapping.HasValue || PreferVirtualKeyboard.HasValue ||
+        VirtualSpeaker.HasValue || VirtualMic.HasValue || LocalMicDeviceId != null ||
+        SharedClipboard.HasValue || FileTransfer.HasValue ||
+        !string.IsNullOrEmpty(DisplayKey) || (DisplayIndex.HasValue && DisplayIndex.Value >= 0) ||
+        PrivacyScreen.HasValue;
 }
 
 public readonly record struct RemoteOsdPosition(double X, double Y);
@@ -580,7 +576,19 @@ public sealed class OsmiumSettings
     {
         get;
         set;
-    } = 1240;
+    } = 0;
+
+    public NetworkAdapterPolicy NetworkAdapterPolicy
+    {
+        get;
+        set;
+    } = NetworkAdapterPolicy.Auto;
+
+    public string PreferredNetworkAdapterId
+    {
+        get;
+        set;
+    } = string.Empty;
 
     public StreamWindowMode WindowMode
     {

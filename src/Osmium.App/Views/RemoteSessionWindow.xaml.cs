@@ -270,6 +270,7 @@ public sealed partial class RemoteSessionWindow : Window
     private OsmiumMicState _micState;
     private string _selectedLocalMicId = string.Empty;
     private RemoteSessionProfile? _savedProfile;
+    private RemoteSessionProfile _profileOverrides = new() { IsSparse = true };
     private int _preferredBitrateKbps;
     private int _displayIndex = -1;
     private string? _displayKey;
@@ -342,14 +343,16 @@ public sealed partial class RemoteSessionWindow : Window
         _displayMode = InitialDisplayMode();
         InitializeOutputVolume();
         _savedProfile = App.Engine.SettingsService.GetSessionProfile(launchArgs.TargetDeviceId);
+        _profileOverrides = _savedProfile?.Clone() ?? new RemoteSessionProfile { IsSparse = true };
         if (_savedProfile is { } keyboardProfile)
         {
-            _keyboardMapping = Enum.IsDefined(keyboardProfile.KeyboardMapping)
-                ? keyboardProfile.KeyboardMapping : RemoteKeyboardMapping.Physical;
-            _preferVirtualKeyboard = keyboardProfile.PreferVirtualKeyboard;
+            if (keyboardProfile.KeyboardMapping is { } km && Enum.IsDefined(km))
+                _keyboardMapping = km;
+            if (keyboardProfile.PreferVirtualKeyboard is { } pvk)
+                _preferVirtualKeyboard = pvk;
         }
-        _hasSessionFpsOverride = _savedProfile is { Fps: not 0 };
-        _fpsPreference = _savedProfile is { Fps: not 0 } ? _savedProfile.Fps : s.Fps;
+        _hasSessionFpsOverride = _savedProfile?.Fps is int savedFps && savedFps != 0;
+        _fpsPreference = _hasSessionFpsOverride ? _savedProfile!.Fps!.Value : s.Fps;
         _currentFps = Math.Clamp(launchArgs.InitialConfig.Fps > 0 ? launchArgs.InitialConfig.Fps : 60,
             OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps);
         RefreshTargetMouseSamplingHz();
@@ -357,7 +360,7 @@ public sealed partial class RemoteSessionWindow : Window
         _requestedBitrateKbps = Math.Clamp(
             launchArgs.InitialConfig.BitrateKbps > 0 ? launchArgs.InitialConfig.BitrateKbps : 20000,
             500, GetSessionBitrateLimitKbps());
-        _preferredBitrateKbps = _savedProfile?.BitrateKbps > 0 ? _savedProfile.BitrateKbps : s.BitrateKbps;
+        _preferredBitrateKbps = _savedProfile?.BitrateKbps is > 0 ? _savedProfile.BitrateKbps.Value : s.BitrateKbps;
         _autoAdjustBitrate = _savedProfile?.AutoAdjustBitrate ?? s.AutoAdjustBitrate;
         _displayIndex = _savedProfile?.DisplayIndex ?? -1;
         _displayKey = _savedProfile?.DisplayKey;
@@ -674,6 +677,8 @@ public sealed partial class RemoteSessionWindow : Window
             OsdDetailCompactMenuItem.Text = LocalizationService.GetString("Session_OsdCompact");
             OsdDetailStandardMenuItem.Text = LocalizationService.GetString("Session_OsdStandard");
             OsdDetailDetailedMenuItem.Text = LocalizationService.GetString("Session_OsdDetailed");
+            ResetProfileMenuItem.Text = LocalizationService.GetString("Session_ResetProfileToGlobal");
+            ResetProfileMenuItem.Visibility = IsViewOnly ? Visibility.Collapsed : Visibility.Visible;
             ViewDebugInfoMenuItem.Text = LocalizationService.GetString("Session_ViewDebugInfo");
             CopyDebugInfoMenuItem.Text = LocalizationService.GetString("Session_CopyDebugInfo");
 
@@ -1072,32 +1077,81 @@ public sealed partial class RemoteSessionWindow : Window
         }
     }
 
+    private void UpdateSessionProfileOverride(Action<RemoteSessionProfile> mutate)
+    {
+        if (IsViewOnly || string.IsNullOrWhiteSpace(_launchArgs.TargetDeviceId)) return;
+        mutate(_profileOverrides);
+        SaveSessionProfile();
+    }
+
     private void SaveSessionProfile()
     {
         if (IsViewOnly || string.IsNullOrWhiteSpace(_launchArgs.TargetDeviceId)) return;
-        App.Engine.SettingsService.SaveSessionProfile(_launchArgs.TargetDeviceId, new RemoteSessionProfile
+        _savedProfile = _profileOverrides.HasAnyOverride() ? _profileOverrides.Clone() : null;
+        App.Engine.SettingsService.SaveSessionProfile(_launchArgs.TargetDeviceId, _profileOverrides.Clone());
+    }
+
+    private void ResetProfileMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (IsViewOnly || _isClosed || _remoteSessionEnded) return;
+        var s = App.Engine.SettingsService.Settings;
+        App.Engine.SettingsService.ClearSessionProfile(_launchArgs.TargetDeviceId);
+        _savedProfile = null;
+        _profileOverrides = new RemoteSessionProfile { IsSparse = true };
+
+        _isUpdatingUi = true;
+        try
         {
-            TargetWidth = _targetCustomWidth,
-            TargetHeight = _targetCustomHeight,
-            ScalePercent = _targetScalePercent,
-            Fps = _hasSessionFpsOverride ? _fpsPreference : 0,
-            AutoAdjustBitrate = _autoAdjustBitrate,
-            BitrateKbps = _preferredBitrateKbps,
-            EnableHdr = _enableHdr,
-            EnableYuv444 = _enableYuv444,
-            EnableVsync = _enableVsync,
-            MouseMode = (RemoteMouseMode)_mouseMode,
-            KeyboardMapping = _keyboardMapping,
-            PreferVirtualKeyboard = _preferVirtualKeyboard,
-            VirtualSpeaker = _virtualSpeakerEnabled,
-            VirtualMic = _micState == OsmiumMicState.Capturing,
-            LocalMicDeviceId = _selectedLocalMicId,
-            SharedClipboard = _sharedClipboardEnabled,
-            FileTransfer = _fileTransferEnabled,
-            DisplayIndex = _displayIndex,
-            DisplayKey = _displayKey,
-            PrivacyScreen = _privacyScreenWanted
-        });
+            _targetCustomWidth = s.TargetWidth;
+            _targetCustomHeight = s.TargetHeight;
+            _targetScalePercent = FollowsHostResolution ? 100 : Math.Clamp(s.ClientScalePercent, 25, 100);
+            _hasSessionFpsOverride = false;
+            _fpsPreference = s.Fps;
+            UpdateEffectiveFps();
+            _autoAdjustBitrate = s.AutoAdjustBitrate;
+            _preferredBitrateKbps = s.BitrateKbps;
+            _enableHdr = s.EnableHdr && _hostStatus.HostHdrEnabled;
+            _enableYuv444 = s.EnableYuv444;
+            _enableVsync = s.EnableVsync;
+            _mouseMode = (int)s.PreferredMouseMode;
+            _keyboardMapping = RemoteKeyboardMapping.Physical;
+            _preferVirtualKeyboard = false;
+            _virtualSpeakerEnabled = s.MuteHostSpeakers;
+            _selectedLocalMicId = s.PreferredLocalMicDeviceId ?? string.Empty;
+            _sharedClipboardEnabled = s.EnableSharedClipboard;
+            _fileTransferEnabled = s.EnableFileTransfer;
+            _displayIndex = -1;
+            _displayKey = null;
+            _privacyScreenWanted = false;
+
+            HdrMenuItem.IsChecked = _enableHdr;
+            Yuv444MenuItem.IsChecked = _enableYuv444;
+            VsyncMenuItem.IsChecked = _enableVsync;
+            VirtualSpeakerMenuItem.IsChecked = _virtualSpeakerEnabled;
+            SharedClipboardMenuItem.IsChecked = _sharedClipboardEnabled;
+            ClipboardStatus.SetSyncEnabled(_sharedClipboardEnabled, _auxChannel?.HostAllowsClipboard);
+            FileTransferMenuItem.IsChecked = _fileTransferEnabled;
+            UpdateMouseModeStatusLabel();
+            UpdateKeyboardStatus();
+            PopulateFpsMenu();
+            RebuildScaleOptions(_lastScaleNativeW, _lastScaleNativeH);
+            UpdateTransferStatusHintUi();
+        }
+        finally
+        {
+            _isUpdatingUi = false;
+        }
+
+        if (_clientHandle != IntPtr.Zero)
+        {
+            SendUpdatedVideoParams();
+            NativeMethods.Osmium_ClientSetVsync(_clientHandle, _enableVsync ? 1 : 0);
+            NativeMethods.Osmium_ClientSetMouseMode(_clientHandle, _mouseMode, _mouseMode != 1 ? 1 : 0);
+            RequestVirtualAudio();
+        }
+        SendAuxFeatureConfig();
+        Volatile.Read(ref _clipboardSync)?.Check(refresh: true, refreshFiles: true);
+        ShowTopToast(LocalizationService.GetString("Session_ToastProfileResetToGlobal"));
     }
 
     private void SyncHdrAvailabilityFromHostStatus(bool hostHdrEnabled)

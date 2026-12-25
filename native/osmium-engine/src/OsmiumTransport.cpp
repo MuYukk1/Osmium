@@ -606,11 +606,22 @@ namespace osmium
         std::vector<CandidateEndpoint> virtLan4;
         m_LocalLanIps.clear();
         m_LocalPublicIps.clear();
+        m_SelectedAdapterSubnets.clear();
         m_IPv6OnLinkNetworks.clear();
         m_HasPublicV6 = false;
         CloseExtraV6Sockets();
         uint32_t primaryLanIpHost = 0;
         uint32_t primaryGatewayIpHost = 0;
+
+        const auto& netPrefs = GetNetworkPreferences();
+        const int32_t adapterPolicy = netPrefs.adapterPolicy.load(std::memory_order_relaxed);
+        const std::string preferredAdapterId = netPrefs.GetPreferredAdapterId();
+        const bool hasAdapterFilter = (adapterPolicy != 0) && !preferredAdapterId.empty();
+        m_SelectedAdapterPolicy = hasAdapterFilter ? adapterPolicy : 0;
+        m_SelectedAdapterMatched = false;
+        m_SelectedAdapterIsVirtual = false;
+        DWORD selectedIfIndex = 0;
+        bool selectedHasPublicIpv4 = false;
 
         auto appendUnique = [](std::vector<CandidateEndpoint>& dst, const CandidateEndpoint& ep)
         {
@@ -646,8 +657,21 @@ namespace osmium
                 if (cur->OperStatus != IfOperStatusUp) continue;
                 if (cur->IfType == IF_TYPE_SOFTWARE_LOOPBACK) continue;
                 if (IsWindowsLocalProxyAdapter(cur)) continue;
+                const bool isSelectedAdapter = hasAdapterFilter && cur->AdapterName != nullptr &&
+                    _stricmp(cur->AdapterName, preferredAdapterId.c_str()) == 0;
+                if (hasAdapterFilter && adapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
+                    !isSelectedAdapter)
+                {
+                    continue;
+                }
                 const bool isVirtualMesh = IsWindowsVirtualMeshAdapter(cur);
                 const bool isHypervisor = !isVirtualMesh && IsWindowsHypervisorAdapter(cur);
+                if (isSelectedAdapter)
+                {
+                    m_SelectedAdapterMatched = true;
+                    m_SelectedAdapterIsVirtual = isVirtualMesh;
+                    selectedIfIndex = cur->IfIndex;
+                }
                 if (ipv6Routes && !isVirtualMesh && !isHypervisor)
                 {
                     for (ULONG i = 0; i < ipv6Routes->NumEntries; ++i)
@@ -686,6 +710,20 @@ namespace osmium
                     {
                         auto* sa = reinterpret_cast<sockaddr_in*>(ua->Address.lpSockaddr);
                         uint32_t ipHost = ntohl(sa->sin_addr.s_addr);
+                        if (isSelectedAdapter)
+                        {
+                            const uint8_t prefixLen = ua->OnLinkPrefixLength;
+                            const uint32_t mask = (prefixLen == 0) ? 0U
+                                : (prefixLen >= 32 ? 0xFFFFFFFFU : (~0U << (32U - prefixLen)));
+                            if (mask != 0)
+                            {
+                                m_SelectedAdapterSubnets.emplace_back(ipHost & mask, mask);
+                            }
+                            if (natpunch::ClassifyIPv4(ipHost) == natpunch::IPv4Class::Public)
+                            {
+                                selectedHasPublicIpv4 = true;
+                            }
+                        }
                         const char* candType = nullptr;
                         int candTier = 0;
                         if (!natpunch::ClassifyLocalIPv4Candidate(ipHost, isVirtualMesh, candType, candTier)) continue;
@@ -829,9 +867,24 @@ namespace osmium
         }
 
 
+        const bool onlySelectedActive =
+            m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
+            m_SelectedAdapterMatched;
+        if (onlySelectedActive && selectedIfIndex > 0 && m_Sock4 != INVALID_SOCKET)
+        {
+            const DWORD ifIdxNet = htonl(selectedIfIndex);
+            setsockopt(m_Sock4, IPPROTO_IP, IP_UNICAST_IF,
+                       reinterpret_cast<const char*>(&ifIdxNet), sizeof(ifIdxNet));
+            OSM_LOG_INFO("Network adapter policy=OnlySelected (%s): bound IPv4 egress to ifIndex=%lu (virtual=%d)",
+                         preferredAdapterId.c_str(), static_cast<unsigned long>(selectedIfIndex),
+                         m_SelectedAdapterIsVirtual ? 1 : 0);
+        }
+        const bool allowPublicProbe = probePublic &&
+            (!onlySelectedActive || (!m_SelectedAdapterIsVirtual && selectedHasPublicIpv4));
+
         portmap::PortMapResult upnpResult;
         std::thread upnpThread;
-        if (!m_BackgroundProbe && probePublic && primaryLanIpHost != 0 && m_LocalPort4 > 0)
+        if (!m_BackgroundProbe && allowPublicProbe && primaryLanIpHost != 0 && m_LocalPort4 > 0)
         {
             const uint16_t localP4 = m_LocalPort4;
             upnpThread = std::thread([&upnpResult, primaryLanIpHost, primaryGatewayIpHost, localP4]()
@@ -841,7 +894,7 @@ namespace osmium
         }
 
         std::vector<CandidateEndpoint> stunCandidates;
-        if (probePublic) ProbeStun(stunHost, stunPort, stunCandidates);
+        if (allowPublicProbe) ProbeStun(stunHost, stunPort, stunCandidates);
         if (upnpThread.joinable()) upnpThread.join();
 
         if (upnpResult.mapped && upnpResult.externalPort > 0)
@@ -1518,6 +1571,17 @@ namespace osmium
         return natpunch::IsIPv6OnLink(m_IPv6OnLinkNetworks, addr6->sin6_addr.u.Byte);
     }
 
+    bool OsmiumTransport::MatchesSelectedAdapterSubnet(const sockaddr_storage& addr) const
+    {
+        if (addr.ss_family != AF_INET || m_SelectedAdapterSubnets.empty()) return false;
+        const uint32_t ipHost = ntohl(reinterpret_cast<const sockaddr_in*>(&addr)->sin_addr.s_addr);
+        for (const auto& [net, mask] : m_SelectedAdapterSubnets)
+        {
+            if ((ipHost & mask) == net) return true;
+        }
+        return false;
+    }
+
     bool OsmiumTransport::ConnectPeer(
         const uint8_t sessionToken[16],
         proto::PeerRole localRole,
@@ -1549,6 +1613,30 @@ namespace osmium
             peerCandidates.erase(std::remove_if(peerCandidates.begin(), peerCandidates.end(),
                 [excludedRoute](const auto& c) { return RouteFromTier(c.tier) == excludedRoute; }), peerCandidates.end());
             if (peerCandidates.empty()) return false;
+        }
+        if (m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
+            m_SelectedAdapterMatched && !peerCandidates.empty())
+        {
+            std::vector<CandidateEndpoint> filtered;
+            for (const auto& c : peerCandidates)
+            {
+                if (MatchesSelectedAdapterSubnet(c.addr) ||
+                    (m_SelectedAdapterIsVirtual && (c.type == "vpn4" || c.type == "vpn6")))
+                {
+                    filtered.push_back(c);
+                }
+            }
+            if (!filtered.empty())
+            {
+                OSM_LOG_INFO("Network adapter policy=OnlySelected: filtered peer candidates %zu -> %zu",
+                             peerCandidates.size(), filtered.size());
+                peerCandidates = std::move(filtered);
+            }
+            else if (m_SelectedAdapterIsVirtual)
+            {
+                OSM_LOG_WARN("Network adapter policy=OnlySelected (virtual): peer has no matching virtual-mesh candidates");
+                return false;
+            }
         }
         const size_t onLinkIPv6Count = std::erase_if(peerCandidates, [this](const CandidateEndpoint& candidate)
         {
@@ -1867,9 +1955,38 @@ namespace osmium
         bool planSocketsOpened = false;
         bool unknownNeighborSent = false;
         int bestTier = 99;
+        uint64_t bestEstRttMs = UINT64_MAX;
+        bool bestIsPreferred = false;
+        uint64_t firstNonLanSendMs = 0;
         sockaddr_storage bestPeer{};
         int bestPeerLen = 0;
         SOCKET bestSock = INVALID_SOCKET;
+
+        const bool preferSelectedAdapter =
+            m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::PreferSelected) &&
+            m_SelectedAdapterMatched;
+        auto isPreferredPath = [&](const sockaddr_storage& ep, int tier) -> bool
+        {
+            if (!preferSelectedAdapter) return false;
+            if (MatchesSelectedAdapterSubnet(ep)) return true;
+            return m_SelectedAdapterIsVirtual && tier == 4;
+        };
+        auto isBetterPath = [&](int candTier, uint64_t candRttMs, bool candPreferred,
+                                int curTier, uint64_t curRttMs, bool curPreferred) -> bool
+        {
+            if (curTier >= 99) return true;
+            if (likelySameLan && (candTier == 1) != (curTier == 1))
+                return candTier == 1;
+            if (preferSelectedAdapter && candPreferred != curPreferred)
+            {
+                if (candPreferred && candRttMs <= curRttMs + 150ULL) return true;
+                if (curPreferred && curRttMs <= candRttMs + 150ULL) return false;
+            }
+            // Equal RTT-based racing across all non-LAN paths (pub6, pub4/srflx, vpn4, vpn6).
+            if (candRttMs + 15ULL < curRttMs) return true;
+            if (curRttMs + 15ULL < candRttMs) return false;
+            return candTier < curTier;
+        };
         size_t nextBackgroundCandidate = 0;
         uint64_t lastSprayMs = 0;
         natpunch::PredictedPortProbes initialPortProbes;
@@ -1952,12 +2069,20 @@ namespace osmium
                 {
                     const auto& cand = peerCandidates[(nextBackgroundCandidate + i) % peerCandidates.size()];
                     if (cand.tier > 1 && elapsed < tStartNonLan) continue;
+                    if (cand.tier > 1 && firstNonLanSendMs == 0) firstNonLanSendMs = now;
                     if (cand.tier == 2 && m_Sock6 == INVALID_SOCKET) continue;
                     if (predictingPorts && cand.tier == 3 && cand.type != "pub4" && cand.addr.ss_family == AF_INET &&
                         reinterpret_cast<const sockaddr_in*>(&cand.addr)->sin_addr.s_addr == peerPublicIp) continue;
 
-                    if (receivedAck && cand.tier > bestTier) continue;
-                    if (localNominated && cand.tier == bestTier) continue;
+                    if (localNominated)
+                    {
+                        if (cand.tier > bestTier) continue;
+                        if (cand.tier == bestTier) continue;
+                    }
+                    else if (receivedAck && bestTier == 1 && likelySameLan && cand.tier > 1)
+                    {
+                        continue;
+                    }
 
                     if (cand.addr.ss_family == AF_INET6)
                     {
@@ -2401,9 +2526,20 @@ namespace osmium
                             if (!replyNom && (type == proto::WireMsgType::Punch || !isController))
                                 RawSendTo(rs, from, fromLen, punchAckPkt, sizeof(punchAckPkt));
 
-                            if (!receivedPunch || (!receivedAck && tier < bestTier))
+                            const uint64_t candEstRttMs = (tier == 1)
+                                ? (rxNow - tStart)
+                                : ((firstNonLanSendMs > 0 && rxNow >= firstNonLanSendMs)
+                                       ? (rxNow - firstNonLanSendMs)
+                                       : (rxNow - tStart));
+                            const bool candPreferred = isPreferredPath(from, tier);
+
+                            if (!receivedPunch ||
+                                (!receivedAck && isBetterPath(tier, candEstRttMs, candPreferred,
+                                                              bestTier, bestEstRttMs, bestIsPreferred)))
                             {
                                 bestTier = tier;
+                                bestEstRttMs = candEstRttMs;
+                                bestIsPreferred = candPreferred;
                                 bestPeer = from;
                                 bestPeerLen = fromLen;
                                 bestSock = rs;
@@ -2412,36 +2548,42 @@ namespace osmium
 
                             if (type == proto::WireMsgType::PunchAck)
                             {
-                                const bool upgraded = receivedAck && (tier < bestTier);
+                                const bool sameBest = receivedAck && rs == bestSock && IsSameAddr(from, bestPeer);
+                                const bool upgraded = receivedAck && !sameBest && !localNominated &&
+                                    isBetterPath(tier, candEstRttMs, candPreferred,
+                                                 bestTier, bestEstRttMs, bestIsPreferred);
                                 if (!receivedAck || upgraded)
                                 {
                                     receivedAck = true;
                                     bestTier = tier;
+                                    bestEstRttMs = candEstRttMs;
+                                    bestIsPreferred = candPreferred;
                                     bestPeer = from;
                                     bestPeerLen = fromLen;
                                     bestSock = rs;
-                                    if (localNominated && upgraded)
-                                    {
-                                        localNominated = false;
-                                        ackGraceDeadline = 0;
-                                    }
                                 }
 
                                 if (isController)
                                 {
                                     const uint64_t rxElapsed = rxNow - tStart;
                                     const bool waitForLan = (bestTier > 1) && likelySameLan && rxElapsed < 260ULL;
-                                    const bool waitForV6 = (bestTier > 2) && !likelySameLan &&
-                                        hasTier2 && m_HasPublicV6 && rxElapsed < 180ULL;
-                                    if (!waitForLan && !waitForV6)
+                                    const bool fastWinner = (bestTier == 1) ||
+                                        (bestEstRttMs <= 20ULL && !preferSelectedAdapter) ||
+                                        (preferSelectedAdapter && bestIsPreferred);
+                                    const bool waitForRttRace = !fastWinner && !waitForLan &&
+                                        peerCandidates.size() > 1 && rxElapsed < 360ULL;
+                                    if (!waitForLan && !waitForRttRace)
                                     {
+                                        OSM_LOG_INFO("Direct punch nominating %s (tier=%d, estRtt=%llums, preferred=%d)",
+                                                     SockAddrToString(bestPeer).c_str(), bestTier, bestEstRttMs,
+                                                     bestIsPreferred ? 1 : 0);
                                         beginNomination(rxNow);
                                     }
                                     else if (upgradeWaitDeadline == 0)
                                     {
                                         upgradeWaitDeadline = waitForLan
                                                                   ? (std::min)(tStart + 300ULL, rxNow + 150ULL)
-                                                                  : (std::min)(tStart + 220ULL, rxNow + 100ULL);
+                                                                  : (std::min)(tStart + 450ULL, rxNow + 120ULL);
                                     }
                                 }
                                 else
@@ -3753,6 +3895,106 @@ namespace osmium
             }
             if (!RawSendTo(sendSock, peer, peerLen, wireBuf, wireLen)) return false;
         }
+        m_UdpTxDatagrams.fetch_add(1, std::memory_order_relaxed);
+        m_UdpTxBytes.fetch_add(wireLen, std::memory_order_relaxed);
+        m_LastDirectTxMs.store(NowMillis(), std::memory_order_relaxed);
+        return true;
+    }
+
+    bool OsmiumTransport::SendEncryptedDontFragment(
+        proto::AppPacketType pktType,
+        const void* payload,
+        size_t payloadLen,
+        bool* outTooBig)
+    {
+        if (outTooBig) *outTooBig = false;
+        if (!payload || payloadLen < sizeof(proto::AppPacketHeader)) return false;
+        if (m_RelayMode.load(std::memory_order_acquire)) return false;
+        const SOCKET sendSock = m_ActiveSock.load(std::memory_order_acquire);
+        if (!m_Connected.load(std::memory_order_acquire) || m_Closed.load(std::memory_order_acquire) ||
+            sendSock == INVALID_SOCKET)
+        {
+            return false;
+        }
+
+        std::vector<uint8_t> plain(payloadLen);
+        std::vector<uint8_t> wire(sizeof(proto::EncryptedFrameHeader) + payloadLen);
+        memcpy(plain.data(), payload, payloadLen);
+        reinterpret_cast<proto::AppPacketHeader*>(plain.data())->type = static_cast<uint8_t>(pktType);
+
+        size_t wireLen = 0;
+        bool ok = false;
+        sockaddr_storage peer{};
+        int peerLen = 0;
+        {
+            std::lock_guard<std::mutex> pl(m_PeerAddrMutex);
+            peer = m_PeerDirectAddr;
+            peerLen = m_PeerDirectAddrLen;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(m_SendMutex);
+            const bool useEncryption = m_EncryptionEnabled.load(std::memory_order_acquire);
+            if ((useEncryption && !m_EncKey) || m_Closed.load(std::memory_order_acquire))
+                return false;
+            ok = useEncryption
+                     ? EncryptFrameWithEncKey(plain.data(), payloadLen, wire.data(), wireLen)
+                     : FramePlaintext(plain.data(), payloadLen, wire.data(), wireLen);
+            if (!ok) return false;
+
+            const bool isIpv6 = (peer.ss_family == AF_INET6);
+            DWORD dfOn = 1;
+            DWORD dfOff = 0;
+            bool dfToggled = false;
+            if (!isIpv6)
+            {
+                dfToggled = (setsockopt(sendSock, IPPROTO_IP, IP_DONTFRAGMENT,
+                                        reinterpret_cast<const char*>(&dfOn), sizeof(dfOn)) == 0);
+            }
+#ifdef IPV6_DONTFRAG
+            else
+            {
+                dfToggled = (setsockopt(sendSock, IPPROTO_IPV6, IPV6_DONTFRAG,
+                                        reinterpret_cast<const char*>(&dfOn), sizeof(dfOn)) == 0);
+            }
+#endif
+
+            const char* ptr = reinterpret_cast<const char*>(wire.data());
+            const int iLen = static_cast<int>(wireLen);
+            int sent = SOCKET_ERROR;
+            if (m_UdpConnected.load(std::memory_order_acquire))
+            {
+                sent = send(sendSock, ptr, iLen, 0);
+            }
+            else if (peerLen > 0)
+            {
+                sent = sendto(sendSock, ptr, iLen, 0, reinterpret_cast<const sockaddr*>(&peer), peerLen);
+            }
+            const int err = (sent == SOCKET_ERROR) ? WSAGetLastError() : 0;
+
+            if (dfToggled)
+            {
+                if (!isIpv6)
+                {
+                    setsockopt(sendSock, IPPROTO_IP, IP_DONTFRAGMENT,
+                               reinterpret_cast<const char*>(&dfOff), sizeof(dfOff));
+                }
+#ifdef IPV6_DONTFRAG
+                else
+                {
+                    setsockopt(sendSock, IPPROTO_IPV6, IPV6_DONTFRAG,
+                               reinterpret_cast<const char*>(&dfOff), sizeof(dfOff));
+                }
+#endif
+            }
+
+            if (sent != iLen)
+            {
+                if (err == WSAEMSGSIZE && outTooBig) *outTooBig = true;
+                return false;
+            }
+        }
+
         m_UdpTxDatagrams.fetch_add(1, std::memory_order_relaxed);
         m_UdpTxBytes.fetch_add(wireLen, std::memory_order_relaxed);
         m_LastDirectTxMs.store(NowMillis(), std::memory_order_relaxed);

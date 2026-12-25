@@ -1,4 +1,6 @@
 #include "HostVideoEncoder.h"
+#include "AdvancedTuning.h"
+#include "EncoderGuard.h"
 #include "GpuAdapterHelper.h"
 #include "WanVideoPolicy.h"
 
@@ -507,6 +509,12 @@ namespace osmium
         m_Yuv444Active = false;
         m_IsNvenc = false;
         m_RuntimeBitrate = false;
+        if (m_CrashGuardArmed)
+        {
+            video::EncoderCrashGuard::Instance().Disarm();
+            m_CrashGuardArmed = false;
+        }
+        m_HealthyEncodedFrames = 0;
         m_PendingForcedPts = -1;
         m_ForcedIdrMissCount = 0;
         m_ConsecutiveForcedIdrMisses = 0;
@@ -754,6 +762,15 @@ namespace osmium
 
         if (encoderPreference != 2)
         {
+            const std::string dataDir = GetNetworkPreferences().GetDataDirectory();
+            auto& crashGuard = video::EncoderCrashGuard::Instance();
+            crashGuard.EnsureInitialized(dataDir);
+            if (const std::string crashSummary = crashGuard.ConsumeLastDetectedCrashSummary(); !crashSummary.empty())
+            {
+                OSM_LOG_WARN("Encoder crash guard: previous process crashed in %s; demoting/disabling zero-copy for 24h",
+                             crashSummary.c_str());
+            }
+
             const auto compliantGpus = EnumerateCompliantGpus();
             std::unordered_map<uint32_t, int> vendorGpuCount;
             for (const auto& g : compliantGpus)
@@ -811,6 +828,41 @@ namespace osmium
                 appendIfNew(g);
             }
 
+            // Universal auto GPU scoring: prefer healthy encoders that support runtime bitrate
+            // updates without reopen (NVENC) while keeping single-GPU / capture-GPU affinity
+            // and demoting any GPU penalized by the crash circuit breaker.
+            auto scoreAutoGpu = [&](const GpuAdapterRecord& rec) -> int
+            {
+                int score = 0;
+                const int penalty = crashGuard.GetMaxPenaltyForGpu(dataDir, rec.id);
+                if (penalty >= 2) score -= 1000;
+                else if (penalty == 1) score -= 200;
+
+                const bool isCap = (captureDevice != nullptr && hasCaptureAdapter && LuidsEqual(rec.luid, captureLuid));
+                if (isCap) score += 80;
+                if (rec.vendorId == 0x10DE)
+                {
+                    bool nvencStalled = false;
+                    {
+                        std::lock_guard lock(g_WorkingEncoderCacheMutex);
+                        if (const auto it = g_NvencHealth.find(rec.id); it != g_NvencHealth.end())
+                            nvencStalled = it->second.systemMemory.Active(NowMillis());
+                    }
+                    if (!nvencStalled) score += 120;
+                }
+                if (rec.dedicatedVideoMemoryMb >= 2048U) score += 20;
+                return score;
+            };
+            const size_t sortBeginIdx = matchedPreferredGpuId.empty() ? 0U : 1U;
+            if (orderedGpus.size() > sortBeginIdx + 1U)
+            {
+                std::stable_sort(orderedGpus.begin() + static_cast<ptrdiff_t>(sortBeginIdx), orderedGpus.end(),
+                                 [&](const GpuAdapterRecord& a, const GpuAdapterRecord& b)
+                                 {
+                                     return scoreAutoGpu(a) > scoreAutoGpu(b);
+                                 });
+            }
+
             for (const auto& gpu : orderedGpus)
             {
                 const char* vendorTag = VendorIdToEncoderTag(gpu.vendorId);
@@ -865,6 +917,13 @@ namespace osmium
                     }
                 }
 
+                std::stable_sort(gpuCandidates.begin(), gpuCandidates.end(),
+                                 [&](const EncoderCandidate& a, const EncoderCandidate& b)
+                                 {
+                                     return crashGuard.GetPenaltyLevel(dataDir, a.ffmpegName, gpu.id) <
+                                            crashGuard.GetPenaltyLevel(dataDir, b.ffmpegName, gpu.id);
+                                 });
+
                 const bool isUserPreferred = (!matchedPreferredGpuId.empty() && gpu.id == matchedPreferredGpuId);
                 const bool isCapGpu = (captureDevice != nullptr && hasCaptureAdapter &&
                     LuidsEqual(gpu.luid, captureLuid));
@@ -904,8 +963,15 @@ namespace osmium
 
                 for (const auto& cand : gpuCandidates)
                 {
+                    const int candPenalty = crashGuard.GetPenaltyLevel(dataDir, cand.ffmpegName, gpu.id);
+                    const bool candHwFrames = useHardwareFrames && (candPenalty == 0);
+                    if (candPenalty > 0)
+                    {
+                        OSM_LOG_WARN("Encoder crash guard active for %s on %s (penalty=%d); using system-memory input",
+                                     cand.ffmpegName, gpu.name.c_str(), candPenalty);
+                    }
                     if (TryOpenCandidate(cand, fps, bitrateKbps, enableHdr, enableYuv444,
-                                         &target, useHardwareFrames))
+                                         &target, candHwFrames))
                     {
                         if (hasCustomGpuRequest && !isUserPreferred && !preferredGpuUnavailable)
                         {
@@ -1214,9 +1280,22 @@ namespace osmium
             }
         }
 
+        const std::string dataDir = GetNetworkPreferences().GetDataDirectory();
+        if (cand.isHardware)
+        {
+            video::EncoderCrashGuard::Instance().Arm(
+                dataDir, cand.ffmpegName, gpuTarget ? gpuTarget->gpuId : std::string(), usedHwFrames);
+            m_CrashGuardArmed = true;
+            m_HealthyEncodedFrames = 0;
+        }
         const int openErr = avcodec_open2(ctx, codec, nullptr);
         if (openErr < 0)
         {
+            if (m_CrashGuardArmed)
+            {
+                video::EncoderCrashGuard::Instance().Disarm();
+                m_CrashGuardArmed = false;
+            }
             char errBuf[AV_ERROR_MAX_STRING_SIZE] = {};
             av_make_error_string(errBuf, sizeof(errBuf), openErr);
             OSM_LOG_WARN(
@@ -1746,6 +1825,16 @@ namespace osmium
         if (!drainPackets())
         {
             return false;
+        }
+
+        if (m_CrashGuardArmed && !outPackets.empty())
+        {
+            ++m_HealthyEncodedFrames;
+            if (m_HealthyEncodedFrames >= video::EncoderCrashGuard::kHealthyFramesToDisarm)
+            {
+                video::EncoderCrashGuard::Instance().Disarm();
+                m_CrashGuardArmed = false;
+            }
         }
 
         return true;

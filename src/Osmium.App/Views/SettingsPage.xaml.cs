@@ -552,7 +552,11 @@ public sealed partial class SettingsPage : Page
 
         SignalingServerBox.Text = s.SignalingServerOverride;
         StunPortBox.Value = s.StunPortOverride;
-        PacketSizeBox.Value = Math.Clamp(s.PacketSize, 512, 1460);
+        PopulatePacketSizeCombo(s.PacketSize);
+        SelectByTag(NetworkAdapterPolicyCombo, ((int)s.NetworkAdapterPolicy).ToString());
+        PopulateNetworkAdapterCombo(s.PreferredNetworkAdapterId);
+        RowPreferredNetworkAdapter.Visibility = s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
+            ? Visibility.Visible : Visibility.Collapsed;
         BypassProxySwitch.IsOn = s.BypassLocalProxy;
         SelectByTag(ConnectionModeCombo, ((int)s.ConnectionMode).ToString());
         AutomaticRelayFallbackSwitch.IsOn = s.AutomaticRelayFallback;
@@ -911,6 +915,20 @@ public sealed partial class SettingsPage : Page
         RowUdpPort.Title = LocalizationService.GetString("Set_UdpPort");
         RowUdpPort.Description = LocalizationService.GetString("Set_UdpPortDesc");
         RowPacketSize.Title = LocalizationService.GetString("Set_Mtu");
+        RowPacketSize.Description = LocalizationService.GetString("Set_MtuDesc");
+        PopulatePacketSizeCombo(App.Engine.SettingsService.Settings.PacketSize);
+        RowNetworkAdapterPolicy.Title = LocalizationService.GetString("Set_AdapterPolicy");
+        RowNetworkAdapterPolicy.Description = LocalizationService.GetString("Set_AdapterPolicyDesc");
+        LocalizationService.SetComboItems(NetworkAdapterPolicyCombo,
+            ("Set_AdapterPolicyAuto", "0"),
+            ("Set_AdapterPolicyPrefer", "1"),
+            ("Set_AdapterPolicyOnly", "2"));
+        SelectByTag(NetworkAdapterPolicyCombo, ((int)App.Engine.SettingsService.Settings.NetworkAdapterPolicy).ToString());
+        RowPreferredNetworkAdapter.Title = LocalizationService.GetString("Set_PreferredAdapter");
+        RowPreferredNetworkAdapter.Description = LocalizationService.GetString("Set_PreferredAdapterDesc");
+        PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
+        RowPreferredNetworkAdapter.Visibility = App.Engine.SettingsService.Settings.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
+            ? Visibility.Visible : Visibility.Collapsed;
         RowEnableEncryption.Title = LocalizationService.GetString("Set_EnableEncryption");
         RowEnableEncryption.Description = LocalizationService.GetString("Set_EnableEncryptionDesc");
 

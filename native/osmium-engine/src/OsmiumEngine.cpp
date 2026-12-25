@@ -7,6 +7,8 @@
 #include "VideoDecodeGate.h"
 #include "VideoKeyframeRepair.h"
 #include "WanVideoPolicy.h"
+#include "PathMtuProbe.h"
+#include "EncoderGuard.h"
 #include "VideoStreamLimits.h"
 #include "OsmiumFec.h"
 #include "VideoFecPolicy.h"
@@ -528,6 +530,10 @@ namespace
         std::atomic<bool> emergencyIdrShrinkPending{false};
         std::atomic<bool> clientSupportsFec{false};
         video::VideoFecPolicy videoFec;
+        std::mutex pathMtuMutex;
+        video::PathMtuProber pathMtu;
+        std::atomic<uint32_t> mtuProbeIdCounter{1};
+        std::atomic<uint32_t> mtuBaselineRttMs{0};
         std::atomic<uint32_t> clientFeedbackRttMs{0};
         std::atomic<uint32_t> clientFeedbackLossPermille{0};
         std::atomic<uint64_t> clientFeedbackSeq{0};
@@ -2092,12 +2098,19 @@ namespace
             const bool isLanRoute = job.route == static_cast<int32_t>(TransportRoute::LanIPv4);
             const bool ipv6 = job.route == static_cast<int32_t>(TransportRoute::PublicIPv6);
             const int32_t congLevelNow = ctx->congestionLevel.load(std::memory_order_relaxed);
-            const size_t wanChunkPayload =
-                (congLevelNow >= 2 && job.lossPermille >= 80U)
-                    ? proto::kMaxWanCongestedVideoChunkPayload
-                    : proto::kMaxWanVideoChunkPayload;
-            const size_t chunkLimit = isRelayRoute ? proto::kMaxRelayVideoChunkPayload :
-                (isLanRoute ? proto::kMaxLanVideoChunkPayload : wanChunkPayload);
+            const int32_t manualPacketSize = GetNetworkPreferences().packetSizeOverride.load(std::memory_order_relaxed);
+            const bool congestedWan = !isLanRoute && (congLevelNow >= 2 && job.lossPermille >= 80U);
+            size_t activeChunkPayload = proto::kMaxWanVideoChunkPayload;
+            if (!isRelayRoute)
+            {
+                std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                if (ctx->pathMtu.NeedsReset(job.route, job.migration))
+                {
+                    ctx->pathMtu.Reset(job.route, job.migration, sendStartUs / 1000);
+                }
+                activeChunkPayload = ctx->pathMtu.ActiveChunkPayload(congestedWan, manualPacketSize);
+            }
+            const size_t chunkLimit = isRelayRoute ? proto::kMaxRelayVideoChunkPayload : activeChunkPayload;
 
             const uint32_t firstFrameId = ctx->frameIdCounter.load();
             bool sentAnyPacket = false;
@@ -3366,6 +3379,9 @@ namespace
                     {
                         OSM_LOG_WARN("%s failed in compatibility mode; trying another encoder",
                                      stalledEnc.c_str());
+                        video::EncoderCrashGuard::Instance().RecordRuntimeFailure(
+                            GetNetworkPreferences().GetDataDirectory(), stalledEnc,
+                            ctx->Encoder().GetGpuId(), ctx->Encoder().GetD3dInputDevice() != nullptr);
                         ctx->Encoder().ExcludeEncoderForSession(stalledEnc);
                     }
                 }
@@ -3385,6 +3401,9 @@ namespace
                 }
                 else if (!reduceH264Resolution("encoder errors"))
                 {
+                    video::EncoderCrashGuard::Instance().RecordRuntimeFailure(
+                        GetNetworkPreferences().GetDataDirectory(), stalledEnc,
+                        ctx->Encoder().GetGpuId(), ctx->Encoder().GetD3dInputDevice() != nullptr);
                     ctx->Encoder().ExcludeEncoderForSession(stalledEnc);
                 }
                 ctx->idrRecoveryPending.store(true, std::memory_order_release);
@@ -3918,7 +3937,6 @@ namespace
 
             const int32_t activeKbps = ctx->Encoder().GetActiveBitrateKbps();
             const uint64_t reopenElapsedMs = (lastBitrateReopenMs == 0) ? UINT64_MAX : (nowMs - lastBitrateReopenMs);
-            const bool severeDropReady = (effectiveBitrateKbps * 10 <= activeKbps * 6) && (reopenElapsedMs >= 1400ULL);
             const uint64_t stableWindowMs = std::clamp<uint64_t>(baselineRttMs * 6ULL + 1200, 1800, 4500);
             const bool allowProfileIncrease = cleanSinceMs != 0 && nowMs - cleanSinceMs >= stableWindowMs &&
                 baselineRttMs != 0 && lastFeedbackMs != 0 && nowMs - lastFeedbackMs < 1300 &&
@@ -3929,15 +3947,22 @@ namespace
                                                configuredBitrateKbps)
                 : video::kWanFullProfile;
             const bool profileChanged = wantedWanProfile != activeWanProfile;
-            const bool bitrateReopen = !ctx->Encoder().SupportsRuntimeBitrate() && effectiveBitrateKbps != activeKbps &&
-                (severeDropReady || reopenElapsedMs >= 1150ULL);
-            if (!ctx->reconfigNeeded.load() && ((profileChanged && reopenElapsedMs >= 1400ULL) || bitrateReopen))
+            const bool runtimeBitrate = ctx->Encoder().SupportsRuntimeBitrate();
+            const uint64_t profileReopenGapMs = runtimeBitrate
+                ? 1400ULL
+                : video::kNonRuntimeProfileReopenCooldownMs;
+            const auto reopenDecision = video::EvaluateBitrateReopen(
+                runtimeBitrate, activeKbps, effectiveBitrateKbps, reopenElapsedMs);
+            const bool bitrateReopen = reopenDecision.shouldReopen;
+            if (!ctx->reconfigNeeded.load() && ((profileChanged && reopenElapsedMs >= profileReopenGapMs) || bitrateReopen))
             {
                 lastBitrateReopenMs = nowMs;
                 if (bitrateReopen)
                 {
-                    OSM_LOG_INFO("Reopening %s for bitrate %d -> %d kbps",
-                                 ctx->Encoder().GetEncoderName().c_str(), activeKbps, effectiveBitrateKbps);
+                    OSM_LOG_INFO("Reopening %s for bitrate %d -> %d kbps (elapsed=%llums, severe=%d)",
+                                 ctx->Encoder().GetEncoderName().c_str(), activeKbps, effectiveBitrateKbps,
+                                 reopenElapsedMs == UINT64_MAX ? 0ULL : reopenElapsedMs,
+                                 reopenDecision.severeDrop ? 1 : 0);
                 }
                 if (!reconfigurePipeline(false, effectiveBitrateKbps, allowProfileIncrease))
                 {
@@ -4599,6 +4624,60 @@ namespace
                 }
             }
 
+            {
+                const uint64_t mtuNowMs = NowMillis();
+                const int32_t curRoute = ctx->transport->GetTransportRoute();
+                const uint32_t curMig = ctx->transport->GetPathMigrationCount();
+                const bool curRelay = (curRoute == static_cast<int32_t>(TransportRoute::CloudRelay));
+                const int32_t manualPkt = GetNetworkPreferences().packetSizeOverride.load(std::memory_order_relaxed);
+                std::vector<uint16_t> dueProbes;
+                bool wasDone = false;
+                bool nowDone = false;
+                size_t lockedPayload = 0;
+                bool peerSupported = false;
+                {
+                    std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                    if (ctx->pathMtu.NeedsReset(curRoute, curMig))
+                    {
+                        ctx->pathMtu.Reset(curRoute, curMig, mtuNowMs);
+                    }
+                    wasDone = ctx->pathMtu.IsDone();
+                    ctx->pathMtu.CollectDueProbes(
+                        mtuNowMs, ctx->transport->GetLastRttMs(), curRelay, manualPkt, dueProbes);
+                    nowDone = ctx->pathMtu.IsDone();
+                    lockedPayload = ctx->pathMtu.ConfirmedPayload();
+                    peerSupported = ctx->pathMtu.PeerSupportsProbe();
+                }
+                if (!wasDone && nowDone && !curRelay && manualPkt == 0)
+                {
+                    OSM_LOG_INFO("PLPMTUD: finalized chunk payload=%zuB (route=%d, peerProbe=%d)",
+                                 lockedPayload, curRoute, peerSupported ? 1 : 0);
+                }
+                for (uint16_t probePayload : dueProbes)
+                {
+                    const size_t pktBytes = video::PathMtuProber::ProbeAppPacketBytes(probePayload);
+                    std::vector<uint8_t> probeBuf(pktBytes, 0);
+                    auto* hdr = reinterpret_cast<proto::MtuProbeHeader*>(probeBuf.data());
+                    hdr->probeId = ctx->mtuProbeIdCounter.fetch_add(1, std::memory_order_relaxed);
+                    hdr->payloadSize = probePayload;
+                    bool tooBig = false;
+                    ctx->transport->SendEncryptedDontFragment(
+                        proto::AppPacketType::MtuProbe, probeBuf.data(), probeBuf.size(), &tooBig);
+                    if (tooBig)
+                    {
+                        bool stepped = false;
+                        size_t nextPayload = 0;
+                        {
+                            std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                            stepped = ctx->pathMtu.OnLocalSendTooBig(probePayload);
+                            nextPayload = ctx->pathMtu.ConfirmedPayload();
+                        }
+                        OSM_LOG_INFO("PLPMTUD: local DF limit hit at %uB (active=%zuB, stepped=%d)",
+                                     static_cast<unsigned>(probePayload), nextPayload, stepped ? 1 : 0);
+                    }
+                }
+            }
+
             int r = ctx->transport->ReceiveEncrypted(plain, 10);
             if (r < 0)
             {
@@ -4789,17 +4868,87 @@ namespace
                         const uint32_t rttMs = pong.hdr.reserved;
                         const uint32_t lossPermille = ((pong.hdr.flags >> 1) & proto::kPingMaxLossSteps) *
                                                      proto::kPingLossStepPermille;
-                        if (rttMs > 0) ctx->transport->RecordRttMs(rttMs);
-                        const bool lan = ctx->transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::LanIPv4);
+                        if (rttMs > 0)
+                        {
+                            ctx->transport->RecordRttMs(rttMs);
+                            uint32_t base = ctx->mtuBaselineRttMs.load(std::memory_order_relaxed);
+                            if (base == 0 || rttMs < base)
+                                ctx->mtuBaselineRttMs.store(rttMs, std::memory_order_relaxed);
+                        }
+                        const int32_t routeNow = ctx->transport->GetTransportRoute();
+                        const bool lan = routeNow == static_cast<int32_t>(TransportRoute::LanIPv4);
+                        const bool isRelay = routeNow == static_cast<int32_t>(TransportRoute::CloudRelay);
                         ctx->videoFec.Observe(nowMs, lan, rttMs, lossPermille);
                         ctx->clientFeedbackRttMs.store(rttMs, std::memory_order_relaxed);
                         ctx->clientFeedbackLossPermille.store(lossPermille, std::memory_order_relaxed);
                         ctx->clientFeedbackSeq.fetch_add(1, std::memory_order_release);
+
+                        const int32_t manualPkt = GetNetworkPreferences().packetSizeOverride.load(std::memory_order_relaxed);
+                        bool steppedDown = false;
+                        size_t newPayload = 0;
+                        {
+                            std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                            steppedDown = ctx->pathMtu.ObserveHostLossHeuristic(
+                                nowMs, isRelay, manualPkt, lossPermille, rttMs,
+                                ctx->mtuBaselineRttMs.load(std::memory_order_relaxed));
+                            newPayload = ctx->pathMtu.ConfirmedPayload();
+                        }
+                        if (steppedDown)
+                        {
+                            OSM_LOG_WARN("PLPMTUD: host blackhole heuristic (loss=%.1f%%, rtt=%ums) stepped chunk payload down to %zuB",
+                                         lossPermille / 10.0, rttMs, newPayload);
+                            ctx->idrRecoveryPending.store(true, std::memory_order_release);
+                            ctx->Encoder().ForceKeyFrame();
+                        }
                     }
                     pong.hdr.flags = recovery::progressFlag;
                     pong.hdr.reserved = recovery::Progress(ctx->frameIdCounter.load(), ctx->audioSeqCounter.load());
                     pong.hostTimeUs = NowMicros();
                     ctx->transport->SendEncrypted(proto::AppPacketType::Pong, &pong, sizeof(pong));
+                }
+                else if (type == proto::AppPacketType::MtuProbe && plain.size() >= sizeof(proto::MtuProbeHeader))
+                {
+                    const auto* probe = reinterpret_cast<const proto::MtuProbeHeader*>(plain.data());
+                    proto::MtuProbeAckPayload ack{};
+                    ack.probeId = probe->probeId;
+                    ack.payloadSize = probe->payloadSize;
+                    ctx->transport->SendEncrypted(proto::AppPacketType::MtuProbeAck, &ack, sizeof(ack));
+                }
+                else if (type == proto::AppPacketType::MtuProbeAck && plain.size() >= sizeof(proto::MtuProbeAckPayload))
+                {
+                    const auto* ack = reinterpret_cast<const proto::MtuProbeAckPayload*>(plain.data());
+                    if ((ack->hdr.flags & proto::kMtuFlagBlackholeHint) != 0)
+                    {
+                        bool steppedDown = false;
+                        size_t newPayload = 0;
+                        {
+                            std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                            steppedDown = ctx->pathMtu.OnBlackholeSignal(nowMs);
+                            newPayload = ctx->pathMtu.ConfirmedPayload();
+                        }
+                        if (steppedDown)
+                        {
+                            OSM_LOG_WARN("PLPMTUD: client reported 1/N MTU blackhole; stepped chunk payload down to %zuB",
+                                         newPayload);
+                            ctx->idrRecoveryPending.store(true, std::memory_order_release);
+                            ctx->Encoder().ForceKeyFrame();
+                        }
+                    }
+                    else
+                    {
+                        bool changed = false;
+                        size_t activePayload = 0;
+                        {
+                            std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                            changed = ctx->pathMtu.OnProbeAck(ack->payloadSize);
+                            activePayload = ctx->pathMtu.ConfirmedPayload();
+                        }
+                        if (changed)
+                        {
+                            OSM_LOG_INFO("PLPMTUD: probed chunk payload=%zuB confirmed (route=%d)",
+                                         activePayload, ctx->transport->GetTransportRoute());
+                        }
+                    }
                 }
                 else if (type == proto::AppPacketType::AudioPing &&
                          plain.size() >= sizeof(proto::AudioPingPongPayload))
@@ -6250,6 +6399,9 @@ namespace
             }
             if (!pending.empty() && (nowMs - lastStalePurgeMs) >= 40)
             {
+                static thread_local uint64_t s_BlackholeWindowStartMs = 0;
+                static thread_local uint32_t s_BlackholeStreak = 0;
+                static thread_local uint64_t s_LastBlackholeHintMs = 0;
                 lastStalePurgeMs = nowMs;
                 const uint64_t rtt = ctx->transport->GetLastRttMs();
                 const bool isRelay =
@@ -6264,6 +6416,32 @@ namespace
                         : frame.createdMs + pStaleTimeoutMs;
                     if (nowMs > deadlineMs)
                     {
+                        const bool tailOnlyBlackhole = !isRelay && frame.totalChunks >= 4 &&
+                            frame.receivedCount == 1 && frame.receivedMask.size() == frame.totalChunks &&
+                            frame.receivedMask[frame.totalChunks - 1] != 0;
+                        if (tailOnlyBlackhole && rtt > 0)
+                        {
+                            if (s_BlackholeWindowStartMs == 0 || nowMs - s_BlackholeWindowStartMs > 4000ULL)
+                            {
+                                s_BlackholeWindowStartMs = nowMs;
+                                s_BlackholeStreak = 1;
+                            }
+                            else
+                            {
+                                ++s_BlackholeStreak;
+                            }
+                            if (s_BlackholeStreak >= 2 &&
+                                (s_LastBlackholeHintMs == 0 || nowMs - s_LastBlackholeHintMs >= 2500ULL))
+                            {
+                                s_LastBlackholeHintMs = nowMs;
+                                s_BlackholeStreak = 0;
+                                proto::MtuProbeAckPayload hint{};
+                                hint.hdr.flags = proto::kMtuFlagBlackholeHint;
+                                ctx->transport->SendEncrypted(proto::AppPacketType::MtuProbeAck, &hint, sizeof(hint));
+                                OSM_LOG_WARN("Client detected 1/N tail-chunk MTU blackhole (frameId=%u, 1/%u); signaled host",
+                                             it->first, frame.totalChunks);
+                            }
+                        }
                         if (it->second.isKeyFrame)
                         {
                             const uint32_t spK = ctx->reasmStalePurgedKey.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -6449,6 +6627,14 @@ namespace
                     {
                         ctx->callbackCv.notify_one();
                     }
+                }
+                else if (type == proto::AppPacketType::MtuProbe && plain.size() >= sizeof(proto::MtuProbeHeader))
+                {
+                    const auto* probe = reinterpret_cast<const proto::MtuProbeHeader*>(plain.data());
+                    proto::MtuProbeAckPayload ack{};
+                    ack.probeId = probe->probeId;
+                    ack.payloadSize = probe->payloadSize;
+                    ctx->transport->SendEncrypted(proto::AppPacketType::MtuProbeAck, &ack, sizeof(ack));
                 }
                 else if (type == proto::AppPacketType::Pong && plain.size() >= sizeof(proto::PingPongPayload))
                 {
@@ -7956,6 +8142,23 @@ OSMIUM_API void Osmium_SetAdvancedTuning(const OsmiumAdvancedTuning* tuning)
     state.hostGpuZeroCopyEncode.store(tuning->hostGpuZeroCopyEncode != 0 ? 1 : 0, std::memory_order_relaxed);
     state.hostFecMode.store(std::clamp(tuning->hostFecMode, 0, 1), std::memory_order_relaxed);
     state.hostCaptureMode.store(std::clamp(tuning->hostCaptureMode, 0, 1), std::memory_order_relaxed);
+}
+
+OSMIUM_API void Osmium_SetNetworkPreferences(
+    int32_t packetSizeOverride, int32_t adapterPolicy, const char* preferredAdapterId)
+{
+    auto& prefs = osmium::GetNetworkPreferences();
+    const int32_t clampedPkt = (packetSizeOverride <= 0)
+        ? 0
+        : std::clamp<int32_t>(packetSizeOverride, 512, static_cast<int32_t>(osmium::proto::kMaxLanVideoChunkPayload));
+    prefs.packetSizeOverride.store(clampedPkt, std::memory_order_relaxed);
+    prefs.adapterPolicy.store(std::clamp(adapterPolicy, 0, 2), std::memory_order_relaxed);
+    prefs.SetPreferredAdapterId(preferredAdapterId);
+}
+
+OSMIUM_API void Osmium_SetDataDirectory(const char* dataDirectoryUtf8)
+{
+    osmium::GetNetworkPreferences().SetDataDirectory(dataDirectoryUtf8);
 }
 
 OSMIUM_API void Osmium_ConfigureTransportP2pUpgrade(
@@ -9645,6 +9848,14 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                         earlierBytes ? plain.data() + primaryEnd + redLen : nullptr,
                         earlierBytes);
                 }
+            }
+            else if (type == proto::AppPacketType::MtuProbe && plain.size() >= sizeof(proto::MtuProbeHeader))
+            {
+                const auto* probe = reinterpret_cast<const proto::MtuProbeHeader*>(plain.data());
+                proto::MtuProbeAckPayload ack{};
+                ack.probeId = probe->probeId;
+                ack.payloadSize = probe->payloadSize;
+                t->SendEncrypted(proto::AppPacketType::MtuProbeAck, &ack, sizeof(ack));
             }
             else if (type == proto::AppPacketType::Pong && plain.size() >= sizeof(proto::PingPongPayload))
             {

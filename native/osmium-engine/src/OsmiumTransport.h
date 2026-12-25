@@ -106,6 +106,12 @@ namespace osmium
             const void* payload,
             size_t payloadLen);
 
+        bool SendEncryptedDontFragment(
+            proto::AppPacketType pktType,
+            const void* payload,
+            size_t payloadLen,
+            bool* outTooBig = nullptr);
+
         int ReceiveEncrypted(
             std::vector<uint8_t>& outPlaintext,
             int timeoutMs, OsmiumTransport* handoff = nullptr);
@@ -222,6 +228,7 @@ namespace osmium
         std::vector<CandidateEndpoint> ParseCandidatesJson(const char* jsonStr);
         std::string BuildCandidatesJson(const std::vector<CandidateEndpoint>& list);
         bool IsOnLinkIPv6Peer(const sockaddr_storage& addr) const;
+        bool MatchesSelectedAdapterSubnet(const sockaddr_storage& addr) const;
         bool RawSendTo(SOCKET sock, const sockaddr_storage& target, int addrLen, const void* data, size_t len);
 
 
@@ -259,6 +266,10 @@ namespace osmium
         natpunch::NatInfo m_LocalNat;
         std::vector<uint32_t> m_LocalLanIps;
         std::vector<uint32_t> m_LocalPublicIps;
+        std::vector<std::pair<uint32_t, uint32_t>> m_SelectedAdapterSubnets;
+        int32_t m_SelectedAdapterPolicy = 0;
+        bool m_SelectedAdapterMatched = false;
+        bool m_SelectedAdapterIsVirtual = false;
         std::vector<natpunch::IPv6OnLinkNetwork> m_IPv6OnLinkNetworks;
         std::vector<SOCKET> m_ExtraSocks;
         std::vector<BoundV6Socket> m_ExtraV6Socks;

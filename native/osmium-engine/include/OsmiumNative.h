@@ -344,6 +344,9 @@ OSMIUM_API int32_t Osmium_ResolveRelayProbeIpv4Route(
 
 OSMIUM_API void Osmium_SetNatPunchConservative(int32_t enabled);
 OSMIUM_API void Osmium_SetAdvancedTuning(const OsmiumAdvancedTuning* tuning);
+OSMIUM_API void Osmium_SetNetworkPreferences(
+    int32_t packetSizeOverride, int32_t adapterPolicy, const char* preferredAdapterId);
+OSMIUM_API void Osmium_SetDataDirectory(const char* dataDirectoryUtf8);
 
 
 OSMIUM_API void Osmium_ConfigureTransportP2pUpgrade(

@@ -226,6 +226,8 @@ namespace osmium
         int64_t m_PendingForcedPts = -1;
         bool m_RuntimeBitrate = false;
         bool m_QsvCompatibility = false;
+        bool m_CrashGuardArmed = false;
+        uint32_t m_HealthyEncodedFrames = 0;
         std::atomic<bool> m_UsingQsv{false};
         std::atomic<bool> m_ForceIdr{true};
         std::vector<uint8_t> m_CachedParamSets;

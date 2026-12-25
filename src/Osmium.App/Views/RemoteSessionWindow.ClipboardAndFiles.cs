@@ -286,7 +286,7 @@ public sealed partial class RemoteSessionWindow : Window
         _sharedClipboardEnabled = SharedClipboardMenuItem.IsChecked;
         ClipboardStatus.SetSyncEnabled(_sharedClipboardEnabled, _auxChannel?.HostAllowsClipboard);
 
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.SharedClipboard = _sharedClipboardEnabled);
 
         SendAuxFeatureConfig();
         UpdateTransferStatusHintUi();
@@ -301,7 +301,7 @@ public sealed partial class RemoteSessionWindow : Window
 
         var s = App.Engine.SettingsService.Settings;
         s.EnableFileTransfer = _fileTransferEnabled;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.FileTransfer = _fileTransferEnabled);
 
         SendAuxFeatureConfig();
         UpdateTransferStatusHintUi();

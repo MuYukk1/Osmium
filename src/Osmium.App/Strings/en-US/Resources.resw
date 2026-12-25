@@ -297,6 +297,19 @@
   <data name="Set_UdpPort" xml:space="preserve"><value>STUN Port Override</value></data>
   <data name="Set_UdpPortDesc" xml:space="preserve"><value>0 = use STUN port advertised by signaling server</value></data>
   <data name="Set_Mtu" xml:space="preserve"><value>UDP Packet Size</value></data>
+  <data name="Set_MtuDesc" xml:space="preserve"><value>Auto probes path MTU (PLPMTUD) to avoid VPN/tunnel blackholes while maximizing LAN throughput</value></data>
+  <data name="Set_MtuAuto" xml:space="preserve"><value>Auto Probe (Recommended)</value></data>
+  <data name="Set_AdapterPolicy" xml:space="preserve"><value>Network Path Policy</value></data>
+  <data name="Set_AdapterPolicyDesc" xml:space="preserve"><value>Auto races all paths by measured latency. Override only when forcing a specific NIC or virtual LAN</value></data>
+  <data name="Set_AdapterPolicyAuto" xml:space="preserve"><value>Auto (Lowest Latency)</value></data>
+  <data name="Set_AdapterPolicyPrefer" xml:space="preserve"><value>Prefer Selected Adapter</value></data>
+  <data name="Set_AdapterPolicyOnly" xml:space="preserve"><value>Selected Adapter Only</value></data>
+  <data name="Set_PreferredAdapter" xml:space="preserve"><value>Preferred Network Adapter</value></data>
+  <data name="Set_PreferredAdapterDesc" xml:space="preserve"><value>Select the physical or virtual network interface (e.g. EasyTier, UU, WireGuard) to prioritize or bind</value></data>
+  <data name="Set_PreferredAdapterNone" xml:space="preserve"><value>Not Selected</value></data>
+  <data name="Set_PreferredAdapterOffline" xml:space="preserve"><value>Offline</value></data>
+  <data name="Session_ResetProfileToGlobal" xml:space="preserve"><value>Reset Device Overrides to Global Defaults</value></data>
+  <data name="Session_ToastProfileResetToGlobal" xml:space="preserve"><value>Restored this device to global settings</value></data>
   <data name="Set_EnableEncryption" xml:space="preserve"><value>Encrypted Transport</value></data>
   <data name="Set_EnableEncryptionDesc" xml:space="preserve"><value>Servers with mandatory encryption enable AES-256-GCM automatically. Other servers require matching settings on both devices.</value></data>
   <data name="Set_DisableEncryptionWarnTitle" xml:space="preserve"><value>Disable Encrypted Transport Warning</value></data>

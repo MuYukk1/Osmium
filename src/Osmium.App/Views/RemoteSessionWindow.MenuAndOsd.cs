@@ -1221,7 +1221,11 @@ public sealed partial class RemoteSessionWindow : Window
         {
             _displayIndex = idx;
             _displayKey = display.DisplayKey;
-            SaveSessionProfile();
+            UpdateSessionProfileOverride(p =>
+            {
+                p.DisplayIndex = _displayIndex;
+                p.DisplayKey = _displayKey;
+            });
         }
         string label = string.IsNullOrWhiteSpace(display.DeviceName)
             ? $"#{idx + 1}" : $"{idx + 1}. {display.DeviceName.Trim()}";
@@ -1238,7 +1242,12 @@ public sealed partial class RemoteSessionWindow : Window
             _targetScalePercent = opt.Percent > 0 ? opt.Percent : 100;
 
             App.Engine.SettingsService.Settings.ClientScalePercent = _targetScalePercent;
-            SaveSessionProfile();
+            UpdateSessionProfileOverride(p =>
+            {
+                p.TargetWidth = _targetCustomWidth;
+                p.TargetHeight = _targetCustomHeight;
+                p.ScalePercent = _targetScalePercent;
+            });
             SendUpdatedVideoParams();
         }
     }
@@ -1251,7 +1260,7 @@ public sealed partial class RemoteSessionWindow : Window
             _hasSessionFpsOverride = true;
             _fpsPreference = fps;
             if (UpdateEffectiveFps()) SendUpdatedVideoParams();
-            SaveSessionProfile();
+            UpdateSessionProfileOverride(p => p.Fps = _fpsPreference);
         }
     }
 
@@ -1290,7 +1299,7 @@ public sealed partial class RemoteSessionWindow : Window
         }
 
         _enableHdr = HdrMenuItem.IsChecked;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.EnableHdr = _enableHdr);
         SendUpdatedVideoParams();
     }
 
@@ -1298,7 +1307,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (_isUpdatingUi) return;
         _enableYuv444 = Yuv444MenuItem.IsChecked;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.EnableYuv444 = _enableYuv444);
         SendUpdatedVideoParams();
     }
 
@@ -1352,7 +1361,11 @@ public sealed partial class RemoteSessionWindow : Window
             }
 
             _autoAdjustBitrate = automatic;
-            SaveSessionProfile();
+            UpdateSessionProfileOverride(p =>
+            {
+                p.AutoAdjustBitrate = _autoAdjustBitrate;
+                p.BitrateKbps = automatic ? null : _preferredBitrateKbps;
+            });
             SendUpdatedVideoParams();
         }
         catch (Exception ex)
@@ -1374,7 +1387,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (_isUpdatingUi || _clientHandle == IntPtr.Zero) return;
         _enableVsync = VsyncMenuItem.IsChecked;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.EnableVsync = _enableVsync);
         NativeMethods.Osmium_ClientSetVsync(_clientHandle, _enableVsync ? 1 : 0);
     }
 
@@ -1393,7 +1406,7 @@ public sealed partial class RemoteSessionWindow : Window
         UpdateMouseModeStatusLabel();
 
         App.Engine.SettingsService.Settings.PreferredMouseMode = (RemoteMouseMode)_mouseMode;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.MouseMode = (RemoteMouseMode)_mouseMode);
 
         NativeMethods.Osmium_ClientSetMouseMode(_clientHandle, _mouseMode, _mouseMode != 1 ? 1 : 0);
         DispatcherQueue.TryEnqueue(() =>
@@ -1443,7 +1456,7 @@ public sealed partial class RemoteSessionWindow : Window
             if (showNotice) ShowTopToast(LocalizationService.GetString("Session_NoticeVirtualMicOff"));
         }
         else UpdateMicMenuItem();
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.VirtualMic = _micState == OsmiumMicState.Capturing);
     }
 
     private void VirtualAudioMenuItem_Click(object sender, RoutedEventArgs e)
@@ -1455,7 +1468,11 @@ public sealed partial class RemoteSessionWindow : Window
             SyncLocalMicState();
         _virtualSpeakerEnabled = VirtualSpeakerMenuItem.IsChecked;
         RequestVirtualAudio();
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p =>
+        {
+            p.VirtualSpeaker = _virtualSpeakerEnabled;
+            p.VirtualMic = _micState == OsmiumMicState.Capturing;
+        });
     }
 
     private void LocalMicMenuItem_Click(object sender, RoutedEventArgs e)
@@ -1467,7 +1484,7 @@ public sealed partial class RemoteSessionWindow : Window
             App.Engine.SettingsService.Settings.PreferredLocalMicDeviceId = id;
             SyncLocalMicState();
             if (_micState != OsmiumMicState.Off && _clientHandle != IntPtr.Zero) RequestVirtualAudio();
-            SaveSessionProfile();
+            UpdateSessionProfileOverride(p => p.LocalMicDeviceId = _selectedLocalMicId);
         }
     }
 
@@ -1484,7 +1501,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (_clientHandle == IntPtr.Zero || !_hostStatus.AllowPrivacyScreen || !PrivacyScreenMenuItem.IsEnabled) return;
         _privacyScreenWanted = !_hostStatus.PrivacyScreenActive;
-        SaveSessionProfile();
+        UpdateSessionProfileOverride(p => p.PrivacyScreen = _privacyScreenWanted);
         NativeMethods.Osmium_ClientSendSystemAction(_clientHandle, _privacyScreenWanted ? 6 : 7);
     }
 

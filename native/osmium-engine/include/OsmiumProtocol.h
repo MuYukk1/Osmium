@@ -77,7 +77,9 @@ namespace osmium::proto
         KcpSegment = 0x50,
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52,
-        ControlSuperScreen = 0x53
+        ControlSuperScreen = 0x53,
+        MtuProbe = 0x54,
+        MtuProbeAck = 0x55
     };
 
     enum class VideoCodecId : uint8_t
@@ -163,6 +165,7 @@ namespace osmium::proto
     constexpr uint8_t kAudioCodecFlagOpusAudioMode = 0x01;
 
     constexpr uint8_t kAudioPingFlagHasTelemetry = 0x01;
+    constexpr uint8_t kMtuFlagBlackholeHint = 0x01;
 
     enum class MouseModeId : int32_t
     {
@@ -420,6 +423,22 @@ namespace osmium::proto
     {
         AppPacketHeader hdr;
         uint8_t ready;
+    };
+
+    struct MtuProbeHeader
+    {
+        AppPacketHeader hdr;
+        uint32_t probeId;
+        uint16_t payloadSize;
+        uint16_t reserved2;
+    };
+
+    struct MtuProbeAckPayload
+    {
+        AppPacketHeader hdr;
+        uint32_t probeId;
+        uint16_t payloadSize;
+        uint16_t reserved2;
     };
 
     struct InputGamepadPayload

@@ -626,6 +626,7 @@
                                 <ToggleMenuFlyoutItem x:Name="OsdPositionLockMenuItem" Click="OsdPositionLockMenuItem_Click" />
                                 <MenuFlyoutItem x:Name="ResetOsdPositionMenuItem" Click="ResetOsdPositionMenuItem_Click" />
                                 <MenuFlyoutSeparator />
+                                <MenuFlyoutItem x:Name="ResetProfileMenuItem" Click="ResetProfileMenuItem_Click" />
                                 <MenuFlyoutItem x:Name="ViewDebugInfoMenuItem" Click="ViewDebugInfo_Click" />
                                 <MenuFlyoutItem x:Name="CopyDebugInfoMenuItem" Click="CopyDebugInfo_Click" />
                             </MenuFlyoutSubItem>

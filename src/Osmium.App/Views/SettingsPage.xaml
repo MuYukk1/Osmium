@@ -1080,8 +1080,22 @@
                         </controls:SettingsRowCard>
 
                         <controls:SettingsRowCard x:Name="RowPacketSize" Glyph="&#xF4C8;">
-                            <NumberBox x:Name="PacketSizeBox" Style="{StaticResource OsmiumRowNumberBoxStyle}"
-                                       Minimum="512" Maximum="1460" ValueChanged="NetworkNumberBox_ValueChanged" />
+                            <ComboBox x:Name="PacketSizeCombo"
+                                      Style="{StaticResource OsmiumRowComboBoxStyle}"
+                                      SelectionChanged="PacketSizeCombo_Changed" />
+                        </controls:SettingsRowCard>
+
+                        <controls:SettingsRowCard x:Name="RowNetworkAdapterPolicy" Glyph="&#xE839;">
+                            <ComboBox x:Name="NetworkAdapterPolicyCombo"
+                                      Style="{StaticResource OsmiumRowComboBoxStyle}"
+                                      SelectionChanged="NetworkAdapterPolicyCombo_Changed" />
+                        </controls:SettingsRowCard>
+
+                        <controls:SettingsRowCard x:Name="RowPreferredNetworkAdapter" Glyph="&#xE968;"
+                                                  Visibility="Collapsed">
+                            <ComboBox x:Name="PreferredNetworkAdapterCombo"
+                                      Style="{StaticResource OsmiumRowComboBoxStyle}"
+                                      SelectionChanged="PreferredNetworkAdapterCombo_Changed" />
                         </controls:SettingsRowCard>
 
                         <controls:SettingsRowCard x:Name="RowEnableEncryption" Glyph="&#xEAD1;">

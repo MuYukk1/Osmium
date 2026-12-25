@@ -112,8 +112,147 @@ public sealed partial class SettingsPage : Page
         if (_loading) return;
         var s = App.Engine.SettingsService.Settings;
         s.StunPortOverride = double.IsNaN(StunPortBox.Value) ? 0 : Math.Clamp((int)StunPortBox.Value, 0, 65535);
-        s.PacketSize = double.IsNaN(PacketSizeBox.Value) ? 1240 : Math.Clamp((int)PacketSizeBox.Value, 512, 1460);
         App.Engine.SettingsService.SaveSettings();
+    }
+
+    private void PopulatePacketSizeCombo(int currentPacketSize)
+    {
+        int normalized = currentPacketSize <= 0 ? 0 : Math.Clamp(currentPacketSize, 512, 1380);
+        PacketSizeCombo.Items.Clear();
+        (string label, int value)[] presets =
+        [
+            (LocalizationService.GetString("Set_MtuAuto"), 0),
+            ("912 B", 912),
+            ("1072 B", 1072),
+            ("1200 B", 1200),
+            ("1280 B", 1280),
+            ("1380 B", 1380)
+        ];
+
+        bool matched = false;
+        foreach (var (label, value) in presets)
+        {
+            var item = new ComboBoxItem { Content = label, Tag = value.ToString() };
+            PacketSizeCombo.Items.Add(item);
+            if (value == normalized)
+            {
+                PacketSizeCombo.SelectedItem = item;
+                matched = true;
+            }
+        }
+
+        if (!matched)
+        {
+            var customItem = new ComboBoxItem { Content = $"{normalized} B", Tag = normalized.ToString() };
+            PacketSizeCombo.Items.Add(customItem);
+            PacketSizeCombo.SelectedItem = customItem;
+        }
+    }
+
+    private void PacketSizeCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (PacketSizeCombo.SelectedItem is ComboBoxItem { Tag: string tag } && int.TryParse(tag, out int size))
+        {
+            var s = App.Engine.SettingsService.Settings;
+            s.PacketSize = size <= 0 ? 0 : Math.Clamp(size, 512, 1380);
+            App.Engine.SettingsService.SaveSettings();
+            App.Engine.ApplyNetworkPreferences();
+        }
+    }
+
+    private void PopulateNetworkAdapterCombo(string currentAdapterId)
+    {
+        PreferredNetworkAdapterCombo.Items.Clear();
+        var noneItem = new ComboBoxItem
+        {
+            Content = LocalizationService.GetString("Set_PreferredAdapterNone"),
+            Tag = string.Empty
+        };
+        PreferredNetworkAdapterCombo.Items.Add(noneItem);
+        ComboBoxItem selected = noneItem;
+
+        try
+        {
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+                    continue;
+
+                string? ipv4 = null;
+                try
+                {
+                    foreach (var ua in nic.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                        {
+                            ipv4 = ua.Address.ToString();
+                            break;
+                        }
+                    }
+                }
+                catch
+                {
+                }
+
+                if (string.IsNullOrEmpty(ipv4)) continue;
+                var item = new ComboBoxItem
+                {
+                    Content = $"{nic.Name} ({ipv4})",
+                    Tag = nic.Id
+                };
+                PreferredNetworkAdapterCombo.Items.Add(item);
+                if (!string.IsNullOrWhiteSpace(currentAdapterId) &&
+                    string.Equals(nic.Id, currentAdapterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    selected = item;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentAdapterId) && ReferenceEquals(selected, noneItem))
+        {
+            var offlineItem = new ComboBoxItem
+            {
+                Content = $"{currentAdapterId} ({LocalizationService.GetString("Set_PreferredAdapterOffline")})",
+                Tag = currentAdapterId
+            };
+            PreferredNetworkAdapterCombo.Items.Add(offlineItem);
+            selected = offlineItem;
+        }
+
+        PreferredNetworkAdapterCombo.SelectedItem = selected;
+    }
+
+    private void NetworkAdapterPolicyCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (NetworkAdapterPolicyCombo.SelectedItem is ComboBoxItem { Tag: string tag } &&
+            int.TryParse(tag, out int val) && Enum.IsDefined((NetworkAdapterPolicy)val))
+        {
+            var s = App.Engine.SettingsService.Settings;
+            s.NetworkAdapterPolicy = (NetworkAdapterPolicy)val;
+            RowPreferredNetworkAdapter.Visibility = s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
+                ? Visibility.Visible : Visibility.Collapsed;
+            App.Engine.SettingsService.SaveSettings();
+            App.Engine.ApplyNetworkPreferences();
+        }
+    }
+
+    private void PreferredNetworkAdapterCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        if (PreferredNetworkAdapterCombo.SelectedItem is ComboBoxItem { Tag: string id })
+        {
+            var s = App.Engine.SettingsService.Settings;
+            s.PreferredNetworkAdapterId = id;
+            App.Engine.SettingsService.SaveSettings();
+            App.Engine.ApplyNetworkPreferences();
+        }
     }
 
     private void ClientResCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
