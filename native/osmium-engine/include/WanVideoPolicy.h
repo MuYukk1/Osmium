@@ -162,6 +162,13 @@ namespace osmium::video
 
             noisySamples = 0;
             if (!cleanSinceMs) cleanSinceMs = now;
+            // Decay stale failure count after 15s of completely clean link so static desktops
+            // can resume gentle clarity recovery after an earlier transient probe rejection.
+            if (failures > 0 && now - cleanSinceMs >= 15000ULL)
+            {
+                --failures;
+                cleanSinceMs = now - 3000ULL;
+            }
             const bool gentleProbe = lightVideo && now - cleanSinceMs >= 1500 && now - lastChangeMs >= 900;
             const int lowTrafficCeiling = relay ? kRelayRecoveryCeilingKbps :
                 (path == BitrateProbePath::Lan ? kLanRecoveryCeilingKbps : (gentleProbe ? kWanHighFpsProbeCeiling : 0));

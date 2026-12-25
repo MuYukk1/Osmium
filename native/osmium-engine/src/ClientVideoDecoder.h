@@ -112,7 +112,8 @@ namespace osmium
             bool& outVideoFailure,
             FrameOutput& output,
             bool newerFrameReady = false,
-            uint32_t frameId = 0);
+            uint32_t frameId = 0,
+            bool skipRender = false);
 
         void UpdateOverlayStats(const OsmiumClientStats& statsSnapshot);
 

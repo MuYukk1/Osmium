@@ -2155,20 +2155,23 @@ namespace
                     payload.size(), totalChunks + parityTotal);
                 const bool paceWan = !isLanRoute && (!isRelayRoute || (totalChunks > 1 && job.bitrateKbps >= 3000));
                 const int32_t activeEncKbps = ctx->encoderBitrateKbps.load(std::memory_order_relaxed);
-                const int32_t pacingBaseKbps = (!isRelayRoute && activeEncKbps > job.bitrateKbps)
-                    ? activeEncKbps : job.bitrateKbps;
+                // Under severe congestion (congLevel >= 2), strictly obey the congestion-controlled
+                // network budget so we never flood an already-congested router/hotspot queue.
+                // Under normal/mild links, allow bounded headroom for non-runtime encoder lag and FEC parity.
+                const int32_t pacingBaseKbps = (!isRelayRoute && congLevel < 2 && activeEncKbps > job.bitrateKbps)
+                    ? (std::min)(activeEncKbps, (job.bitrateKbps * 5) / 4)
+                    : job.bitrateKbps;
                 uint64_t wanRateKbps = isRelayRoute
                                            ? (std::max)(uint64_t{6000}, static_cast<uint64_t>(job.bitrateKbps) * 2)
                                            : paceWan
                                            ? video::WanPacingRateKbps(pacingBaseKbps, congLevel)
                                            : 0ULL;
-                // Account for FEC parity shards in pacing rate so parity overhead does not cause
-                // the sender pacer to stall and backpressure capture/encode on QSV/AMF/NVENC.
-                if (wanRateKbps > 0 && !isRelayRoute && parityTotal > 0 && totalChunks > 0)
+                if (wanRateKbps > 0 && !isRelayRoute && congLevel < 2 && parityTotal > 0 && totalChunks > 0)
                 {
-                    wanRateKbps = (wanRateKbps * static_cast<uint64_t>(totalChunks + parityTotal) +
-                                   static_cast<uint64_t>(totalChunks) - 1ULL) /
-                                  static_cast<uint64_t>(totalChunks);
+                    const uint64_t fecAdjusted = (wanRateKbps * static_cast<uint64_t>(totalChunks + parityTotal) +
+                                                  static_cast<uint64_t>(totalChunks) - 1ULL) /
+                                                 static_cast<uint64_t>(totalChunks);
+                    wanRateKbps = (std::min)(fecAdjusted, (wanRateKbps * 5ULL) / 4ULL);
                 }
                 const bool sendKeyRedundantPass = (!useFec && !isRelayRoute && ep.isKeyFrame &&
                     totalChunks <= 36 && congLevel <= 1 &&
@@ -2343,9 +2346,14 @@ namespace
                     }
                     NotifyHostStatusDirty(ctx, true);
                 }
+                const uint64_t sendElapsedUs = NowMicros() - sendStartUs;
+                if (!isLanRoute && sendElapsedUs >= 25000ULL)
+                {
+                    lastSendOverrunMs.store(NowMillis(), std::memory_order_relaxed);
+                }
                 std::lock_guard lock(statsMutex);
                 stats.queued.Record(sendStartUs - job.encodedUs);
-                stats.send.Record(NowMicros() - sendStartUs);
+                stats.send.Record(sendElapsedUs);
                 stats.sendFailures += failures;
             }
             else if (failures)
@@ -2357,6 +2365,7 @@ namespace
 
         std::atomic<uint64_t> trafficBytes{0};
         std::atomic<uint64_t> lastFailureMs{0};
+        std::atomic<uint64_t> lastSendOverrunMs{0};
         std::atomic<bool> cancel{false};
         bool qsvRecoveryPending = false;
 
@@ -3545,6 +3554,7 @@ namespace
                 updatedSinceFeedback = false;
                 pipeline.sender.trafficBytes.store(0, std::memory_order_relaxed);
                 pipeline.sender.lastFailureMs.store(0, std::memory_order_relaxed);
+                pipeline.sender.lastSendOverrunMs.store(0, std::memory_order_relaxed);
                 ctx->congestionLevel.store(0, std::memory_order_relaxed);
                 if (relayRoute)
                 {
@@ -3673,11 +3683,16 @@ namespace
 
 
             const auto lastVideoSendFailureMs = pipeline.sender.lastFailureMs.load(std::memory_order_relaxed);
+            const auto lastSendOverrunMs = pipeline.sender.lastSendOverrunMs.load(std::memory_order_relaxed);
             if (relayRoute && ctx->transport->ConsumeRelayQueuePressure()) lastRelayPressureMs = nowMs;
             if (relayRoute && ctx->transport->ConsumeRelayFrameDrop()) RecordBandwidthDrop(ctx);
             const bool sendPressure = (lastVideoSendFailureMs != 0 && nowMs >= lastVideoSendFailureMs &&
                 nowMs - lastVideoSendFailureMs < 600) ||
                 (relayRoute && lastRelayPressureMs && nowMs - lastRelayPressureMs < 400);
+            const bool sendOverrunPressure = (lastSendOverrunMs != 0 && nowMs >= lastSendOverrunMs &&
+                nowMs - lastSendOverrunMs < 800);
+            const bool recentModerateLoss = lastFeedbackMs != 0 && nowMs - lastFeedbackMs < 1300 &&
+                currentLossPermille >= 30U;
             const bool recentHeavyLoss = lastFeedbackMs != 0 && nowMs - lastFeedbackMs < 1300 &&
                 currentLossPermille >= (relayRoute ? 30U : 100U);
             if (ctx->emergencyIdrShrinkPending.exchange(false, std::memory_order_acq_rel) && !feedbackWarming &&
@@ -3966,9 +3981,10 @@ namespace
             const uint64_t profileReopenGapMs = runtimeBitrate
                 ? 1400ULL
                 : video::kNonRuntimeProfileReopenCooldownMs;
+            const bool encoderDropPressure = sendPressure || sendOverrunPressure || recentModerateLoss;
             const auto reopenDecision = video::EvaluateBitrateReopen(
                 runtimeBitrate, activeKbps, effectiveBitrateKbps, reopenElapsedMs,
-                configuredBitrateKbps, floorKbps, sendPressure);
+                configuredBitrateKbps, floorKbps, encoderDropPressure);
             const bool bitrateReopen = reopenDecision.shouldReopen;
             if (!ctx->reconfigNeeded.load() && ((profileChanged && reopenElapsedMs >= profileReopenGapMs) || bitrateReopen))
             {
@@ -4902,22 +4918,30 @@ namespace
                         ctx->clientFeedbackSeq.fetch_add(1, std::memory_order_release);
 
                         const int32_t manualPkt = GetNetworkPreferences().packetSizeOverride.load(std::memory_order_relaxed);
+                        const bool congestedWanNow = !lan &&
+                            (ctx->congestionLevel.load(std::memory_order_relaxed) >= 2 && lossPermille >= 80U);
                         bool steppedDown = false;
+                        bool effectiveShrank = false;
                         size_t newPayload = 0;
                         {
                             std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                            const size_t beforeActive = ctx->pathMtu.ActiveChunkPayload(congestedWanNow, manualPkt);
                             steppedDown = ctx->pathMtu.ObserveHostLossHeuristic(
                                 nowMs, isRelay, manualPkt, lossPermille, rttMs,
                                 ctx->mtuBaselineRttMs.load(std::memory_order_relaxed),
                                 ctx->mtuProbeIdCounter.load(std::memory_order_relaxed));
                             newPayload = ctx->pathMtu.ConfirmedPayload();
+                            effectiveShrank = ctx->pathMtu.ActiveChunkPayload(congestedWanNow, manualPkt) < beforeActive;
                         }
                         if (steppedDown)
                         {
                             OSM_LOG_WARN("PLPMTUD: host blackhole heuristic (loss=%.1f%%, rtt=%ums) stepped chunk payload down to %zuB",
                                          lossPermille / 10.0, rttMs, newPayload);
-                            ctx->idrRecoveryPending.store(true, std::memory_order_release);
-                            ctx->Encoder().ForceKeyFrame();
+                            if (effectiveShrank)
+                            {
+                                ctx->idrRecoveryPending.store(true, std::memory_order_release);
+                                ctx->Encoder().ForceKeyFrame();
+                            }
                         }
                     }
                     pong.hdr.flags = recovery::progressFlag;
@@ -4942,26 +4966,36 @@ namespace
                     const auto* ack = reinterpret_cast<const proto::MtuProbeAckPayload*>(plain.data());
                     if ((ack->hdr.flags & proto::kMtuFlagBlackholeHint) != 0)
                     {
-                        const bool curRelay =
-                            (ctx->transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay));
+                        const int32_t curRoute = ctx->transport->GetTransportRoute();
+                        const bool curRelay = (curRoute == static_cast<int32_t>(TransportRoute::CloudRelay));
+                        const bool curLan = (curRoute == static_cast<int32_t>(TransportRoute::LanIPv4));
                         const int32_t manualPkt =
                             GetNetworkPreferences().packetSizeOverride.load(std::memory_order_relaxed);
                         if (!curRelay && manualPkt == 0)
                         {
+                            const bool congestedWanNow = !curLan &&
+                                (ctx->congestionLevel.load(std::memory_order_relaxed) >= 2 &&
+                                 ctx->clientFeedbackLossPermille.load(std::memory_order_relaxed) >= 80U);
                             bool steppedDown = false;
+                            bool effectiveShrank = false;
                             size_t newPayload = 0;
                             {
                                 std::lock_guard<std::mutex> ml(ctx->pathMtuMutex);
+                                const size_t beforeActive = ctx->pathMtu.ActiveChunkPayload(congestedWanNow, manualPkt);
                                 steppedDown = ctx->pathMtu.OnBlackholeSignal(
                                     nowMs, ctx->mtuProbeIdCounter.load(std::memory_order_relaxed));
                                 newPayload = ctx->pathMtu.ConfirmedPayload();
+                                effectiveShrank = ctx->pathMtu.ActiveChunkPayload(congestedWanNow, manualPkt) < beforeActive;
                             }
                             if (steppedDown)
                             {
-                                OSM_LOG_WARN("PLPMTUD: client reported 1/N MTU blackhole; stepped chunk payload down to %zuB",
+                                OSM_LOG_WARN("PLPMTUD: client reported MTU blackhole; stepped chunk payload down to %zuB",
                                              newPayload);
-                                ctx->idrRecoveryPending.store(true, std::memory_order_release);
-                                ctx->Encoder().ForceKeyFrame();
+                                if (effectiveShrank)
+                                {
+                                    ctx->idrRecoveryPending.store(true, std::memory_order_release);
+                                    ctx->Encoder().ForceKeyFrame();
+                                }
                             }
                         }
                     }
@@ -6005,6 +6039,7 @@ namespace
         std::atomic<bool> interrupted{false};
         std::atomic<bool> recoverDecoder{false};
         std::atomic<uint64_t> lastRecvVideoChunkMs{0};
+        std::atomic<uint64_t> lastAssembledFrameMs{0};
         std::atomic<uint64_t> lastRenderOkMs{0};
         std::atomic<uint64_t> pongRecvCount{0};
         std::atomic<uint64_t> statusJsonRecvCount{0};
@@ -6591,6 +6626,7 @@ namespace
                     if (assembled)
                     {
                         frame.assembledUs = NowMicros();
+                        ctx->lastAssembledFrameMs.store(nowMs, std::memory_order_relaxed);
                         ctx->receivedFrames.fetch_add(1);
                         uint32_t queueDropped;
                         {
@@ -6692,18 +6728,18 @@ namespace
                     {
                         const uint64_t pongNowMs = NowMillis();
                         ctx->health.Pong(pongNowMs, pong->hdr.flags, pong->hdr.reserved);
-                        // FEC-safe total-blackhole detector: small Pong packets return normally while host
-                        // video frame progress advances, yet zero video chunks reach client (even when FEC
-                        // equalizes chunk sizes so no 1/N tail chunk survives).
+                        // FEC-safe blackhole detector: small Pong packets return normally while host
+                        // video frame progress advances, yet zero COMPLETE frames assemble on client
+                        // (covers both 100% packet drop and partial-fragment / parity-only survival).
                         const bool isRelayNow =
                             (ctx->transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay));
                         if (!isRelayNow && pong->hdr.flags == recovery::progressFlag)
                         {
                             const uint8_t curVideoProg = static_cast<uint8_t>(pong->hdr.reserved & 0xFFU);
-                            const uint64_t lastVideoMs = ctx->lastRecvVideoChunkMs.load(std::memory_order_relaxed);
-                            const bool videoSilent = (lastVideoMs == 0) ||
-                                (pongNowMs > lastVideoMs && pongNowMs - lastVideoMs >= 1500ULL);
-                            if (hasPongVideoProg && curVideoProg != lastPongVideoProg && videoSilent)
+                            const uint64_t lastFrameMs = ctx->lastAssembledFrameMs.load(std::memory_order_relaxed);
+                            const bool frameStarved = (lastFrameMs == 0) ||
+                                (pongNowMs > lastFrameMs && pongNowMs - lastFrameMs >= 1800ULL);
+                            if (hasPongVideoProg && curVideoProg != lastPongVideoProg && frameStarved)
                             {
                                 if (videoStarveSinceMs == 0) videoStarveSinceMs = pongNowMs;
                                 else if (pongNowMs - videoStarveSinceMs >= 1200ULL &&
@@ -6714,10 +6750,10 @@ namespace
                                     proto::MtuProbeAckPayload hint{};
                                     hint.hdr.flags = proto::kMtuFlagBlackholeHint;
                                     ctx->transport->SendEncrypted(proto::AppPacketType::MtuProbeAck, &hint, sizeof(hint));
-                                    OSM_LOG_WARN("Client detected zero-video MTU blackhole while Pong progress advanced; signaled host");
+                                    OSM_LOG_WARN("Client detected zero-assembled-frame MTU blackhole while Pong progress advanced; signaled host");
                                 }
                             }
-                            else if (!videoSilent)
+                            else if (!frameStarved)
                             {
                                 videoStarveSinceMs = 0;
                             }
@@ -7426,6 +7462,10 @@ namespace
                     const auto processStartUs = NowMicros();
                     if (nextFrame.assembledUs && processStartUs >= nextFrame.assembledUs)
                         peakDecodeWaitUs = std::max(peakDecodeWaitUs, processStartUs - nextFrame.assembledUs);
+                    const bool hasNextConsecutive = queuedAfterPop > 0 &&
+                        (headIsKey || headFrameId == nextFrame.frameId + 1U);
+                    const bool skipStaleRender = hasRenderedFirstFrame && hasNextConsecutive &&
+                        ((queuedAfterPop >= 2 && queueSpanMs >= 25ULL) || queuedAfterPop >= 3);
                     bool ok = ctx->decoder.DecodeAndRenderFrame(
                         nextFrame.codecId,
                         nextFrame.isKeyFrame,
@@ -7438,8 +7478,9 @@ namespace
                         decMs,
                         videoFailure,
                         output,
-                        queuedAfterPop > 0 && (headIsKey || headFrameId == nextFrame.frameId + 1U),
-                        nextFrame.frameId);
+                        hasNextConsecutive,
+                        nextFrame.frameId,
+                        skipStaleRender);
 
                     const auto processEndUs = NowMicros();
                     clientProcessing.Record(processEndUs - processStartUs - output.presentUs);
@@ -9786,6 +9827,10 @@ OSMIUM_API int32_t Osmium_RunClientSession(
         uint64_t sdlBlackholeWindowStartMs = 0;
         uint32_t sdlBlackholeStreak = 0;
         uint64_t sdlLastBlackholeHintMs = 0;
+        uint64_t sdlLastAssembledFrameMs = 0;
+        uint8_t sdlLastPongVideoProg = 0;
+        bool sdlHasPongVideoProg = false;
+        uint64_t sdlVideoStarveSinceMs = 0;
         std::vector<uint8_t> plain;
 
         while (!recvStop.load() && !g_ClientStopRequested.load())
@@ -9799,6 +9844,8 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 sdlBlackholeWindowStartMs = 0;
                 sdlBlackholeStreak = 0;
                 sdlLastBlackholeHintMs = 0;
+                sdlHasPongVideoProg = false;
+                sdlVideoStarveSinceMs = 0;
             }
             uint64_t preNowMs = NowMillis();
             if (preNowMs - lastPingMs >= 250ULL)
@@ -9937,6 +9984,7 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 }
                 if (assembled)
                 {
+                    sdlLastAssembledFrameMs = nowMs;
                     receivedFrames.fetch_add(1);
                     uint32_t queueDropped;
                     {
@@ -9990,6 +10038,35 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 const uint64_t nowUs = NowMicros();
                 if (t->RecordPongRtt(pong->timestampUs, nowUs))
                 {
+                    const uint64_t pongNowMs = NowMillis();
+                    const bool isRelayNow =
+                        (t->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay));
+                    if (!isRelayNow && pong->hdr.flags == recovery::progressFlag)
+                    {
+                        const uint8_t curVideoProg = static_cast<uint8_t>(pong->hdr.reserved & 0xFFU);
+                        const bool frameStarved = (sdlLastAssembledFrameMs == 0) ||
+                            (pongNowMs > sdlLastAssembledFrameMs && pongNowMs - sdlLastAssembledFrameMs >= 1800ULL);
+                        if (sdlHasPongVideoProg && curVideoProg != sdlLastPongVideoProg && frameStarved)
+                        {
+                            if (sdlVideoStarveSinceMs == 0) sdlVideoStarveSinceMs = pongNowMs;
+                            else if (pongNowMs - sdlVideoStarveSinceMs >= 1200ULL &&
+                                     (sdlLastBlackholeHintMs == 0 || pongNowMs - sdlLastBlackholeHintMs >= 2500ULL))
+                            {
+                                sdlLastBlackholeHintMs = pongNowMs;
+                                sdlVideoStarveSinceMs = pongNowMs;
+                                proto::MtuProbeAckPayload hint{};
+                                hint.hdr.flags = proto::kMtuFlagBlackholeHint;
+                                t->SendEncrypted(proto::AppPacketType::MtuProbeAck, &hint, sizeof(hint));
+                                OSM_LOG_WARN("SDL client detected zero-assembled-frame MTU blackhole; signaled host");
+                            }
+                        }
+                        else if (!frameStarved)
+                        {
+                            sdlVideoStarveSinceMs = 0;
+                        }
+                        sdlLastPongVideoProg = curVideoProg;
+                        sdlHasPongVideoProg = true;
+                    }
                     const uint64_t rttUs = nowUs - pong->timestampUs;
                     if (pong->hostTimeUs > 0)
                     {

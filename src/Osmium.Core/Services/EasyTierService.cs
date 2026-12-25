@@ -73,6 +73,7 @@ public sealed class EasyTierService : IDisposable
 
     private readonly SettingsService _settings;
     private readonly LoggingService _log;
+    private readonly Osmium.Core.Network.LanRemoteService? _lanRemote;
     private readonly object _gate = new();
     private readonly SemaphoreSlim _opLock = new(1, 1);
 
@@ -84,6 +85,7 @@ public sealed class EasyTierService : IDisposable
     private string _errorMessage = string.Empty;
     private bool _activeP2pOnly = true;
     private bool _activeUdpBroadcast = true;
+    private bool _tempLanHosting;
     private int _rpcPort;
     private string _stopEventName = string.Empty;
     private Process? _ownedProcess;
@@ -95,10 +97,11 @@ public sealed class EasyTierService : IDisposable
 
     public event Action<VirtualLanSnapshot>? StateChanged;
 
-    public EasyTierService(SettingsService settings, LoggingService log)
+    public EasyTierService(SettingsService settings, LoggingService log, Osmium.Core.Network.LanRemoteService? lanRemote = null)
     {
         _settings = settings;
         _log = log;
+        _lanRemote = lanRemote;
         TryAttachExistingSession();
     }
 
@@ -427,7 +430,7 @@ public sealed class EasyTierService : IDisposable
                 return (false, launchErr);
             }
 
-            PersistActiveSession(new ActiveRoomSession(code, hostname, rpcPort, stopEventName, p2pOnly, udpBroadcast));
+            PersistActiveSession(new ActiveRoomSession(code, hostname, rpcPort, stopEventName, p2pOnly, udpBroadcast, false));
             RecordRecentRoom(code);
 
             // Wait up to 8 seconds for RPC portal to respond.
@@ -438,6 +441,7 @@ public sealed class EasyTierService : IDisposable
                 if (IsOwnedProcessExited())
                 {
                     const string exitErr = "EasyTier exited unexpectedly during startup.";
+                    await StopInternalAsync().ConfigureAwait(false);
                     UpdateState(EasyTierRoomState.Error, status: string.Empty, error: exitErr);
                     return (false, exitErr);
                 }
@@ -459,6 +463,10 @@ public sealed class EasyTierService : IDisposable
                 UpdateState(EasyTierRoomState.Error, status: string.Empty, error: timeoutErr);
                 return (false, timeoutErr);
             }
+
+            bool tempLanHosting = EnsureTemporaryLanHosting();
+            lock (_gate) _tempLanHosting = tempLanHosting;
+            PersistActiveSession(new ActiveRoomSession(code, hostname, rpcPort, stopEventName, p2pOnly, udpBroadcast, tempLanHosting));
 
             StartPollingLoop(cliPath, rpcPort);
             return (true, string.Empty);
@@ -645,6 +653,18 @@ public sealed class EasyTierService : IDisposable
                         consecutiveFailures++;
                         if (IsOwnedProcessExited())
                         {
+                            bool restoreTempHosting;
+                            lock (_gate)
+                            {
+                                restoreTempHosting = _tempLanHosting;
+                                _tempLanHosting = false;
+                                _roomCode = string.Empty;
+                                _localIpv4 = string.Empty;
+                                _rpcPort = 0;
+                                _stopEventName = string.Empty;
+                                _peers = [];
+                            }
+                            if (restoreTempHosting) RestoreTemporaryLanHosting();
                             ClearActiveSessionFile();
                             UpdateState(EasyTierRoomState.Stopped, status: string.Empty,
                                 error: "EasyTier process exited.");
@@ -690,17 +710,22 @@ public sealed class EasyTierService : IDisposable
 
         string stopEvt;
         Process? proc;
+        bool restoreTempHosting;
         lock (_gate)
         {
             stopEvt = _stopEventName;
             _stopEventName = string.Empty;
             proc = _ownedProcess;
             _ownedProcess = null;
+            restoreTempHosting = _tempLanHosting;
+            _tempLanHosting = false;
             _roomCode = string.Empty;
             _localIpv4 = string.Empty;
             _rpcPort = 0;
             _peers = [];
         }
+
+        if (restoreTempHosting) RestoreTemporaryLanHosting();
 
         if (!string.IsNullOrEmpty(stopEvt))
         {
@@ -883,12 +908,43 @@ public sealed class EasyTierService : IDisposable
                 _stopEventName = saved.StopEventName;
                 _activeP2pOnly = saved.P2pOnly;
                 _activeUdpBroadcast = saved.UdpBroadcast;
+                _tempLanHosting = saved.TempLanHosting;
                 _state = EasyTierRoomState.Starting;
             }
+            if (saved.TempLanHosting) EnsureTemporaryLanHosting();
             StartPollingLoop(cliPath, saved.RpcPort);
         }
         catch
         {
+        }
+    }
+
+    private bool EnsureTemporaryLanHosting()
+    {
+        if (_lanRemote == null) return false;
+        if (_lanRemote.IsHosting) return !_settings.Settings.AllowLanRemoteControl;
+        try
+        {
+            _lanRemote.SetHosting(true, _settings.Settings.LanListenPort);
+            return !_settings.Settings.AllowLanRemoteControl;
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Temporary LAN hosting for Virtual LAN failed: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void RestoreTemporaryLanHosting()
+    {
+        if (_lanRemote == null || _settings.Settings.AllowLanRemoteControl) return;
+        try
+        {
+            _lanRemote.SetHosting(false, _settings.Settings.LanListenPort);
+        }
+        catch (Exception ex)
+        {
+            _log.Warn($"Restoring LAN hosting state after leaving Virtual LAN failed: {ex.Message}");
         }
     }
 
@@ -1062,5 +1118,6 @@ public sealed class EasyTierService : IDisposable
         int RpcPort,
         string StopEventName,
         bool P2pOnly,
-        bool UdpBroadcast);
+        bool UdpBroadcast,
+        bool TempLanHosting = false);
 }

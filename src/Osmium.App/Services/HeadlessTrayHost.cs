@@ -109,7 +109,20 @@ internal static class HeadlessTrayHost
             }
             Thread.Sleep(100);
         }
-        return !IsRunning();
+        if (IsRunning())
+        {
+            // Clear yield if tray host did not exit within timeout so it cannot exit later unexpectedly.
+            try
+            {
+                if (EventWaitHandle.TryOpenExisting(TrayHostYieldEventName, out var yieldEvt))
+                {
+                    using (yieldEvt) yieldEvt.Reset();
+                }
+            }
+            catch { }
+            return false;
+        }
+        return true;
     }
 
     public static void LaunchDetached(int waitPid)

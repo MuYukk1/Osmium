@@ -134,7 +134,6 @@ public sealed partial class LanDevicesPage : Page
     private bool _vlanLoading;
     private bool _vlanProbingPeer;
     private bool _vlanProbingNodes;
-    private static bool s_autoEnabledLanHostingForRoom;
     private EasyTierRoomState _lastVlanState = EasyTierRoomState.Stopped;
     private IReadOnlyList<BootstrapNodeProbeResult> _lastNodeProbeResults = [];
     private CancellationTokenSource? _vlanOpCts;
@@ -257,21 +256,22 @@ public sealed partial class LanDevicesPage : Page
     {
         bool busy = snap.State is EasyTierRoomState.Downloading or EasyTierRoomState.Starting;
         bool running = snap.State == EasyTierRoomState.Running;
+        bool canLeave = running || (snap.State == EasyTierRoomState.Error && !string.IsNullOrEmpty(snap.RoomCode));
 
         VlanProgressRing.IsActive = busy;
         VlanProgressRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
-        VlanRoomCodeBox.IsEnabled = !busy && !running;
-        VlanGenerateCodeButton.IsEnabled = !busy && !running;
-        VlanP2pOnlySwitch.IsEnabled = !busy && !running;
-        VlanUdpBroadcastSwitch.IsEnabled = !busy && !running;
-        VlanBootstrapNodesBox.IsEnabled = !busy && !running;
-        VlanResetDefaultNodesButton.IsEnabled = !busy && !running && !_vlanProbingNodes;
+        VlanRoomCodeBox.IsEnabled = !busy && !canLeave;
+        VlanGenerateCodeButton.IsEnabled = !busy && !canLeave;
+        VlanP2pOnlySwitch.IsEnabled = !busy && !canLeave;
+        VlanUdpBroadcastSwitch.IsEnabled = !busy && !canLeave;
+        VlanBootstrapNodesBox.IsEnabled = !busy && !canLeave;
+        VlanResetDefaultNodesButton.IsEnabled = !busy && !canLeave && !_vlanProbingNodes;
         VlanTestNodesButton.IsEnabled = !_vlanProbingNodes;
-        VlanApplyFastestNodesButton.IsEnabled = !busy && !running && !_vlanProbingNodes &&
+        VlanApplyFastestNodesButton.IsEnabled = !busy && !canLeave && !_vlanProbingNodes &&
             _lastNodeProbeResults.Any(r => r.Reachable);
 
         VlanJoinLeaveButton.IsEnabled = !busy;
-        VlanJoinLeaveButton.Content = LocalizationService.GetString(running ? "VLan_LeaveRoom" : "VLan_JoinRoom");
+        VlanJoinLeaveButton.Content = LocalizationService.GetString(canLeave ? "VLan_LeaveRoom" : "VLan_JoinRoom");
 
         VlanRoomStatusText.Text = snap.State switch
         {
@@ -469,21 +469,13 @@ public sealed partial class LanDevicesPage : Page
     private async void VlanJoinLeaveButton_Click(object sender, RoutedEventArgs e)
     {
         var snap = EasyTier.GetSnapshot();
-        if (snap.State is EasyTierRoomState.Running or EasyTierRoomState.Error &&
-            !string.IsNullOrEmpty(snap.RoomCode) && snap.State == EasyTierRoomState.Running)
+        bool canLeave = snap.State == EasyTierRoomState.Running ||
+            (snap.State == EasyTierRoomState.Error && !string.IsNullOrEmpty(snap.RoomCode));
+        if (canLeave)
         {
             VlanStatusInfoBar.IsOpen = false;
             await EasyTier.LeaveRoomAsync();
-            if (s_autoEnabledLanHostingForRoom && !App.Engine.SettingsService.Settings.AllowLanRemoteControl)
-            {
-                s_autoEnabledLanHostingForRoom = false;
-                try
-                {
-                    Service.SetHosting(false, App.Engine.SettingsService.Settings.LanListenPort);
-                    if (_active) RefreshHostingControls();
-                }
-                catch { }
-            }
+            if (_active) RefreshHostingControls();
             return;
         }
 
@@ -510,27 +502,10 @@ public sealed partial class LanDevicesPage : Page
             s.VirtualLanUdpBroadcast,
             s.VirtualLanBootstrapNodes,
             _vlanOpCts.Token);
-        if (!ok)
+        if (_active) RefreshHostingControls();
+        if (!ok && _active && !string.IsNullOrWhiteSpace(err))
         {
-            if (_active && !string.IsNullOrWhiteSpace(err))
-                ShowVlanNotice(InfoBarSeverity.Error, err);
-            return;
-        }
-
-        // Only enable temporary LAN hosting AFTER joining succeeds (and without permanently mutating
-        // AllowLanRemoteControl in settings.json), so leaving restores the user's original preference.
-        if (!Service.IsHosting)
-        {
-            try
-            {
-                Service.SetHosting(true, s.LanListenPort);
-                s_autoEnabledLanHostingForRoom = !s.AllowLanRemoteControl;
-                if (_active) RefreshHostingControls();
-            }
-            catch (Exception ex)
-            {
-                App.Engine.Logging.Warn($"Auto-enabling temporary LAN hosting for Virtual LAN failed: {ex.Message}");
-            }
+            ShowVlanNotice(InfoBarSeverity.Error, err);
         }
     }
 

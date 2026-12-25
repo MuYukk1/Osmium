@@ -233,8 +233,8 @@ namespace osmium::video
 
             const bool rttNormal = (baselineRttMs == 0) ||
                 (rttMs <= baselineRttMs + (std::max)(40U, baselineRttMs / 2U));
-            // Ping telemetry caps at 126‰ (63 * 2‰); treat >= 100‰ (10%+) with normal RTT
-            // sustained over >= 1.5s (>= 3 samples) as MTU blackhole symptom.
+            // Ping telemetry caps at 126‰ (63 * 2‰); require strictly consecutive >= 100‰ (10%+)
+            // with normal RTT sustained over >= 1.5s (>= 3 samples) so sporadic Wi-Fi loss does not false-trigger.
             if (lossPermille >= 100U && rttNormal)
             {
                 if (m_LossHeuristicStreak == 0) m_LossHeuristicSinceMs = nowMs;
@@ -244,7 +244,7 @@ namespace osmium::video
                     return OnBlackholeSignal(nowMs, nextProbeId);
                 }
             }
-            else if (lossPermille < 30U)
+            else
             {
                 m_LossHeuristicStreak = 0;
                 m_LossHeuristicSinceMs = 0;

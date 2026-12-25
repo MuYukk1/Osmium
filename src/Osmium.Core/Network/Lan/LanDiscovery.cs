@@ -87,6 +87,8 @@ internal static class LanDiscovery
 
                     var peer = ParseReply(buffer, source.Address);
                     if (peer == null) continue;
+                    bool stopNow = false;
+                    bool shortenForVirtualTarget = false;
                     lock (peers)
                     {
                         if (peers.TryGetValue(peer.Fingerprint, out var existing))
@@ -95,19 +97,34 @@ internal static class LanDiscovery
                             if (existing.IsVirtual && !network.IsVirtual)
                             {
                                 peers[peer.Fingerprint] = (peer, false);
+                                if (peer.Fingerprint == untilFingerprint) stopNow = true;
                             }
-                            continue;
                         }
-                        if (peers.Count >= MaxResults) return;
-                        peers[peer.Fingerprint] = (peer, network.IsVirtual);
-                        if (peers.Count < MaxResults &&
-                            (peer.Fingerprint != untilFingerprint || network.IsVirtual))
+                        else
                         {
-                            continue;
+                            if (peers.Count >= MaxResults) return;
+                            peers[peer.Fingerprint] = (peer, network.IsVirtual);
+                            if (peers.Count >= MaxResults)
+                            {
+                                stopNow = true;
+                            }
+                            else if (peer.Fingerprint == untilFingerprint)
+                            {
+                                if (!network.IsVirtual) stopNow = true;
+                                else shortenForVirtualTarget = true;
+                            }
                         }
                     }
-                    deadline.Cancel();
-                    break;
+                    if (stopNow)
+                    {
+                        deadline.Cancel();
+                        break;
+                    }
+                    if (shortenForVirtualTarget)
+                    {
+                        // Give physical LAN at most 120ms to beat a virtual LAN reply instead of waiting the full 1.8s scan timeout.
+                        try { deadline.CancelAfter(120); } catch (ObjectDisposedException) { }
+                    }
                 }
             }
             catch (SocketException) { }

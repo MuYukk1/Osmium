@@ -1655,7 +1655,8 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         bool& outVideoFailure,
         FrameOutput& output,
         bool newerFrameReady,
-        uint32_t frameId)
+        uint32_t frameId,
+        bool skipRender)
     {
         std::lock_guard<std::mutex> lock(m_RenderMutex);
         outDecodeMs = 0.0;
@@ -1736,6 +1737,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         }
 
         bool drewAny = false;
+        bool skippedRender = false;
         while (err >= 0)
         {
             err = avcodec_receive_frame(m_CodecCtx, m_Frame);
@@ -1778,13 +1780,22 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             }
 
             ++output.decoded;
+            outDecodeMs = static_cast<double>(NowMicros() - t0) / 1000.0;
+            // Catch-up optimization: when newer consecutive frames are already queued,
+            // keep FFmpeg reference chain updated but skip expensive cross-GPU readback,
+            // color conversion, texture upload, and swap-chain present for stale frames.
+            if (skipRender && m_HasLastFrame)
+            {
+                skippedRender = true;
+                av_frame_unref(m_Frame);
+                continue;
+            }
             bool drawn = false;
             m_LastSrcHdr = srcHdr;
             const bool pair = (colorFlags & proto::kVideoFlagDesktopPair) != 0;
             if (pair != m_RenderDesktopPair) m_HasLastFrame = false;
             m_RenderDesktopPair = pair;
 
-            outDecodeMs = static_cast<double>(NowMicros() - t0) / 1000.0;
             ResizeSwapChainIfNeeded(srcHdr);
 
             if (m_Frame->format == AV_PIX_FMT_D3D11)
@@ -1878,8 +1889,9 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
             m_ConsecutiveNoOutput = 0;
             m_NeedsKeyframe = false;
             m_DiagNeedsKeyframe.store(false, std::memory_order_relaxed);
-            outVideoFailure = srcHdr && !drewAny;
-            return drewAny;
+            const bool frameHandled = drewAny || skippedRender;
+            outVideoFailure = srcHdr && !frameHandled;
+            return frameHandled;
         }
         if (err == AVERROR(EAGAIN))
         {

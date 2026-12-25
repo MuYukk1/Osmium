@@ -160,7 +160,7 @@ public sealed class EngineService : IDisposable
         Coordinator = new P2PCoordinator(SettingsService, Signaling, AccountService, Logging);
         Signaling.CanHostStandaloneFiles = Coordinator.CanHostStandaloneFiles;
         LanRemote = new LanRemoteService(SettingsService, Coordinator, Logging);
-        EasyTier = new EasyTierService(SettingsService, Logging);
+        EasyTier = new EasyTierService(SettingsService, Logging, LanRemote);
         DeviceWallpapers = new DeviceWallpaperStore(SettingsService.DataDirectory, Logging);
         RemotePower = new RemotePowerService(SettingsService, AccountService, Coordinator, Logging);
         QuickLaunch = new QuickLaunchHostService(SettingsService, AccountService, Signaling, Coordinator, Logging);
