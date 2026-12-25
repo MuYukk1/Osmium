@@ -299,8 +299,6 @@ public sealed partial class RemoteSessionWindow : Window
         if (_isUpdatingUi) return;
         _fileTransferEnabled = FileTransferMenuItem.IsChecked;
 
-        var s = App.Engine.SettingsService.Settings;
-        s.EnableFileTransfer = _fileTransferEnabled;
         UpdateSessionProfileOverride(p => p.FileTransfer = _fileTransferEnabled);
 
         SendAuxFeatureConfig();

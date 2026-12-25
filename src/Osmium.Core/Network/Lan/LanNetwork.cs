@@ -30,7 +30,7 @@ internal static class LanNetwork
 
         public bool Reaches(IPAddress peer)
         {
-            if (!IsPrivate(peer) || peer.Equals(Address) || peer.Equals(Broadcast)) return false;
+            if ((!IsPrivate(peer) && !IsCgnat(peer)) || peer.Equals(Address) || peer.Equals(Broadcast)) return false;
             uint value = ToNumber(peer);
             return (value & Mask) == Network && (value != Network || Mask == 0xFFFFFFFE);
         }
@@ -65,11 +65,13 @@ internal static class LanNetwork
         foreach (var adapter in adapters)
         {
             if (adapter.OperationalStatus != OperationalStatus.Up ||
-                adapter.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
                 continue;
 
             bool isPreferred = hasPref && string.Equals(adapter.Id, preferredId, StringComparison.OrdinalIgnoreCase);
             if (hasPref && policy == NetworkAdapterPolicy.OnlySelected && !isPreferred)
+                continue;
+            if (!isPreferred && adapter.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
                 continue;
 
             UnicastIPAddressInformationCollection unicast;
@@ -84,7 +86,8 @@ internal static class LanNetwork
 
             foreach (var entry in unicast)
             {
-                if (!IsPrivate(entry.Address) || entry.PrefixLength is < 1 or > 31) continue;
+                bool allowedAddress = IsPrivate(entry.Address) || (isPreferred && IsCgnat(entry.Address));
+                if (!allowedAddress || entry.PrefixLength is < 1 or > 31) continue;
                 uint mask = uint.MaxValue << (32 - entry.PrefixLength);
                 uint network = ToNumber(entry.Address) & mask;
                 var broadcast = entry.PrefixLength == 31 ? IPAddress.None : FromNumber(network | ~mask);
@@ -96,10 +99,10 @@ internal static class LanNetwork
             if (preferredAddresses.Count + addresses.Count >= MaxAddresses) break;
         }
 
+        if (hasPref && policy == NetworkAdapterPolicy.OnlySelected)
+            return preferredAddresses.ToArray();
         if (preferredAddresses.Count > 0)
         {
-            if (policy == NetworkAdapterPolicy.OnlySelected)
-                return preferredAddresses.ToArray();
             preferredAddresses.AddRange(addresses);
             return preferredAddresses.ToArray();
         }
@@ -111,6 +114,13 @@ internal static class LanNetwork
         if (address.AddressFamily != AddressFamily.InterNetwork) return false;
         uint ip = ToNumber(address);
         return (ip >> 24) == 10 || (ip >> 20) == 0xAC1 || (ip >> 16) == 0xC0A8;
+    }
+
+    public static bool IsCgnat(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetwork) return false;
+        uint ip = ToNumber(address);
+        return (ip >> 22) == 0x191; // 100.64.0.0/10 (Tailscale / EasyTier / CGNAT virtual mesh)
     }
 
     public static uint ToNumber(IPAddress address)

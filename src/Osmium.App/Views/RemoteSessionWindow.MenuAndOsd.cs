@@ -1241,7 +1241,6 @@ public sealed partial class RemoteSessionWindow : Window
             _targetCustomHeight = opt.TargetH;
             _targetScalePercent = opt.Percent > 0 ? opt.Percent : 100;
 
-            App.Engine.SettingsService.Settings.ClientScalePercent = _targetScalePercent;
             UpdateSessionProfileOverride(p =>
             {
                 p.TargetWidth = _targetCustomWidth;
@@ -1405,7 +1404,6 @@ public sealed partial class RemoteSessionWindow : Window
         _userPausedVirtualCapture = false;
         UpdateMouseModeStatusLabel();
 
-        App.Engine.SettingsService.Settings.PreferredMouseMode = (RemoteMouseMode)_mouseMode;
         UpdateSessionProfileOverride(p => p.MouseMode = (RemoteMouseMode)_mouseMode);
 
         NativeMethods.Osmium_ClientSetMouseMode(_clientHandle, _mouseMode, _mouseMode != 1 ? 1 : 0);
@@ -1481,7 +1479,6 @@ public sealed partial class RemoteSessionWindow : Window
         if (sender is RadioMenuFlyoutItem { Tag: string id })
         {
             _selectedLocalMicId = id;
-            App.Engine.SettingsService.Settings.PreferredLocalMicDeviceId = id;
             SyncLocalMicState();
             if (_micState != OsmiumMicState.Off && _clientHandle != IntPtr.Zero) RequestVirtualAudio();
             UpdateSessionProfileOverride(p => p.LocalMicDeviceId = _selectedLocalMicId);

@@ -270,6 +270,8 @@ namespace osmium
         int32_t m_SelectedAdapterPolicy = 0;
         bool m_SelectedAdapterMatched = false;
         bool m_SelectedAdapterIsVirtual = false;
+        DWORD m_SelectedIfIndex4 = 0;
+        DWORD m_SelectedIfIndex6 = 0;
         std::vector<natpunch::IPv6OnLinkNetwork> m_IPv6OnLinkNetworks;
         std::vector<SOCKET> m_ExtraSocks;
         std::vector<BoundV6Socket> m_ExtraV6Socks;
@@ -305,6 +307,7 @@ namespace osmium
         proto::PeerRole m_KeyDerivedRole = proto::PeerRole::Client;
 
         std::mutex m_SendMutex;
+        std::mutex m_SocketSendMutex;
         std::mutex m_RecvCryptoMutex;
 
         std::atomic<uint64_t> m_SendSequence{1};

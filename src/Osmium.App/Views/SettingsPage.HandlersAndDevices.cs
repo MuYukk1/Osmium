@@ -238,6 +238,18 @@ public sealed partial class SettingsPage : Page
             s.NetworkAdapterPolicy = (NetworkAdapterPolicy)val;
             RowPreferredNetworkAdapter.Visibility = s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
                 ? Visibility.Visible : Visibility.Collapsed;
+            if (s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto)
+            {
+                _loading = true;
+                try
+                {
+                    PopulateNetworkAdapterCombo(s.PreferredNetworkAdapterId);
+                }
+                finally
+                {
+                    _loading = false;
+                }
+            }
             App.Engine.SettingsService.SaveSettings();
             App.Engine.ApplyNetworkPreferences();
         }

@@ -192,16 +192,24 @@ namespace osmium::video
                 (!fastRelayStart && now - lastChangeMs < settleMs)) return current;
 
             const bool rapid = !gentleProbe && !cautious && failures == 0 && (!retryAtMs || now - cleanSinceMs >= 1400);
-            const int step = sustainedRelay ? std::clamp(current / (disruptiveEncoder ? 8 : 14), 400, 1200) :
+            const int step = sustainedRelay ? std::clamp(current / (disruptiveEncoder ? 6 : 14), 400, 1200) :
                              rapid ? std::clamp(current * 65 / 100,
                                                recovering ? 1200 : 500, recovering ? 3500 : 12000)
-                                   : std::clamp(current / 5, 120, 3500);
+                                   : std::clamp(current / (disruptiveEncoder ? 4 : 5),
+                                                disruptiveEncoder ? 500 : 120, 3500);
             previousKbps = current;
             lastChangeMs = now;
             probeRttMs = rttMs;
             cleanSamples = 0;
             const int probeCeiling = fastRelayStart ? (std::min)(ceiling, relayStartTarget) : ceiling;
-            return (std::min)(probeCeiling, current + step);
+            int nextBitrate = (std::min)(probeCeiling, current + step);
+            // Snap to ceiling when close enough for disruptive encoders so we don't stall below target.
+            if (disruptiveEncoder && !fastRelayStart && nextBitrate < probeCeiling &&
+                (probeCeiling - nextBitrate) * 100 <= probeCeiling * 10)
+            {
+                nextBitrate = probeCeiling;
+            }
+            return nextBitrate;
         }
 
         void CheckTimeout(uint64_t now)

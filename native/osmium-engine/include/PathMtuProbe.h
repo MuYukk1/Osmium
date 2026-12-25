@@ -45,7 +45,7 @@ namespace osmium::video
             return -1;
         }
 
-        void Reset(int32_t route, uint32_t migration, uint64_t nowMs)
+        void Reset(int32_t route, uint32_t migration, uint64_t nowMs, uint32_t minValidProbeId = 0)
         {
             m_Route = route;
             m_Migration = migration;
@@ -54,6 +54,7 @@ namespace osmium::video
             m_PeerSupportsProbe = false;
             m_Done = false;
             m_Round = 0;
+            m_MinValidProbeId = minValidProbeId;
             m_NextProbeAtMs = nowMs + 40ULL;
             m_FinalizeAtMs = 0;
             m_ReprobeAtMs = 0;
@@ -75,6 +76,7 @@ namespace osmium::video
             uint32_t rttMs,
             bool isRelay,
             int32_t manualOverride,
+            uint32_t nextProbeId,
             std::vector<uint16_t>& outPayloads)
         {
             outPayloads.clear();
@@ -88,6 +90,7 @@ namespace osmium::video
                     m_CeilingTier = kMaxTier;
                     m_Done = false;
                     m_Round = 0;
+                    m_MinValidProbeId = nextProbeId;
                     m_NextProbeAtMs = nowMs;
                     m_FinalizeAtMs = 0;
                     m_Acked.fill(false);
@@ -103,7 +106,7 @@ namespace osmium::video
             {
                 if (m_FinalizeAtMs > 0 && nowMs >= m_FinalizeAtMs)
                 {
-                    Finalize();
+                    Finalize(nowMs);
                 }
                 return;
             }
@@ -125,11 +128,13 @@ namespace osmium::video
             }
 
             ++m_Round;
-            const uint64_t stepWait = std::clamp<uint64_t>(static_cast<uint64_t>(rttMs) * 2ULL + 80ULL, 120ULL, 500ULL);
+            // Use conservative 150ms default RTT when no RTT sample has arrived yet (H-2).
+            const uint64_t effectiveRtt = rttMs > 0 ? static_cast<uint64_t>(rttMs) : 150ULL;
+            const uint64_t stepWait = std::clamp<uint64_t>(effectiveRtt * 2ULL + 80ULL, 150ULL, 650ULL);
             m_NextProbeAtMs = nowMs + stepWait;
             if (m_Round >= kMaxRounds)
             {
-                m_FinalizeAtMs = nowMs + std::clamp<uint64_t>(static_cast<uint64_t>(rttMs) * 2ULL + 120ULL, 180ULL, 600ULL);
+                m_FinalizeAtMs = nowMs + std::clamp<uint64_t>(effectiveRtt * 2ULL + 120ULL, 220ULL, 800ULL);
             }
         }
 
@@ -160,8 +165,11 @@ namespace osmium::video
         }
 
         // Returns true if ActiveChunkPayload changed.
-        bool OnProbeAck(uint16_t payloadSize)
+        // Rejects late ACKs from older paths or pre-blackhole probe generations (H-2).
+        bool OnProbeAck(uint32_t probeId, uint16_t payloadSize)
         {
+            if (probeId < m_MinValidProbeId) return false;
+
             m_PeerSupportsProbe = true;
             if (payloadSize == 0) return false;
 
@@ -184,7 +192,7 @@ namespace osmium::video
 
         // Called on explicit client 1/N blackhole hint or host high-loss/low-RTT heuristic.
         // Returns true if active payload stepped down.
-        bool OnBlackholeSignal(uint64_t nowMs)
+        bool OnBlackholeSignal(uint64_t nowMs, uint32_t nextProbeId)
         {
             if (m_LastBlackholeStepMs > 0 && nowMs - m_LastBlackholeStepMs < 2500ULL)
                 return false;
@@ -196,8 +204,11 @@ namespace osmium::video
 
             --m_ActiveTier;
             m_CeilingTier = m_ActiveTier;
+            m_MinValidProbeId = nextProbeId;
             m_Done = true;
-            m_ReprobeAtMs = nowMs + 30000ULL;
+            // Only schedule upward reprobe when peer actually speaks MtuProbe (H-2).
+            // Unmodified peers stay safely at the stepped-down tier without 30s bounce loops.
+            m_ReprobeAtMs = m_PeerSupportsProbe ? (nowMs + 30000ULL) : 0ULL;
             return true;
         }
 
@@ -209,7 +220,8 @@ namespace osmium::video
             int32_t manualOverride,
             uint32_t lossPermille,
             uint32_t rttMs,
-            uint32_t baselineRttMs)
+            uint32_t baselineRttMs,
+            uint32_t nextProbeId)
         {
             if (isRelay || manualOverride > 0 || m_ActiveTier == 0 || rttMs == 0)
             {
@@ -226,7 +238,7 @@ namespace osmium::video
                 ++m_LossHeuristicStreak;
                 if (m_LossHeuristicStreak >= 2 && nowMs - m_LossHeuristicSinceMs >= 1000ULL)
                 {
-                    return OnBlackholeSignal(nowMs);
+                    return OnBlackholeSignal(nowMs, nextProbeId);
                 }
             }
             else if (lossPermille < 150U)
@@ -237,14 +249,14 @@ namespace osmium::video
             return false;
         }
 
-        size_t ActiveChunkPayload(bool congestedWan, int32_t manualOverride) const
+        size_t ActiveChunkPayload(bool congestedWan, int32_t manualOverride, bool ipv6WithFec = false) const
         {
+            const size_t maxAllowed = ipv6WithFec ? size_t{1360} : proto::kMaxLanVideoChunkPayload;
             if (manualOverride > 0)
             {
-                return std::clamp<size_t>(
-                    static_cast<size_t>(manualOverride), 512, proto::kMaxLanVideoChunkPayload);
+                return std::clamp<size_t>(static_cast<size_t>(manualOverride), 512, maxAllowed);
             }
-            size_t payload = kTiers[m_ActiveTier];
+            size_t payload = (std::min)(kTiers[m_ActiveTier], maxAllowed);
             if (congestedWan && payload > proto::kMaxWanCongestedVideoChunkPayload)
             {
                 payload = proto::kMaxWanCongestedVideoChunkPayload;
@@ -268,19 +280,25 @@ namespace osmium::video
             return kNoTier;
         }
 
-        void Finalize()
+        void Finalize(uint64_t nowMs)
         {
             m_Done = true;
             if (m_PeerSupportsProbe)
             {
                 const size_t highest = HighestAckedTier();
                 m_ActiveTier = (highest != kNoTier) ? highest : 0;
+                // If transient loss forced us down to 912B without a local DF error at 1072B,
+                // schedule a cautious reprobe so we don't stay stuck at 912B forever (H-2).
+                if (m_ActiveTier == 0 && !m_HardFailed[kColdStartTier])
+                {
+                    m_ReprobeAtMs = nowMs + 45000ULL;
+                }
             }
             else
             {
-                // Peer ignored MtuProbe (likely older upstream build).
-                // Stay at cold-start 1072B unless local OS forced lower; safe on all tunnels & LAN.
-                m_ActiveTier = (std::min)(kColdStartTier, m_CeilingTier);
+                // Peer ignored MtuProbe (older upstream build). Stay at safe 1072B unless local DF
+                // or blackhole heuristic stepped lower.
+                m_ActiveTier = (std::min)(m_ActiveTier, (std::min)(kColdStartTier, m_CeilingTier));
             }
         }
 
@@ -288,6 +306,7 @@ namespace osmium::video
         uint32_t m_Migration = UINT32_MAX;
         size_t m_ActiveTier = kColdStartTier;
         size_t m_CeilingTier = kMaxTier;
+        uint32_t m_MinValidProbeId = 0;
         bool m_PeerSupportsProbe = false;
         bool m_Done = false;
         uint32_t m_Round = 0;

@@ -1081,7 +1081,39 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (IsViewOnly || string.IsNullOrWhiteSpace(_launchArgs.TargetDeviceId)) return;
         mutate(_profileOverrides);
+        PruneMatchingGlobalDefaults(_profileOverrides, App.Engine.SettingsService.Settings);
         SaveSessionProfile();
+    }
+
+    private static void PruneMatchingGlobalDefaults(RemoteSessionProfile profile, OsmiumSettings s)
+    {
+        if (profile.TargetWidth.HasValue && profile.TargetHeight.HasValue &&
+            profile.TargetWidth.Value == s.TargetWidth && profile.TargetHeight.Value == s.TargetHeight)
+        {
+            profile.TargetWidth = null;
+            profile.TargetHeight = null;
+        }
+        if (profile.ScalePercent == s.ClientScalePercent) profile.ScalePercent = null;
+        if (profile.Fps == s.Fps) profile.Fps = null;
+        if (profile.AutoAdjustBitrate == s.AutoAdjustBitrate) profile.AutoAdjustBitrate = null;
+        bool effectiveAutoBitrate = profile.AutoAdjustBitrate ?? s.AutoAdjustBitrate;
+        if (effectiveAutoBitrate || profile.BitrateKbps == s.BitrateKbps) profile.BitrateKbps = null;
+        if (profile.EnableHdr == s.EnableHdr) profile.EnableHdr = null;
+        if (profile.EnableYuv444 == s.EnableYuv444) profile.EnableYuv444 = null;
+        if (profile.EnableVsync == s.EnableVsync) profile.EnableVsync = null;
+        if (profile.MouseMode == s.PreferredMouseMode) profile.MouseMode = null;
+        if (profile.KeyboardMapping == RemoteKeyboardMapping.Physical) profile.KeyboardMapping = null;
+        if (profile.PreferVirtualKeyboard == false) profile.PreferVirtualKeyboard = null;
+        if (profile.VirtualSpeaker == s.MuteHostSpeakers) profile.VirtualSpeaker = null;
+        if (profile.VirtualMic == false) profile.VirtualMic = null;
+        if (profile.LocalMicDeviceId != null &&
+            string.Equals(profile.LocalMicDeviceId, s.PreferredLocalMicDeviceId ?? string.Empty, StringComparison.Ordinal))
+        {
+            profile.LocalMicDeviceId = null;
+        }
+        if (profile.SharedClipboard == s.EnableSharedClipboard) profile.SharedClipboard = null;
+        if (profile.FileTransfer == s.EnableFileTransfer) profile.FileTransfer = null;
+        if (profile.PrivacyScreen == false) profile.PrivacyScreen = null;
     }
 
     private void SaveSessionProfile()
@@ -1099,6 +1131,9 @@ public sealed partial class RemoteSessionWindow : Window
         _savedProfile = null;
         _profileOverrides = new RemoteSessionProfile { IsSparse = true };
 
+        bool keyboardMappingChanged = _keyboardMapping != RemoteKeyboardMapping.Physical;
+        if (keyboardMappingChanged) ReleaseSessionKeyboard();
+
         _isUpdatingUi = true;
         try
         {
@@ -1114,9 +1149,13 @@ public sealed partial class RemoteSessionWindow : Window
             _enableYuv444 = s.EnableYuv444;
             _enableVsync = s.EnableVsync;
             _mouseMode = (int)s.PreferredMouseMode;
+            if (!UsesLocalCursor) ClearRemoteCursorImage();
+            _smartMouseStatus = null;
+            _userPausedVirtualCapture = false;
             _keyboardMapping = RemoteKeyboardMapping.Physical;
             _preferVirtualKeyboard = false;
             _virtualSpeakerEnabled = s.MuteHostSpeakers;
+            _micState = OsmiumMicState.Off;
             _selectedLocalMicId = s.PreferredLocalMicDeviceId ?? string.Empty;
             _sharedClipboardEnabled = s.EnableSharedClipboard;
             _fileTransferEnabled = s.EnableFileTransfer;
@@ -1128,9 +1167,16 @@ public sealed partial class RemoteSessionWindow : Window
             Yuv444MenuItem.IsChecked = _enableYuv444;
             VsyncMenuItem.IsChecked = _enableVsync;
             VirtualSpeakerMenuItem.IsChecked = _virtualSpeakerEnabled;
+            UpdateMicMenuItem();
+            RefreshLocalMicList();
             SharedClipboardMenuItem.IsChecked = _sharedClipboardEnabled;
-            ClipboardStatus.SetSyncEnabled(_sharedClipboardEnabled, _auxChannel?.HostAllowsClipboard);
+            ClipboardStatus.SetSyncEnabled(_sharedClipboardEnabled && !_lanClipboardDenied, _auxChannel?.HostAllowsClipboard);
             FileTransferMenuItem.IsChecked = _fileTransferEnabled;
+            if (!_fileTransferEnabled)
+            {
+                Volatile.Read(ref _auxChannel)?.CancelAllFileTransfers();
+                _latestTransferStatusText = string.Empty;
+            }
             UpdateMouseModeStatusLabel();
             UpdateKeyboardStatus();
             PopulateFpsMenu();
@@ -1148,7 +1194,19 @@ public sealed partial class RemoteSessionWindow : Window
             NativeMethods.Osmium_ClientSetVsync(_clientHandle, _enableVsync ? 1 : 0);
             NativeMethods.Osmium_ClientSetMouseMode(_clientHandle, _mouseMode, _mouseMode != 1 ? 1 : 0);
             RequestVirtualAudio();
+            if (_hostStatus.PrivacyScreenActive)
+            {
+                NativeMethods.Osmium_ClientSendSystemAction(_clientHandle, 7);
+            }
         }
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_isClosed)
+            {
+                VideoInputSurface.Focus(FocusState.Programmatic);
+                SyncKeyboardHookAndCursorCapture();
+            }
+        });
         SendAuxFeatureConfig();
         Volatile.Read(ref _clipboardSync)?.Check(refresh: true, refreshFiles: true);
         ShowTopToast(LocalizationService.GetString("Session_ToastProfileResetToGlobal"));

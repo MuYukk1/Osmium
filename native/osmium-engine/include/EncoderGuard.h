@@ -14,6 +14,16 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace osmium::video
 {
     // Universal reopen throttle for encoders that cannot hot-update bitrate without
@@ -24,16 +34,19 @@ namespace osmium::video
         bool severeDrop = false;
     };
 
-    constexpr uint64_t kNonRuntimeBitrateReopenCooldownMs = 6500ULL;
+    constexpr uint64_t kNonRuntimeBitrateReopenCooldownMs = 6000ULL;
     constexpr uint64_t kNonRuntimeBitrateSevereCooldownMs = 3500ULL;
+    constexpr uint64_t kNonRuntimeBitrateCatchupCooldownMs = 12000ULL;
     constexpr uint64_t kNonRuntimeProfileReopenCooldownMs = 4000ULL;
-    constexpr int32_t kNonRuntimeBitrateMinDeltaPercent = 25;
+    constexpr int32_t kNonRuntimeBitrateMinDeltaPercent = 15;
 
     inline BitrateReopenDecision EvaluateBitrateReopen(
         bool supportsRuntimeBitrate,
         int32_t activeKbps,
         int32_t effectiveKbps,
-        uint64_t reopenElapsedMs)
+        uint64_t reopenElapsedMs,
+        int32_t configuredKbps = 0,
+        int32_t floorKbps = 0)
     {
         if (supportsRuntimeBitrate || activeKbps <= 0 || effectiveKbps <= 0 || effectiveKbps == activeKbps)
         {
@@ -46,10 +59,20 @@ namespace osmium::video
             return {reopenElapsedMs >= kNonRuntimeBitrateSevereCooldownMs, true};
         }
 
+        // Catch-up guarantee (C-1): after 12s, apply any pending target change so
+        // VideoBitrateProbe (which checks applied == current) can never deadlock.
+        if (reopenElapsedMs >= kNonRuntimeBitrateCatchupCooldownMs)
+        {
+            return {true, false};
+        }
+
         const int64_t diff = std::abs(static_cast<int64_t>(effectiveKbps) - static_cast<int64_t>(activeKbps));
+        const bool hitBoundary = (configuredKbps > 0 && effectiveKbps == configuredKbps) ||
+                                 (floorKbps > 0 && effectiveKbps == floorKbps);
         const bool significantDelta =
             (diff * 100LL >= static_cast<int64_t>(activeKbps) * kNonRuntimeBitrateMinDeltaPercent) ||
-            (diff >= 1500LL && activeKbps <= 4000);
+            (hitBoundary && diff * 100LL >= static_cast<int64_t>(activeKbps) * 8LL) ||
+            (diff >= 1200LL && activeKbps <= 4000);
         if (!significantDelta)
         {
             return {false, false};
@@ -59,19 +82,18 @@ namespace osmium::video
     }
 
     // Cross-process crash circuit breaker for hardware video encoders.
-    // Arms a lightweight breadcrumb during high-risk phases (open, reopen, and first N frames),
-    // disarms once frames encode cleanly or on graceful Shutdown(). If the process crashes
-    // inside a buggy driver/FFmpeg DLL, the next launch detects the leftover breadcrumb and
-    // demotes or disables zero-copy for that (encoder, gpu) pair for 24 hours.
+    // Uses per-PID breadcrumb files + live-PID verification so concurrent processes
+    // never falsely penalize each other, and disarms after 5 healthy frames so static
+    // desktops do not linger armed.
     class EncoderCrashGuard
     {
     public:
         static constexpr int64_t kPenaltyTtlSeconds = 24LL * 3600LL;
-        static constexpr uint32_t kHealthyFramesToDisarm = 30U;
+        static constexpr uint32_t kHealthyFramesToDisarm = 5U;
 
         struct Penalty
         {
-            int level = 0; // 1 = disable zero-copy + soft demote, >= 2 = hard demote behind other encoders
+            int level = 0; // 1 = disable zero-copy + soft demote, >= 2 = defer behind MF/SW encoders
             int64_t expiresAtUnix = 0;
         };
 
@@ -93,27 +115,27 @@ namespace osmium::video
 
             const int64_t nowSec = NowUnixSec();
             LoadPenaltiesLocked(nowSec);
-            InspectStaleBreadcrumbLocked(nowSec);
+            InspectStaleBreadcrumbsLocked(nowSec);
         }
 
-        void Arm(const std::string& dataDir, const std::string& encoderName, const std::string& gpuId, bool d3dInput)
+        bool Arm(const std::string& dataDir, const std::string& encoderName, const std::string& gpuId, bool d3dInput)
         {
             EnsureInitialized(dataDir);
             std::lock_guard<std::mutex> lock(m_Mutex);
-            if (m_DataDir.empty() || encoderName.empty()) return;
+            if (m_DataDir.empty() || encoderName.empty()) return false;
 
+            const auto path = OwnBreadcrumbPathLocked();
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            if (!out.is_open()) return false;
+            out << SanitizeField(encoderName) << "|"
+                << SanitizeField(gpuId) << "|"
+                << (d3dInput ? 1 : 0) << "|"
+                << NowUnixSec() << "|"
+                << CurrentPid() << "\n";
+            out.flush();
             m_Armed = true;
             m_ArmedKey = MakeKey(encoderName, gpuId);
-            const auto path = BreadcrumbPathLocked();
-            std::ofstream out(path, std::ios::binary | std::ios::trunc);
-            if (out.is_open())
-            {
-                out << SanitizeField(encoderName) << "|"
-                    << SanitizeField(gpuId) << "|"
-                    << (d3dInput ? 1 : 0) << "|"
-                    << NowUnixSec() << "\n";
-                out.flush();
-            }
+            return true;
         }
 
         void Disarm()
@@ -125,7 +147,7 @@ namespace osmium::video
             if (!m_DataDir.empty())
             {
                 std::error_code ec;
-                std::filesystem::remove(BreadcrumbPathLocked(), ec);
+                std::filesystem::remove(OwnBreadcrumbPathLocked(), ec);
             }
         }
 
@@ -188,6 +210,35 @@ namespace osmium::video
         }
 
     private:
+        static uint32_t CurrentPid()
+        {
+#ifdef _WIN32
+            return static_cast<uint32_t>(GetCurrentProcessId());
+#else
+            return 0U;
+#endif
+        }
+
+        static bool IsProcessAlive(uint32_t pid)
+        {
+            if (pid == 0) return false;
+            if (pid == CurrentPid()) return true;
+#ifdef _WIN32
+            HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+            if (!h)
+            {
+                // ERROR_ACCESS_DENIED means the process exists under a higher privilege (e.g. SYSTEM service).
+                return GetLastError() == ERROR_ACCESS_DENIED;
+            }
+            DWORD exitCode = 0;
+            const bool alive = GetExitCodeProcess(h, &exitCode) && exitCode == STILL_ACTIVE;
+            CloseHandle(h);
+            return alive;
+#else
+            return false;
+#endif
+        }
+
         static int64_t NowUnixSec()
         {
             using namespace std::chrono;
@@ -216,9 +267,9 @@ namespace osmium::video
             return std::filesystem::path(begin, begin + utf8.size());
         }
 
-        std::filesystem::path BreadcrumbPathLocked() const
+        std::filesystem::path OwnBreadcrumbPathLocked() const
         {
-            return Utf8Path(m_DataDir) / "encoder_crash_guard.txt";
+            return Utf8Path(m_DataDir) / ("encoder_crash_guard_" + std::to_string(CurrentPid()) + ".txt");
         }
 
         std::filesystem::path PenaltiesPathLocked() const
@@ -251,51 +302,90 @@ namespace osmium::video
 
         void SavePenaltiesLocked(int64_t nowSec)
         {
-            std::ofstream out(PenaltiesPathLocked(), std::ios::binary | std::ios::trunc);
-            if (!out.is_open()) return;
-            for (const auto& kv : m_Penalties)
+            const auto finalPath = PenaltiesPathLocked();
+            const auto tmpPath = Utf8Path(m_DataDir) /
+                ("encoder_penalties_" + std::to_string(CurrentPid()) + ".tmp");
             {
-                if (kv.second.expiresAtUnix <= nowSec || kv.second.level <= 0) continue;
-                out << kv.first << "|" << kv.second.level << "|" << kv.second.expiresAtUnix << "\n";
+                std::ofstream out(tmpPath, std::ios::binary | std::ios::trunc);
+                if (!out.is_open()) return;
+                for (const auto& kv : m_Penalties)
+                {
+                    if (kv.second.expiresAtUnix <= nowSec || kv.second.level <= 0) continue;
+                    out << kv.first << "|" << kv.second.level << "|" << kv.second.expiresAtUnix << "\n";
+                }
+                out.flush();
+                if (!out.good()) return;
             }
-            out.flush();
+#ifdef _WIN32
+            if (!MoveFileExW(tmpPath.c_str(), finalPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            {
+                std::error_code ec;
+                std::filesystem::remove(tmpPath, ec);
+            }
+#else
+            std::error_code ec;
+            std::filesystem::rename(tmpPath, finalPath, ec);
+#endif
         }
 
-        void InspectStaleBreadcrumbLocked(int64_t nowSec)
+        void InspectStaleBreadcrumbsLocked(int64_t nowSec)
         {
-            const auto path = BreadcrumbPathLocked();
-            std::ifstream in(path, std::ios::binary);
-            if (!in.is_open()) return;
-            std::string line;
-            std::getline(in, line);
-            in.close();
             std::error_code ec;
-            std::filesystem::remove(path, ec);
+            const auto dir = Utf8Path(m_DataDir);
+            if (!std::filesystem::exists(dir, ec)) return;
 
-            while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
-            if (line.empty()) return;
+            bool updated = false;
+            for (const auto& entry : std::filesystem::directory_iterator(dir, ec))
+            {
+                if (!entry.is_regular_file(ec)) continue;
+                const std::string name = entry.path().filename().string();
+                const bool isLegacy = (name == "encoder_crash_guard.txt");
+                const bool isPerPid = (name.rfind("encoder_crash_guard_", 0) == 0 && name.ends_with(".txt"));
+                if (!isLegacy && !isPerPid) continue;
 
-            std::vector<std::string> parts;
-            std::stringstream ss(line);
-            std::string tok;
-            while (std::getline(ss, tok, '|')) parts.push_back(tok);
-            if (parts.size() < 4) return;
+                std::ifstream in(entry.path(), std::ios::binary);
+                if (!in.is_open()) continue;
+                std::string line;
+                std::getline(in, line);
+                in.close();
 
-            const std::string& enc = parts[0];
-            const std::string& gpu = parts[1];
-            const bool d3dInput = (std::atoi(parts[2].c_str()) != 0);
-            const int64_t ts = std::atoll(parts[3].c_str());
-            if (enc.empty() || ts <= 0 || nowSec - ts > kPenaltyTtlSeconds) return;
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+                std::vector<std::string> parts;
+                std::stringstream ss(line);
+                std::string tok;
+                while (std::getline(ss, tok, '|')) parts.push_back(tok);
 
-            const std::string key = enc + "|" + gpu;
-            auto& entry = m_Penalties[key];
-            if (entry.expiresAtUnix <= nowSec) entry.level = 0;
-            entry.level = std::min(3, entry.level + (d3dInput ? 1 : 2));
-            entry.expiresAtUnix = nowSec + kPenaltyTtlSeconds;
-            SavePenaltiesLocked(nowSec);
+                if (parts.size() >= 5)
+                {
+                    const uint32_t pid = static_cast<uint32_t>(std::strtoul(parts[4].c_str(), nullptr, 10));
+                    if (IsProcessAlive(pid))
+                    {
+                        // Still running in another live process (e.g., service host) — do NOT touch!
+                        continue;
+                    }
+                }
 
-            m_LastCrashSummary = enc + " (gpu=" + (gpu.empty() ? "auto" : gpu) +
-                ", d3d=" + (d3dInput ? "1" : "0") + ", penalty=" + std::to_string(entry.level) + ")";
+                std::filesystem::remove(entry.path(), ec);
+                if (parts.size() < 4) continue;
+
+                const std::string& enc = parts[0];
+                const std::string& gpu = parts[1];
+                const bool d3dInput = (std::atoi(parts[2].c_str()) != 0);
+                const int64_t ts = std::atoll(parts[3].c_str());
+                if (enc.empty() || ts <= 0 || nowSec - ts > kPenaltyTtlSeconds) continue;
+
+                const std::string key = enc + "|" + gpu;
+                auto& p = m_Penalties[key];
+                if (p.expiresAtUnix <= nowSec) p.level = 0;
+                p.level = std::min(3, p.level + (d3dInput ? 1 : 2));
+                p.expiresAtUnix = nowSec + kPenaltyTtlSeconds;
+                updated = true;
+
+                m_LastCrashSummary = enc + " (gpu=" + (gpu.empty() ? "auto" : gpu) +
+                    ", d3d=" + (d3dInput ? "1" : "0") + ", penalty=" + std::to_string(p.level) + ")";
+            }
+
+            if (updated) SavePenaltiesLocked(nowSec);
         }
 
         std::mutex m_Mutex;

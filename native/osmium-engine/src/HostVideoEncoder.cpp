@@ -828,9 +828,9 @@ namespace osmium
                 appendIfNew(g);
             }
 
-            // Universal auto GPU scoring: prefer healthy encoders that support runtime bitrate
-            // updates without reopen (NVENC) while keeping single-GPU / capture-GPU affinity
-            // and demoting any GPU penalized by the crash circuit breaker.
+            // Universal auto GPU scoring (M-1): prefer capture GPU for zero-copy and RTD3 dGPU sleep
+            // when healthy; automatically demote any crash-penalized GPU behind healthy alternatives,
+            // and check both D3D and system-memory NVENC stall guards.
             auto scoreAutoGpu = [&](const GpuAdapterRecord& rec) -> int
             {
                 int score = 0;
@@ -839,16 +839,19 @@ namespace osmium
                 else if (penalty == 1) score -= 200;
 
                 const bool isCap = (captureDevice != nullptr && hasCaptureAdapter && LuidsEqual(rec.luid, captureLuid));
-                if (isCap) score += 80;
+                if (isCap) score += 120;
                 if (rec.vendorId == 0x10DE)
                 {
-                    bool nvencStalled = false;
+                    bool nvencUnhealthy = false;
                     {
                         std::lock_guard lock(g_WorkingEncoderCacheMutex);
                         if (const auto it = g_NvencHealth.find(rec.id); it != g_NvencHealth.end())
-                            nvencStalled = it->second.systemMemory.Active(NowMillis());
+                        {
+                            const auto now = NowMillis();
+                            nvencUnhealthy = it->second.systemMemory.Active(now) || it->second.d3d.Active(now);
+                        }
                     }
-                    if (!nvencStalled) score += 120;
+                    if (!nvencUnhealthy) score += 80;
                 }
                 if (rec.dedicatedVideoMemoryMb >= 2048U) score += 20;
                 return score;
@@ -964,6 +967,14 @@ namespace osmium
                 for (const auto& cand : gpuCandidates)
                 {
                     const int candPenalty = crashGuard.GetPenaltyLevel(dataDir, cand.ffmpegName, gpu.id);
+                    // Defer heavily penalized (>= 2) HW encoders behind MediaFoundation/SW fallback (H-4)
+                    // unless the user explicitly requested hardware-only or pinned this GPU.
+                    if (candPenalty >= 2 && !isUserPreferred && encoderPreference != 1)
+                    {
+                        OSM_LOG_WARN("Encoder crash guard: deferring %s on %s (penalty=%d) behind MF/SW fallback",
+                                     cand.ffmpegName, gpu.name.c_str(), candPenalty);
+                        continue;
+                    }
                     const bool candHwFrames = useHardwareFrames && (candPenalty == 0);
                     if (candPenalty > 0)
                     {
@@ -1001,8 +1012,21 @@ namespace osmium
             }
 
 
+            std::stable_sort(mfHwCandidates.begin(), mfHwCandidates.end(),
+                             [&](const EncoderCandidate& a, const EncoderCandidate& b)
+                             {
+                                 return crashGuard.GetPenaltyLevel(dataDir, a.ffmpegName, {}) <
+                                        crashGuard.GetPenaltyLevel(dataDir, b.ffmpegName, {});
+                             });
             for (const auto& cand : mfHwCandidates)
             {
+                const int mfPenalty = crashGuard.GetPenaltyLevel(dataDir, cand.ffmpegName, {});
+                if (mfPenalty >= 2 && encoderPreference != 1)
+                {
+                    OSM_LOG_WARN("Encoder crash guard: skipping penalized MediaFoundation %s (penalty=%d)",
+                                 cand.ffmpegName, mfPenalty);
+                    continue;
+                }
                 if (TryOpenCandidate(cand, fps, bitrateKbps, enableHdr, enableYuv444, nullptr, false))
                 {
                     if (hasCustomGpuRequest)
@@ -1283,9 +1307,8 @@ namespace osmium
         const std::string dataDir = GetNetworkPreferences().GetDataDirectory();
         if (cand.isHardware)
         {
-            video::EncoderCrashGuard::Instance().Arm(
+            m_CrashGuardArmed = video::EncoderCrashGuard::Instance().Arm(
                 dataDir, cand.ffmpegName, gpuTarget ? gpuTarget->gpuId : std::string(), usedHwFrames);
-            m_CrashGuardArmed = true;
             m_HealthyEncodedFrames = 0;
         }
         const int openErr = avcodec_open2(ctx, codec, nullptr);

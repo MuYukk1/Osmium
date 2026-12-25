@@ -156,7 +156,7 @@ namespace osmium
         std::mutex g_StunDnsCacheMutex;
         std::unordered_map<std::string, CachedIpv4Dns> g_StunDnsCache;
 
-        SOCKET OpenExtraPunchSocketOnPort(uint16_t localPort)
+        SOCKET OpenExtraPunchSocketOnPort(uint16_t localPort, DWORD unicastIfIndex4 = 0)
         {
             SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
             if (s == INVALID_SOCKET) return s;
@@ -168,6 +168,12 @@ namespace osmium
                 closesocket(s);
                 return INVALID_SOCKET;
             }
+            if (unicastIfIndex4 > 0)
+            {
+                const DWORD ifIdxNet = htonl(unicastIfIndex4);
+                setsockopt(s, IPPROTO_IP, IP_UNICAST_IF,
+                           reinterpret_cast<const char*>(&ifIdxNet), sizeof(ifIdxNet));
+            }
             u_long nb = 1;
             ioctlsocket(s, FIONBIO, &nb);
             BOOL newBehavior = FALSE;
@@ -177,9 +183,9 @@ namespace osmium
             return s;
         }
 
-        SOCKET OpenExtraPunchSocket()
+        SOCKET OpenExtraPunchSocket(DWORD unicastIfIndex4 = 0)
         {
-            return OpenExtraPunchSocketOnPort(0);
+            return OpenExtraPunchSocketOnPort(0, unicastIfIndex4);
         }
     }
 
@@ -620,8 +626,10 @@ namespace osmium
         m_SelectedAdapterPolicy = hasAdapterFilter ? adapterPolicy : 0;
         m_SelectedAdapterMatched = false;
         m_SelectedAdapterIsVirtual = false;
-        DWORD selectedIfIndex = 0;
+        m_SelectedIfIndex4 = 0;
+        m_SelectedIfIndex6 = 0;
         bool selectedHasPublicIpv4 = false;
+        bool selectedHasGateway = false;
 
         auto appendUnique = [](std::vector<CandidateEndpoint>& dst, const CandidateEndpoint& ep)
         {
@@ -670,7 +678,9 @@ namespace osmium
                 {
                     m_SelectedAdapterMatched = true;
                     m_SelectedAdapterIsVirtual = isVirtualMesh;
-                    selectedIfIndex = cur->IfIndex;
+                    m_SelectedIfIndex4 = cur->IfIndex;
+                    m_SelectedIfIndex6 = cur->Ipv6IfIndex;
+                    selectedHasGateway = (cur->FirstGatewayAddress != nullptr);
                 }
                 if (ipv6Routes && !isVirtualMesh && !isHypervisor)
                 {
@@ -867,20 +877,50 @@ namespace osmium
         }
 
 
-        const bool onlySelectedActive =
-            m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
-            m_SelectedAdapterMatched;
-        if (onlySelectedActive && selectedIfIndex > 0 && m_Sock4 != INVALID_SOCKET)
+        const bool onlySelectedPolicy =
+            m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected);
+        const bool onlySelectedActive = onlySelectedPolicy && m_SelectedAdapterMatched;
+        if (onlySelectedPolicy && !m_SelectedAdapterMatched)
         {
-            const DWORD ifIdxNet = htonl(selectedIfIndex);
-            setsockopt(m_Sock4, IPPROTO_IP, IP_UNICAST_IF,
-                       reinterpret_cast<const char*>(&ifIdxNet), sizeof(ifIdxNet));
-            OSM_LOG_INFO("Network adapter policy=OnlySelected (%s): bound IPv4 egress to ifIndex=%lu (virtual=%d)",
-                         preferredAdapterId.c_str(), static_cast<unsigned long>(selectedIfIndex),
-                         m_SelectedAdapterIsVirtual ? 1 : 0);
+            OSM_LOG_WARN("Network adapter policy=OnlySelected (%s): adapter not found or offline; failing closed",
+                         preferredAdapterId.c_str());
+            if (m_Sock6 != INVALID_SOCKET)
+            {
+                closesocket(m_Sock6);
+                m_Sock6 = INVALID_SOCKET;
+            }
+        }
+        else if (onlySelectedActive)
+        {
+            if (m_SelectedIfIndex4 > 0 && m_Sock4 != INVALID_SOCKET)
+            {
+                const DWORD ifIdxNet = htonl(m_SelectedIfIndex4);
+                setsockopt(m_Sock4, IPPROTO_IP, IP_UNICAST_IF,
+                           reinterpret_cast<const char*>(&ifIdxNet), sizeof(ifIdxNet));
+            }
+            if (m_Sock6 != INVALID_SOCKET)
+            {
+                if (m_SelectedIfIndex6 > 0)
+                {
+                    // Windows IPV6_UNICAST_IF uses host byte order (unlike IP_UNICAST_IF which uses network byte order).
+                    const DWORD ifIdx6 = m_SelectedIfIndex6;
+                    setsockopt(m_Sock6, IPPROTO_IPV6, IPV6_UNICAST_IF,
+                               reinterpret_cast<const char*>(&ifIdx6), sizeof(ifIdx6));
+                }
+                else
+                {
+                    closesocket(m_Sock6);
+                    m_Sock6 = INVALID_SOCKET;
+                }
+            }
+            OSM_LOG_INFO("Network adapter policy=OnlySelected (%s): bound egress if4=%lu if6=%lu (virtual=%d gw=%d)",
+                         preferredAdapterId.c_str(), static_cast<unsigned long>(m_SelectedIfIndex4),
+                         static_cast<unsigned long>(m_SelectedIfIndex6),
+                         m_SelectedAdapterIsVirtual ? 1 : 0, selectedHasGateway ? 1 : 0);
         }
         const bool allowPublicProbe = probePublic &&
-            (!onlySelectedActive || (!m_SelectedAdapterIsVirtual && selectedHasPublicIpv4));
+            (!onlySelectedPolicy ||
+             (onlySelectedActive && !m_SelectedAdapterIsVirtual && (selectedHasPublicIpv4 || selectedHasGateway)));
 
         portmap::PortMapResult upnpResult;
         std::thread upnpThread;
@@ -1308,7 +1348,10 @@ namespace osmium
             }
             if (cntOnIp >= 2 && hasProbeSrv)
             {
-                SOCKET extraSock = OpenExtraPunchSocket();
+                const DWORD boundIf4 =
+                    (m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
+                     m_SelectedAdapterMatched) ? m_SelectedIfIndex4 : 0;
+                SOCKET extraSock = OpenExtraPunchSocket(boundIf4);
                 if (extraSock != INVALID_SOCKET)
                 {
                     sockaddr_in exLocal{};
@@ -1613,6 +1656,12 @@ namespace osmium
             peerCandidates.erase(std::remove_if(peerCandidates.begin(), peerCandidates.end(),
                 [excludedRoute](const auto& c) { return RouteFromTier(c.tier) == excludedRoute; }), peerCandidates.end());
             if (peerCandidates.empty()) return false;
+        }
+        if (m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
+            !m_SelectedAdapterMatched)
+        {
+            OSM_LOG_WARN("Network adapter policy=OnlySelected: selected adapter unavailable; aborting direct connect");
+            return false;
         }
         if (m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
             m_SelectedAdapterMatched && !peerCandidates.empty())
@@ -1958,6 +2007,7 @@ namespace osmium
         uint64_t bestEstRttMs = UINT64_MAX;
         bool bestIsPreferred = false;
         uint64_t firstNonLanSendMs = 0;
+        std::vector<uint64_t> candFirstSentMs(peerCandidates.size(), 0);
         sockaddr_storage bestPeer{};
         int bestPeerLen = 0;
         SOCKET bestSock = INVALID_SOCKET;
@@ -2067,50 +2117,60 @@ namespace osmium
                     ? (std::min<size_t>)(4, peerCandidates.size()) : peerCandidates.size();
                 for (size_t i = 0; i < candidateCount; ++i)
                 {
-                    const auto& cand = peerCandidates[(nextBackgroundCandidate + i) % peerCandidates.size()];
+                    const size_t candIdx = (nextBackgroundCandidate + i) % peerCandidates.size();
+                    const auto& cand = peerCandidates[candIdx];
                     if (cand.tier > 1 && elapsed < tStartNonLan) continue;
-                    if (cand.tier > 1 && firstNonLanSendMs == 0) firstNonLanSendMs = now;
                     if (cand.tier == 2 && m_Sock6 == INVALID_SOCKET) continue;
                     if (predictingPorts && cand.tier == 3 && cand.type != "pub4" && cand.addr.ss_family == AF_INET &&
                         reinterpret_cast<const sockaddr_in*>(&cand.addr)->sin_addr.s_addr == peerPublicIp) continue;
 
                     if (localNominated)
                     {
-                        if (cand.tier > bestTier) continue;
-                        if (cand.tier == bestTier) continue;
+                        continue;
                     }
-                    else if (receivedAck && bestTier == 1 && likelySameLan && cand.tier > 1)
+                    else if (receivedAck && bestTier == 1 && likelySameLan && !preferSelectedAdapter && cand.tier > 1)
                     {
                         continue;
                     }
 
+                    bool sentOk = false;
                     if (cand.addr.ss_family == AF_INET6)
                     {
-                        if (m_Sock6 != INVALID_SOCKET &&
-                            !RawSendTo(m_Sock6, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt)))
+                        if (m_Sock6 != INVALID_SOCKET)
                         {
-                            ++txFailCount;
-                            int err = m_LastTxErr.load(std::memory_order_relaxed);
-                            if (err != 0) lastTxErr = err;
+                            sentOk = RawSendTo(m_Sock6, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt));
+                            if (!sentOk)
+                            {
+                                ++txFailCount;
+                                int err = m_LastTxErr.load(std::memory_order_relaxed);
+                                if (err != 0) lastTxErr = err;
+                            }
                         }
 
 
                         for (const auto& bv : m_ExtraV6Socks)
                         {
-                            if (bv.sock != INVALID_SOCKET)
+                            if (bv.sock != INVALID_SOCKET &&
+                                RawSendTo(bv.sock, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt)))
                             {
-                                RawSendTo(bv.sock, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt));
+                                sentOk = true;
                             }
                         }
                     }
                     else if (m_Sock4 != INVALID_SOCKET)
                     {
-                        if (!RawSendTo(m_Sock4, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt)))
+                        sentOk = RawSendTo(m_Sock4, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt));
+                        if (!sentOk)
                         {
                             ++txFailCount;
                             int err = m_LastTxErr.load(std::memory_order_relaxed);
                             if (err != 0) lastTxErr = err;
                         }
+                    }
+                    if (sentOk)
+                    {
+                        if (candFirstSentMs[candIdx] == 0) candFirstSentMs[candIdx] = now;
+                        if (cand.tier > 1 && firstNonLanSendMs == 0) firstNonLanSendMs = now;
                     }
                 }
 
@@ -2174,13 +2234,16 @@ namespace osmium
                 if (!planSocketsOpened)
                 {
                     planSocketsOpened = true;
+                    const DWORD boundIf4 =
+                        (m_SelectedAdapterPolicy == static_cast<int32_t>(NetworkAdapterPolicy::OnlySelected) &&
+                         m_SelectedAdapterMatched) ? m_SelectedIfIndex4 : 0;
                     if (plan.useDeterministicLocalPorts)
                     {
                         const uint16_t detBase = natpunch::DeterministicPunchBasePort(m_SessionToken);
                         for (int i = 0; i < plan.extraSockets && static_cast<int>(m_ExtraSocks.size()) < plan.
                              extraSockets; ++i)
                         {
-                            SOCKET xs = OpenExtraPunchSocketOnPort(static_cast<uint16_t>(detBase + i));
+                            SOCKET xs = OpenExtraPunchSocketOnPort(static_cast<uint16_t>(detBase + i), boundIf4);
                             if (xs != INVALID_SOCKET) m_ExtraSocks.push_back(xs);
                         }
                     }
@@ -2188,7 +2251,7 @@ namespace osmium
                     {
                         while (static_cast<int>(m_ExtraSocks.size()) < plan.extraSockets)
                         {
-                            SOCKET xs = OpenExtraPunchSocket();
+                            SOCKET xs = OpenExtraPunchSocket(boundIf4);
                             if (xs == INVALID_SOCKET) break;
                             m_ExtraSocks.push_back(xs);
                         }
@@ -2526,11 +2589,21 @@ namespace osmium
                             if (!replyNom && (type == proto::WireMsgType::Punch || !isController))
                                 RawSendTo(rs, from, fromLen, punchAckPkt, sizeof(punchAckPkt));
 
-                            const uint64_t candEstRttMs = (tier == 1)
-                                ? (rxNow - tStart)
-                                : ((firstNonLanSendMs > 0 && rxNow >= firstNonLanSendMs)
-                                       ? (rxNow - firstNonLanSendMs)
-                                       : (rxNow - tStart));
+                            uint64_t candSentAt = 0;
+                            for (size_t ci = 0; ci < peerCandidates.size(); ++ci)
+                            {
+                                if (IsSameAddr(from, peerCandidates[ci].addr))
+                                {
+                                    candSentAt = candFirstSentMs[ci];
+                                    break;
+                                }
+                            }
+                            const uint64_t rttBaseMs = (candSentAt > 0 && rxNow >= candSentAt)
+                                ? candSentAt
+                                : ((tier > 1 && firstNonLanSendMs > 0 && rxNow >= firstNonLanSendMs)
+                                       ? firstNonLanSendMs
+                                       : tStart);
+                            const uint64_t candEstRttMs = rxNow - rttBaseMs;
                             const bool candPreferred = isPreferredPath(from, tier);
 
                             if (!receivedPunch ||
@@ -2566,12 +2639,15 @@ namespace osmium
                                 if (isController)
                                 {
                                     const uint64_t rxElapsed = rxNow - tStart;
+                                    const uint64_t raceBaseMs = (firstNonLanSendMs > 0 && rxNow >= firstNonLanSendMs)
+                                        ? firstNonLanSendMs : tStart;
+                                    const uint64_t raceElapsed = rxNow - raceBaseMs;
                                     const bool waitForLan = (bestTier > 1) && likelySameLan && rxElapsed < 260ULL;
-                                    const bool fastWinner = (bestTier == 1) ||
-                                        (bestEstRttMs <= 20ULL && !preferSelectedAdapter) ||
-                                        (preferSelectedAdapter && bestIsPreferred);
+                                    const bool fastWinner =
+                                        (preferSelectedAdapter && bestIsPreferred) ||
+                                        (!preferSelectedAdapter && (bestTier == 1 || bestEstRttMs <= 20ULL));
                                     const bool waitForRttRace = !fastWinner && !waitForLan &&
-                                        peerCandidates.size() > 1 && rxElapsed < 360ULL;
+                                        peerCandidates.size() > 1 && raceElapsed < 360ULL;
                                     if (!waitForLan && !waitForRttRace)
                                     {
                                         OSM_LOG_INFO("Direct punch nominating %s (tier=%d, estRtt=%llums, preferred=%d)",
@@ -2583,7 +2659,7 @@ namespace osmium
                                     {
                                         upgradeWaitDeadline = waitForLan
                                                                   ? (std::min)(tStart + 300ULL, rxNow + 150ULL)
-                                                                  : (std::min)(tStart + 450ULL, rxNow + 120ULL);
+                                                                  : (std::min)(raceBaseMs + 450ULL, rxNow + 120ULL);
                                     }
                                 }
                                 else
@@ -3855,45 +3931,52 @@ namespace osmium
             if (forceRelay || m_RelayMode.load(std::memory_order_acquire)) return false;
         }
 
-        const SOCKET sendSock = m_ActiveSock.load(std::memory_order_acquire);
-        if (sendSock == INVALID_SOCKET || m_Closed.load(std::memory_order_acquire)) return false;
-
         if (pktType == proto::AppPacketType::VideoChunk &&
             payloadLen > sizeof(proto::VideoChunkHeader) + proto::kMaxLanVideoChunkPayload) return false;
 
-        if (m_UdpConnected.load(std::memory_order_acquire))
         {
-            const char* ptr = reinterpret_cast<const char*>(wireBuf);
-            const int iLen = static_cast<int>(wireLen);
-            int sent = send(sendSock, ptr, iLen, 0);
-            if (sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
+            std::lock_guard<std::mutex> sockLock(m_SocketSendMutex);
+            const SOCKET sendSock = m_ActiveSock.load(std::memory_order_acquire);
+            if (sendSock == INVALID_SOCKET || m_Closed.load(std::memory_order_acquire) ||
+                m_RelayMode.load(std::memory_order_acquire))
             {
-                SwitchToThread();
-                sent = send(sendSock, ptr, iLen, 0);
-            }
-            if (sent != iLen)
-            {
-                const int err = (sent == SOCKET_ERROR) ? WSAGetLastError() : 0;
-                m_LastTxErr.store(err, std::memory_order_relaxed);
-                const uint64_t cnt = m_TxErrCount.fetch_add(1, std::memory_order_relaxed) + 1;
-                if (cnt <= 5 || (cnt % 200) == 0)
-                {
-                    OSM_LOG_WARN("OsmiumTransport UDP send failed (count=%llu, len=%d, sent=%d, wsa=%d)",
-                                 cnt, iLen, sent, err);
-                }
                 return false;
             }
-        }
-        else
-        {
-            sockaddr_storage peer{};
-            int peerLen = 0;
+
+            if (m_UdpConnected.load(std::memory_order_acquire))
             {
-                std::lock_guard<std::mutex> pl(m_PeerAddrMutex);
-                peer = m_PeerDirectAddr;
-                peerLen = m_PeerDirectAddrLen;
+                const char* ptr = reinterpret_cast<const char*>(wireBuf);
+                const int iLen = static_cast<int>(wireLen);
+                int sent = send(sendSock, ptr, iLen, 0);
+                if (sent == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK)
+                {
+                    SwitchToThread();
+                    sent = send(sendSock, ptr, iLen, 0);
+                }
+                if (sent != iLen)
+                {
+                    const int err = (sent == SOCKET_ERROR) ? WSAGetLastError() : 0;
+                    m_LastTxErr.store(err, std::memory_order_relaxed);
+                    const uint64_t cnt = m_TxErrCount.fetch_add(1, std::memory_order_relaxed) + 1;
+                    if (cnt <= 5 || (cnt % 200) == 0)
+                    {
+                        OSM_LOG_WARN("OsmiumTransport UDP send failed (count=%llu, len=%d, sent=%d, wsa=%d)",
+                                     cnt, iLen, sent, err);
+                    }
+                    return false;
+                }
             }
-            if (!RawSendTo(sendSock, peer, peerLen, wireBuf, wireLen)) return false;
+            else
+            {
+                sockaddr_storage peer{};
+                int peerLen = 0;
+                {
+                    std::lock_guard<std::mutex> pl(m_PeerAddrMutex);
+                    peer = m_PeerDirectAddr;
+                    peerLen = m_PeerDirectAddrLen;
+                }
+                if (!RawSendTo(sendSock, peer, peerLen, wireBuf, wireLen)) return false;
+            }
         }
         m_UdpTxDatagrams.fetch_add(1, std::memory_order_relaxed);
         m_UdpTxBytes.fetch_add(wireLen, std::memory_order_relaxed);
@@ -3910,9 +3993,8 @@ namespace osmium
         if (outTooBig) *outTooBig = false;
         if (!payload || payloadLen < sizeof(proto::AppPacketHeader)) return false;
         if (m_RelayMode.load(std::memory_order_acquire)) return false;
-        const SOCKET sendSock = m_ActiveSock.load(std::memory_order_acquire);
         if (!m_Connected.load(std::memory_order_acquire) || m_Closed.load(std::memory_order_acquire) ||
-            sendSock == INVALID_SOCKET)
+            m_ActiveSock.load(std::memory_order_acquire) == INVALID_SOCKET)
         {
             return false;
         }
@@ -3923,26 +4005,36 @@ namespace osmium
         reinterpret_cast<proto::AppPacketHeader*>(plain.data())->type = static_cast<uint8_t>(pktType);
 
         size_t wireLen = 0;
-        bool ok = false;
-        sockaddr_storage peer{};
-        int peerLen = 0;
-        {
-            std::lock_guard<std::mutex> pl(m_PeerAddrMutex);
-            peer = m_PeerDirectAddr;
-            peerLen = m_PeerDirectAddrLen;
-        }
-
         {
             std::lock_guard<std::mutex> lock(m_SendMutex);
             const bool useEncryption = m_EncryptionEnabled.load(std::memory_order_acquire);
             if ((useEncryption && !m_EncKey) || m_Closed.load(std::memory_order_acquire))
                 return false;
-            ok = useEncryption
-                     ? EncryptFrameWithEncKey(plain.data(), payloadLen, wire.data(), wireLen)
-                     : FramePlaintext(plain.data(), payloadLen, wire.data(), wireLen);
+            const bool ok = useEncryption
+                                ? EncryptFrameWithEncKey(plain.data(), payloadLen, wire.data(), wireLen)
+                                : FramePlaintext(plain.data(), payloadLen, wire.data(), wireLen);
             if (!ok) return false;
+        }
 
+        {
+            std::lock_guard<std::mutex> sockLock(m_SocketSendMutex);
+            const SOCKET sendSock = m_ActiveSock.load(std::memory_order_acquire);
+            if (sendSock == INVALID_SOCKET || m_Closed.load(std::memory_order_acquire) ||
+                m_RelayMode.load(std::memory_order_acquire))
+            {
+                return false;
+            }
+
+            sockaddr_storage peer{};
+            int peerLen = 0;
+            {
+                std::lock_guard<std::mutex> pl(m_PeerAddrMutex);
+                peer = m_PeerDirectAddr;
+                peerLen = m_PeerDirectAddrLen;
+            }
             const bool isIpv6 = (peer.ss_family == AF_INET6);
+            const bool requiresDf = payloadLen > sizeof(proto::MtuProbeHeader);
+
             DWORD dfOn = 1;
             DWORD dfOff = 0;
             bool dfToggled = false;
@@ -3958,19 +4050,26 @@ namespace osmium
                                         reinterpret_cast<const char*>(&dfOn), sizeof(dfOn)) == 0);
             }
 #endif
+            if (requiresDf && !dfToggled)
+            {
+                return false;
+            }
 
             const char* ptr = reinterpret_cast<const char*>(wire.data());
             const int iLen = static_cast<int>(wireLen);
             int sent = SOCKET_ERROR;
+            bool didSend = false;
             if (m_UdpConnected.load(std::memory_order_acquire))
             {
+                didSend = true;
                 sent = send(sendSock, ptr, iLen, 0);
             }
             else if (peerLen > 0)
             {
+                didSend = true;
                 sent = sendto(sendSock, ptr, iLen, 0, reinterpret_cast<const sockaddr*>(&peer), peerLen);
             }
-            const int err = (sent == SOCKET_ERROR) ? WSAGetLastError() : 0;
+            const int err = (didSend && sent == SOCKET_ERROR) ? WSAGetLastError() : 0;
 
             if (dfToggled)
             {
@@ -3988,7 +4087,7 @@ namespace osmium
 #endif
             }
 
-            if (sent != iLen)
+            if (!didSend || sent != iLen)
             {
                 if (err == WSAEMSGSIZE && outTooBig) *outTooBig = true;
                 return false;

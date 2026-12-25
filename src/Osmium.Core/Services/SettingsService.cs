@@ -123,14 +123,53 @@ public sealed partial class SettingsService
                         if (kv.Value.HasAnyOverride()) migratedProfiles[kv.Key] = kv.Value;
                         continue;
                     }
-                    // Legacy profiles snapshotted every global setting on connect; keep only
-                    // explicit device-specific display/privacy state so global settings take effect.
+                    // Legacy profiles snapshotted every global setting on connect; diff against
+                    // global Settings so genuine per-device customizations survive migration
+                    // while fields matching global defaults become inherited (null).
+                    var old = kv.Value;
+                    bool customRes = old.TargetWidth.HasValue && old.TargetHeight.HasValue &&
+                        (old.TargetWidth.Value != Settings.TargetWidth || old.TargetHeight.Value != Settings.TargetHeight);
+                    bool? autoBitrateOverride = old.AutoAdjustBitrate.HasValue &&
+                        old.AutoAdjustBitrate.Value != Settings.AutoAdjustBitrate
+                        ? old.AutoAdjustBitrate : null;
+                    bool effectiveAutoBitrate = autoBitrateOverride ?? Settings.AutoAdjustBitrate;
+                    string globalMic = Settings.PreferredLocalMicDeviceId ?? string.Empty;
                     var sparse = new RemoteSessionProfile
                     {
                         IsSparse = true,
-                        DisplayIndex = kv.Value.DisplayIndex is >= 0 ? kv.Value.DisplayIndex : null,
-                        DisplayKey = string.IsNullOrEmpty(kv.Value.DisplayKey) ? null : kv.Value.DisplayKey,
-                        PrivacyScreen = kv.Value.PrivacyScreen == true ? true : null
+                        TargetWidth = customRes ? old.TargetWidth : null,
+                        TargetHeight = customRes ? old.TargetHeight : null,
+                        ScalePercent = old.ScalePercent.HasValue && old.ScalePercent.Value != Settings.ClientScalePercent
+                            ? old.ScalePercent : null,
+                        Fps = old.Fps.HasValue && old.Fps.Value != 0 && old.Fps.Value != Settings.Fps
+                            ? old.Fps : null,
+                        AutoAdjustBitrate = autoBitrateOverride,
+                        BitrateKbps = !effectiveAutoBitrate && old.BitrateKbps is > 0 && old.BitrateKbps.Value != Settings.BitrateKbps
+                            ? old.BitrateKbps : null,
+                        EnableHdr = old.EnableHdr.HasValue && old.EnableHdr.Value != Settings.EnableHdr
+                            ? old.EnableHdr : null,
+                        EnableYuv444 = old.EnableYuv444.HasValue && old.EnableYuv444.Value != Settings.EnableYuv444
+                            ? old.EnableYuv444 : null,
+                        EnableVsync = old.EnableVsync.HasValue && old.EnableVsync.Value != Settings.EnableVsync
+                            ? old.EnableVsync : null,
+                        MouseMode = old.MouseMode.HasValue && old.MouseMode.Value != Settings.PreferredMouseMode
+                            ? old.MouseMode : null,
+                        KeyboardMapping = old.KeyboardMapping.HasValue && old.KeyboardMapping.Value != RemoteKeyboardMapping.Physical
+                            ? old.KeyboardMapping : null,
+                        PreferVirtualKeyboard = old.PreferVirtualKeyboard == true ? true : null,
+                        VirtualSpeaker = old.VirtualSpeaker.HasValue && old.VirtualSpeaker.Value != Settings.MuteHostSpeakers
+                            ? old.VirtualSpeaker : null,
+                        VirtualMic = old.VirtualMic == true ? true : null,
+                        LocalMicDeviceId = !string.IsNullOrEmpty(old.LocalMicDeviceId) &&
+                            !string.Equals(old.LocalMicDeviceId, globalMic, StringComparison.Ordinal)
+                            ? old.LocalMicDeviceId : null,
+                        SharedClipboard = old.SharedClipboard.HasValue && old.SharedClipboard.Value != Settings.EnableSharedClipboard
+                            ? old.SharedClipboard : null,
+                        FileTransfer = old.FileTransfer.HasValue && old.FileTransfer.Value != Settings.EnableFileTransfer
+                            ? old.FileTransfer : null,
+                        DisplayIndex = old.DisplayIndex is >= 0 ? old.DisplayIndex : null,
+                        DisplayKey = string.IsNullOrEmpty(old.DisplayKey) ? null : old.DisplayKey,
+                        PrivacyScreen = old.PrivacyScreen == true ? true : null
                     };
                     if (sparse.HasAnyOverride()) migratedProfiles[kv.Key] = sparse;
                 }
@@ -178,6 +217,8 @@ public sealed partial class SettingsService
             Settings.TargetHeight = OsmiumSettings.DefaultStreamHeight;
         }
         if (Settings.Fps == legacyControllerFps) Settings.Fps = OsmiumSettings.FollowHostFps;
+        if (Settings.PacketSize < 0) Settings.PacketSize = 0;
+        else if (Settings.PacketSize > 0) Settings.PacketSize = Math.Clamp(Settings.PacketSize, 512, 1380);
 
         Settings.RemoteSessionProfiles ??= new(StringComparer.Ordinal);
         foreach (var profile in Settings.RemoteSessionProfiles.Values)
