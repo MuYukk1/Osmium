@@ -683,7 +683,17 @@ public sealed partial class SettingsPage : Page
         s.KeepAwake = KeepAwakeSwitch.IsOn;
         bool trayChanged = s.CloseToTray != CloseToTraySwitch.IsOn ||
                            s.HideToTrayOnMinimize != HideToTrayOnMinimizeSwitch.IsOn;
+        bool lightweightChanged = s.LightweightBackgroundMode != LightweightBackgroundSwitch.IsOn;
         s.CloseToTray = CloseToTraySwitch.IsOn;
+        s.LightweightBackgroundMode = LightweightBackgroundSwitch.IsOn;
+        if (s.LightweightBackgroundMode && !s.CloseToTray)
+        {
+            s.CloseToTray = true;
+            _loading = true;
+            CloseToTraySwitch.IsOn = true;
+            _loading = false;
+            trayChanged = true;
+        }
         s.HideToTrayOnMinimize = HideToTrayOnMinimizeSwitch.IsOn;
         s.ShowLaunchAnimation = ShowLaunchAnimationSwitch.IsOn;
         s.ConfirmRemoteWindowClose = ConfirmRemoteWindowCloseSwitch.IsOn;
@@ -696,6 +706,10 @@ public sealed partial class SettingsPage : Page
         }
 
         App.Engine.SettingsService.SaveSettings();
+        if (lightweightChanged)
+        {
+            StartupHelper.SyncExecutablePathIfEnabled(s.LightweightBackgroundMode);
+        }
         if (trayChanged)
         {
             App.MainWindowInstance?.SyncTrayIconVisibility();
@@ -715,7 +729,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_loading) return;
         bool desired = LaunchOnStartupSwitch.IsOn;
-        if (!StartupHelper.SetAutoStartEnabled(desired))
+        if (!StartupHelper.SetAutoStartEnabled(desired, App.Engine.SettingsService.Settings.LightweightBackgroundMode))
         {
             bool prev = _loading;
             _loading = true;

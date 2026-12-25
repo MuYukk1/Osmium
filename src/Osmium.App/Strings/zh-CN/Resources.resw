@@ -310,6 +310,47 @@
   <data name="Set_PreferredAdapterOffline" xml:space="preserve"><value>离线</value></data>
   <data name="Session_ResetProfileToGlobal" xml:space="preserve"><value>恢复此设备为全局默认设置</value></data>
   <data name="Session_ToastProfileResetToGlobal" xml:space="preserve"><value>已恢复此设备为全局默认设置</value></data>
+  <data name="Nav_VirtualLan" xml:space="preserve"><value>虚拟局域网</value></data>
+  <data name="Set_LightweightBackground" xml:space="preserve"><value>轻量无头后台待机</value></data>
+  <data name="Set_LightweightBackgroundDesc" xml:space="preserve"><value>关闭主窗口至托盘时彻底释放 WinUI 界面进程（释放约 150-250 MB 内存），仅保留轻量后台守护（约 50-80 MB、0% GPU），且不中断已加入的联机房间</value></data>
+  <data name="Tray_LightweightStandby" xml:space="preserve"><value>轻量后台待机中</value></data>
+  <data name="Tray_ActiveStreamProtected" xml:space="preserve"><value>当前有正在进行的远程控制会话，为避免中断画面，请在会话结束后再打开主界面。</value></data>
+  <data name="Tray_HostConnectedFmt" xml:space="preserve"><value>{0} 已连接到本机</value></data>
+  <data name="VLan_Title" xml:space="preserve"><value>虚拟局域网 / 游戏联机</value></data>
+  <data name="VLan_Subtitle" xml:space="preserve"><value>内置 EasyTier P2P 组网：输入同一个房间码即可局域网开黑联机，并直接对房间成员发起免账号低延迟远控。</value></data>
+  <data name="VLan_RoomCodeHeader" xml:space="preserve"><value>房间码</value></data>
+  <data name="VLan_RoomCodePlaceholder" xml:space="preserve"><value>输入房间码，或点击右侧随机生成</value></data>
+  <data name="VLan_GenerateCode" xml:space="preserve"><value>随机生成</value></data>
+  <data name="VLan_CopyCode" xml:space="preserve"><value>复制房间码</value></data>
+  <data name="VLan_JoinRoom" xml:space="preserve"><value>创建 / 加入房间</value></data>
+  <data name="VLan_LeaveRoom" xml:space="preserve"><value>退出房间</value></data>
+  <data name="VLan_LocalIpLabel" xml:space="preserve"><value>本机虚拟局域网 IP（可直接发给朋友联机）</value></data>
+  <data name="VLan_CopyIp" xml:space="preserve"><value>复制 IP</value></data>
+  <data name="VLan_P2pOnlyHeader" xml:space="preserve"><value>仅 P2P 直连（--p2p-only）</value></data>
+  <data name="VLan_P2pOnlyOn" xml:space="preserve"><value>开启：公共节点仅用于 NAT 打洞，绝不走中继流量</value></data>
+  <data name="VLan_P2pOnlyOff" xml:space="preserve"><value>关闭：允许通过自定义节点中转（适合自建节点）</value></data>
+  <data name="VLan_UdpBroadcastHeader" xml:space="preserve"><value>局域网游戏广播发现</value></data>
+  <data name="VLan_Enabled" xml:space="preserve"><value>已开启</value></data>
+  <data name="VLan_Disabled" xml:space="preserve"><value>已关闭</value></data>
+  <data name="VLan_AdvancedNodesHeader" xml:space="preserve"><value>自定义引导 / 中转节点（可选）</value></data>
+  <data name="VLan_BootstrapNodesHint" xml:space="preserve"><value>留空默认使用 EasyTier 官方公共节点纯打洞；如需使用自建节点，每行填写一个地址（如 tcp://your-server:11010）。</value></data>
+  <data name="VLan_RecentRooms" xml:space="preserve"><value>最近加入的房间</value></data>
+  <data name="VLan_PeersTitle" xml:space="preserve"><value>房间成员</value></data>
+  <data name="VLan_PeersEmpty" xml:space="preserve"><value>尚未加入房间。未加入时零后台进程、零额外内存占用。</value></data>
+  <data name="VLan_RemoteControl" xml:space="preserve"><value>一键远控</value></data>
+  <data name="VLan_BadgeLocal" xml:space="preserve"><value>本机</value></data>
+  <data name="VLan_BadgeP2p" xml:space="preserve"><value>P2P 直连</value></data>
+  <data name="VLan_BadgeConnecting" xml:space="preserve"><value>连接中</value></data>
+  <data name="VLan_AssigningIp" xml:space="preserve"><value>正在分配虚拟 IP...</value></data>
+  <data name="VLan_Loss" xml:space="preserve"><value>丢包</value></data>
+  <data name="VLan_StatusDownloading" xml:space="preserve"><value>正在自动下载 EasyTier 组件...</value></data>
+  <data name="VLan_StatusStarting" xml:space="preserve"><value>正在启动虚拟局域网并打洞...</value></data>
+  <data name="VLan_StatusRunningFmt" xml:space="preserve"><value>已组网（当前 {0} 位成员）</value></data>
+  <data name="VLan_StatusReady" xml:space="preserve"><value>待机中（EasyTier 已就绪，未入房零占用）</value></data>
+  <data name="VLan_StatusNeedDownload" xml:space="preserve"><value>待机中（首次入房时自动下载 EasyTier）</value></data>
+  <data name="VLan_CopiedFmt" xml:space="preserve"><value>已复制：{0}</value></data>
+  <data name="VLan_ConnectingPeerFmt" xml:space="preserve"><value>正在通过虚拟局域网连接 {0}（{1}）...</value></data>
+  <data name="VLan_ProbeFailedFmt" xml:space="preserve"><value>无法连接 {0} 的 Osmium 局域网服务：{1}。请确认对方已开启虚拟局域网或局域网受控。</value></data>
   <data name="Set_EnableEncryption" xml:space="preserve"><value>加密传输</value></data>
   <data name="Set_EnableEncryptionDesc" xml:space="preserve"><value>支持强制加密的主服务会自动启用AES-256-GCM。其他主服务需双方设置一致。</value></data>
   <data name="Set_DisableEncryptionWarnTitle" xml:space="preserve"><value>关闭加密传输警告</value></data>

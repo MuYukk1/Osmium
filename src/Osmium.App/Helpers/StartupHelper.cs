@@ -104,13 +104,13 @@ internal static class StartupHelper
         }
     }
 
-    public static bool SetAutoStartEnabled(bool enable)
+    public static bool SetAutoStartEnabled(bool enable, bool lightweightBackground = false)
     {
         try
         {
             if (enable)
             {
-                string command = BuildRunCommand();
+                string command = BuildRunCommand(lightweightBackground);
                 if (string.IsNullOrEmpty(command)) return false;
 
                 using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunRegistryPath, writable: true);
@@ -130,7 +130,7 @@ internal static class StartupHelper
         }
     }
 
-    public static void SyncExecutablePathIfEnabled()
+    public static void SyncExecutablePathIfEnabled(bool lightweightBackground = false)
     {
         try
         {
@@ -138,7 +138,7 @@ internal static class StartupHelper
             if (key?.GetValue(ValueName) is not string existing || string.IsNullOrWhiteSpace(existing))
                 return;
 
-            string expected = BuildRunCommand();
+            string expected = BuildRunCommand(lightweightBackground);
             if (!string.IsNullOrEmpty(expected) &&
                 !string.Equals(existing, expected, StringComparison.OrdinalIgnoreCase))
             {
@@ -150,10 +150,10 @@ internal static class StartupHelper
         }
     }
 
-    private static string BuildRunCommand()
+    private static string BuildRunCommand(bool lightweightBackground)
     {
         string? exePath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(exePath)) return string.Empty;
-        return $"\"{exePath}\" --startup";
+        return lightweightBackground ? $"\"{exePath}\" --tray-host" : $"\"{exePath}\" --startup";
     }
 }

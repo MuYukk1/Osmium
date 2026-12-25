@@ -310,6 +310,47 @@
   <data name="Set_PreferredAdapterOffline" xml:space="preserve"><value>Offline</value></data>
   <data name="Session_ResetProfileToGlobal" xml:space="preserve"><value>Reset Device Overrides to Global Defaults</value></data>
   <data name="Session_ToastProfileResetToGlobal" xml:space="preserve"><value>Restored this device to global settings</value></data>
+  <data name="Nav_VirtualLan" xml:space="preserve"><value>Virtual LAN</value></data>
+  <data name="Set_LightweightBackground" xml:space="preserve"><value>Lightweight Background Mode</value></data>
+  <data name="Set_LightweightBackgroundDesc" xml:space="preserve"><value>Release UI memory (~150-250 MB) when closing to tray by running a headless background host (~50-80 MB, 0% GPU) while keeping active rooms alive</value></data>
+  <data name="Tray_LightweightStandby" xml:space="preserve"><value>Lightweight Standby</value></data>
+  <data name="Tray_ActiveStreamProtected" xml:space="preserve"><value>A remote session is currently active. Open the main window once it ends so the stream is not interrupted.</value></data>
+  <data name="Tray_HostConnectedFmt" xml:space="preserve"><value>{0} connected to this device</value></data>
+  <data name="VLan_Title" xml:space="preserve"><value>Virtual LAN &amp; Game Room</value></data>
+  <data name="VLan_Subtitle" xml:space="preserve"><value>Built-in EasyTier P2P mesh: share one room code to play LAN games together and launch account-free low-latency remote control.</value></data>
+  <data name="VLan_RoomCodeHeader" xml:space="preserve"><value>Room Code</value></data>
+  <data name="VLan_RoomCodePlaceholder" xml:space="preserve"><value>Enter a room code or click Generate</value></data>
+  <data name="VLan_GenerateCode" xml:space="preserve"><value>Generate</value></data>
+  <data name="VLan_CopyCode" xml:space="preserve"><value>Copy Code</value></data>
+  <data name="VLan_JoinRoom" xml:space="preserve"><value>Create / Join Room</value></data>
+  <data name="VLan_LeaveRoom" xml:space="preserve"><value>Leave Room</value></data>
+  <data name="VLan_LocalIpLabel" xml:space="preserve"><value>Your Virtual LAN IP (share for direct LAN game join)</value></data>
+  <data name="VLan_CopyIp" xml:space="preserve"><value>Copy IP</value></data>
+  <data name="VLan_P2pOnlyHeader" xml:space="preserve"><value>P2P Direct Only (--p2p-only)</value></data>
+  <data name="VLan_P2pOnlyOn" xml:space="preserve"><value>Direct P2P only (bootstrap nodes punch NAT only, never relay traffic)</value></data>
+  <data name="VLan_P2pOnlyOff" xml:space="preserve"><value>Allow relay fallback via configured nodes</value></data>
+  <data name="VLan_UdpBroadcastHeader" xml:space="preserve"><value>LAN Game Broadcast Discovery</value></data>
+  <data name="VLan_Enabled" xml:space="preserve"><value>Enabled</value></data>
+  <data name="VLan_Disabled" xml:space="preserve"><value>Disabled</value></data>
+  <data name="VLan_AdvancedNodesHeader" xml:space="preserve"><value>Custom Bootstrap / Relay Nodes (Optional)</value></data>
+  <data name="VLan_BootstrapNodesHint" xml:space="preserve"><value>Leave empty to use official public EasyTier nodes for P2P hole punching. Enter one URI per line (e.g. tcp://your-server:11010) to use custom nodes.</value></data>
+  <data name="VLan_RecentRooms" xml:space="preserve"><value>Recent Rooms</value></data>
+  <data name="VLan_PeersTitle" xml:space="preserve"><value>Room Members</value></data>
+  <data name="VLan_PeersEmpty" xml:space="preserve"><value>Not in a room yet. Create or join a room code to start P2P mesh networking (0 background processes when idle).</value></data>
+  <data name="VLan_RemoteControl" xml:space="preserve"><value>Remote Control</value></data>
+  <data name="VLan_BadgeLocal" xml:space="preserve"><value>This PC</value></data>
+  <data name="VLan_BadgeP2p" xml:space="preserve"><value>P2P Direct</value></data>
+  <data name="VLan_BadgeConnecting" xml:space="preserve"><value>Connecting</value></data>
+  <data name="VLan_AssigningIp" xml:space="preserve"><value>Assigning virtual IP...</value></data>
+  <data name="VLan_Loss" xml:space="preserve"><value>Loss</value></data>
+  <data name="VLan_StatusDownloading" xml:space="preserve"><value>Downloading EasyTier runtime...</value></data>
+  <data name="VLan_StatusStarting" xml:space="preserve"><value>Starting virtual LAN and punching NAT...</value></data>
+  <data name="VLan_StatusRunningFmt" xml:space="preserve"><value>Connected ({0} peer(s) in room)</value></data>
+  <data name="VLan_StatusReady" xml:space="preserve"><value>Idle (EasyTier ready, 0 MB memory until joined)</value></data>
+  <data name="VLan_StatusNeedDownload" xml:space="preserve"><value>Idle (will auto-download EasyTier on first join)</value></data>
+  <data name="VLan_CopiedFmt" xml:space="preserve"><value>Copied: {0}</value></data>
+  <data name="VLan_ConnectingPeerFmt" xml:space="preserve"><value>Connecting to {0} ({1}) over Virtual LAN...</value></data>
+  <data name="VLan_ProbeFailedFmt" xml:space="preserve"><value>Could not reach Osmium LAN host at {0}: {1}. Make sure the peer has Virtual LAN or LAN hosting enabled.</value></data>
   <data name="Set_EnableEncryption" xml:space="preserve"><value>Encrypted Transport</value></data>
   <data name="Set_EnableEncryptionDesc" xml:space="preserve"><value>Servers with mandatory encryption enable AES-256-GCM automatically. Other servers require matching settings on both devices.</value></data>
   <data name="Set_DisableEncryptionWarnTitle" xml:space="preserve"><value>Disable Encrypted Transport Warning</value></data>

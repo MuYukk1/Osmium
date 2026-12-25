@@ -608,6 +608,7 @@ public sealed partial class SettingsPage : Page
         BackgroundGamepadSwitch.IsOn = s.BackgroundGamepad;
         KeepAwakeSwitch.IsOn = s.KeepAwake;
         CloseToTraySwitch.IsOn = s.CloseToTray;
+        LightweightBackgroundSwitch.IsOn = s.LightweightBackgroundMode;
         ConfirmRemoteWindowCloseSwitch.IsOn = s.ConfirmRemoteWindowClose;
         HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
         ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
@@ -656,6 +657,8 @@ public sealed partial class SettingsPage : Page
         RowKeepAwake.Title = LocalizationService.GetString("Set_KeepAwake");
         RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
         RowCloseToTray.Title = LocalizationService.GetString("Set_CloseToTray");
+        RowLightweightBackground.Title = LocalizationService.GetString("Set_LightweightBackground");
+        RowLightweightBackground.Description = LocalizationService.GetString("Set_LightweightBackgroundDesc");
         RowConfirmRemoteWindowClose.Title = LocalizationService.GetString("Set_ConfirmRemoteWindowClose");
         RowHideToTrayOnMinimize.Title = LocalizationService.GetString("Set_HideToTrayOnMinimize");
         RowShowLaunchAnimation.Title = LocalizationService.GetString("Set_ShowLaunchAnimation");

@@ -161,6 +161,14 @@
 
                                 <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
 
+                                <controls:SettingsRowCard x:Name="RowLightweightBackground" IsGrouped="True" ShowIcon="False">
+                                    <ToggleSwitch x:Name="LightweightBackgroundSwitch"
+                                                  Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                  Toggled="SettingSwitch_Toggled" />
+                                </controls:SettingsRowCard>
+
+                                <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
                                 <controls:SettingsRowCard x:Name="RowHideToTrayOnMinimize" IsGrouped="True"
                                                           ShowIcon="False">
                                     <ToggleSwitch x:Name="HideToTrayOnMinimizeSwitch"

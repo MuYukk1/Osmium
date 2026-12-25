@@ -165,6 +165,13 @@ public static class Program
                 }
             }
 
+            if (!HeadlessTrayHost.SignalAndWaitYieldForDesktopUi())
+            {
+                // A remote session is actively streaming inside lightweight tray mode;
+                // never interrupt the active host stream.
+                return;
+            }
+
             using var desktopUiMutex = ServiceAutoStartHelper.AcquireDesktopUiActiveMutex();
             if (desktopUiMutex == null)
             {
@@ -172,8 +179,23 @@ public static class Program
             }
             if (ServiceAutoStartHelper.IsServiceAutoStartEnabled())
             {
-                ServiceAutoStartHelper.SignalServiceHostYield(force: !LaunchedAtStartup);
-                Thread.Sleep(600);
+                bool serviceStreaming = ServiceAutoStartHelper.IsServiceHostStreaming();
+                ServiceAutoStartHelper.SignalServiceHostYield(force: false);
+                if (serviceStreaming)
+                {
+                    for (int w = 0; w < 20 && ServiceAutoStartHelper.IsServiceHostStreaming(); w++)
+                    {
+                        Thread.Sleep(250);
+                    }
+                    if (ServiceAutoStartHelper.IsServiceHostStreaming())
+                    {
+                        return;
+                    }
+                }
+                else
+                {
+                    Thread.Sleep(600);
+                }
             }
 
             try
@@ -189,6 +211,20 @@ public static class Program
             {
                 // Clipboard publication runs on this dispatcher thread.
                 WindowsClipboardHelper.ReleaseOleForCurrentThread();
+            }
+
+            if (App.HandingOffToLightweightTray)
+            {
+                try
+                {
+                    AppInstance.GetCurrent().UnregisterKey();
+                }
+                catch
+                {
+                }
+
+                HeadlessTrayHost.LaunchDetached(Environment.ProcessId);
+                Environment.Exit(0);
             }
 
             if (App.RestartRequested)
@@ -265,6 +301,22 @@ public static class Program
                 using var bootSupervisor = new ServiceBootHostSupervisor();
                 bootSupervisor.Start();
                 exitCode = NativeMethods.Osmium_RunSystemService();
+                return true;
+            }
+
+            if (string.Equals(args[i], "--tray-host", StringComparison.OrdinalIgnoreCase))
+            {
+                WaitForPreviousProcessExit(args);
+                exitCode = HeadlessTrayHost.Run();
+                return true;
+            }
+
+            if (string.Equals(args[i], "--easytier-host", StringComparison.OrdinalIgnoreCase))
+            {
+                string corePath = GetArgValue(args, "--et-core") ?? string.Empty;
+                string configPath = GetArgValue(args, "--et-config") ?? string.Empty;
+                string stopEvent = GetArgValue(args, "--et-stop-event") ?? string.Empty;
+                exitCode = EasyTierService.RunElevatedEasyTierHost(corePath, configPath, stopEvent);
                 return true;
             }
 

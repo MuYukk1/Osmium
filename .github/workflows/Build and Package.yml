@@ -255,6 +255,35 @@ jobs:
         run: |
           & .\scripts\prepare-windows-update.ps1 -AppDirectory $env:APP_OUTPUT -Runtime $env:TARGET_RID -Version $env:APP_VERSION -BuildId $env:APP_BUILD_ID -Configuration $env:BUILD_CONFIGURATION
 
+      - name: Bundle EasyTier runtime
+        shell: pwsh
+        env:
+          APP_OUTPUT: ${{ steps.locate.outputs.output_dir }}
+        run: |
+          $etVersion = 'v2.7.2'
+          $etArch = if ($env:TARGET_ARCH -eq 'arm64') { 'arm64' } else { 'x86_64' }
+          $asset = "easytier-windows-$etArch-$etVersion.zip"
+          $url = "https://github.com/EasyTier/EasyTier/releases/download/$etVersion/$asset"
+          $tmpZip = Join-Path $env:RUNNER_TEMP $asset
+          $tmpExtract = Join-Path $env:RUNNER_TEMP "easytier-extract-$etArch"
+          if (Test-Path $tmpExtract) { Remove-Item -Recurse -Force $tmpExtract }
+          Invoke-WebRequest -Uri $url -OutFile $tmpZip -UseBasicParsing -TimeoutSec 120
+          Expand-Archive -LiteralPath $tmpZip -DestinationPath $tmpExtract -Force
+          $coreFile = Get-ChildItem -Path $tmpExtract -Filter 'easytier-core.exe' -File -Recurse | Select-Object -First 1
+          if (-not $coreFile) { throw "easytier-core.exe not found in $asset" }
+          $destDir = Join-Path $env:APP_OUTPUT 'easytier'
+          New-Item -ItemType Directory -Force -Path $destDir | Out-Null
+          foreach ($name in @('easytier-core.exe', 'easytier-cli.exe', 'wintun.dll', 'Packet.dll')) {
+              $src = Join-Path $coreFile.DirectoryName $name
+              if (Test-Path -LiteralPath $src) {
+                  Copy-Item -LiteralPath $src -Destination (Join-Path $destDir $name) -Force
+                  Write-Output "Bundled EasyTier file: $name"
+              }
+          }
+          if (-not (Test-Path (Join-Path $destDir 'easytier-core.exe')) -or -not (Test-Path (Join-Path $destDir 'easytier-cli.exe'))) {
+              throw "Missing required EasyTier binaries after staging"
+          }
+
       - name: Verify Windows app and updater executables
         shell: pwsh
         env:

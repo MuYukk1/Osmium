@@ -160,6 +160,7 @@ public sealed class EngineService : IDisposable
         Coordinator = new P2PCoordinator(SettingsService, Signaling, AccountService, Logging);
         Signaling.CanHostStandaloneFiles = Coordinator.CanHostStandaloneFiles;
         LanRemote = new LanRemoteService(SettingsService, Coordinator, Logging);
+        EasyTier = new EasyTierService(SettingsService, Logging);
         DeviceWallpapers = new DeviceWallpaperStore(SettingsService.DataDirectory, Logging);
         RemotePower = new RemotePowerService(SettingsService, AccountService, Coordinator, Logging);
         QuickLaunch = new QuickLaunchHostService(SettingsService, AccountService, Signaling, Coordinator, Logging);
@@ -230,6 +231,7 @@ public sealed class EngineService : IDisposable
     }
 
     public LanRemoteService LanRemote { get; }
+    public EasyTierService EasyTier { get; }
 
     public bool Initialize() => Initialize("Osmium");
 
@@ -562,6 +564,7 @@ public sealed class EngineService : IDisposable
         _sleepPrevention?.Dispose();
         _ltokenRefreshTimer.Dispose();
         QuickLaunch.Dispose();
+        EasyTier.Dispose();
         LanRemote.Dispose();
         Coordinator.Dispose();
         Signaling.Dispose();

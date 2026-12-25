@@ -166,6 +166,13 @@ public sealed class RecentSessionRecord
         : !string.IsNullOrWhiteSpace(Alias) ? Alias : FormattedId;
 }
 
+public sealed class VirtualLanRoomRecord
+{
+    public string RoomCode { get; set; } = string.Empty;
+    public string Label { get; set; } = string.Empty;
+    public DateTimeOffset LastJoinedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
 public sealed class RemoteSessionProfile
 {
     public bool IsSparse { get; set; }
@@ -806,6 +813,36 @@ public sealed class OsmiumSettings
         get;
         set;
     } = false;
+
+    public bool LightweightBackgroundMode
+    {
+        get;
+        set;
+    } = false;
+
+    public bool VirtualLanP2pOnly
+    {
+        get;
+        set;
+    } = true;
+
+    public bool VirtualLanUdpBroadcast
+    {
+        get;
+        set;
+    } = true;
+
+    public string VirtualLanBootstrapNodes
+    {
+        get;
+        set;
+    } = string.Empty;
+
+    public List<VirtualLanRoomRecord> RecentVirtualLanRooms
+    {
+        get;
+        set;
+    } = [];
 
     public bool ConfirmRemoteWindowClose { get; set; } = true;
 

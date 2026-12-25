@@ -38,6 +38,14 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
+        if (App.Engine.SettingsService.Settings.LightweightBackgroundMode &&
+            App.CurrentApp is { IsRemoteControlInProgress: false } &&
+            _fileTransferWindows.Count == 0 && _fileWindowsStopped.IsCompleted)
+        {
+            App.HandingOffToLightweightTray = true;
+            App.Engine.EasyTier.DetachForHandoff();
+            return;
+        }
         args.Cancel = true;
         HideToTray();
     }
@@ -348,6 +356,7 @@ public sealed partial class MainWindow : Window
             "QuickLaunch" => typeof(QuickLaunchPage),
             "GamepadMapper" => typeof(GamepadMapperPage),
             "PortMapping" => typeof(PortMappingPage),
+            "VirtualLan" => typeof(VirtualLanPage),
             "LanDevices" or "LanLibrary" => typeof(LanDevicesPage),
             var t when t.StartsWith("LanDevice:", StringComparison.Ordinal) => typeof(LanDevicesPage),
             "MessageCenter" => typeof(MessageCenterPage),
