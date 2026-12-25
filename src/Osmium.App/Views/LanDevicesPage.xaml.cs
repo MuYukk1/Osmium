@@ -2,33 +2,77 @@ using System.Globalization;
 using System.Net.NetworkInformation;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Osmium.Core.Network;
+using Windows.UI;
 
 namespace Osmium.App.Views;
 
-public sealed class LanDeviceCard(LanPeer peer, bool busy, bool controlled)
+public sealed class LanDeviceCard
 {
-    public LanPeer Peer => peer;
-    public string Name => peer.Name;
-    public Style? NameStyle => GetNameStyle(peer);
-    public string Icon => peer.IsMobile ? "\uE8EA" : "\uE7F4";
-    public double Opacity => peer.IsOnline ? 1 : 0.65;
-    public string Details => peer.ControllerOnly
-        ? LocalizationService.GetString(peer.IsMobile ? "Lan_MobileController" : "Lan_ControllerOnly")
-        : $"{LocalizationService.GetString(peer.IsOnline ? "Status_Online" : "Status_Offline")} - {peer.Address}:{peer.Port}";
-    public string Hint => GetHint(peer);
+    internal static readonly SolidColorBrush PhysicalBadgeBg = new(Color.FromArgb(30, 59, 130, 246));
+    internal static readonly SolidColorBrush PhysicalBadgeFg = new(Color.FromArgb(255, 59, 130, 246));
+    internal static readonly SolidColorBrush BuiltInVirtualBadgeBg = new(Color.FromArgb(32, 16, 185, 129));
+    internal static readonly SolidColorBrush BuiltInVirtualBadgeFg = new(Color.FromArgb(255, 16, 163, 117));
+    internal static readonly SolidColorBrush ExternalVirtualBadgeBg = new(Color.FromArgb(32, 139, 92, 246));
+    internal static readonly SolidColorBrush ExternalVirtualBadgeFg = new(Color.FromArgb(255, 139, 92, 246));
+
+    public LanDeviceCard(LanPeer peer, bool busy, bool controlled)
+    {
+        Peer = peer;
+        _busy = busy;
+        _controlled = controlled;
+
+        var route = peer.ControllerOnly ? null : LanNetwork.DescribePeerNetwork(peer.Address);
+        NetworkBadgeText = FormatNetworkBadgeText(route);
+        NetworkBadgeVisibility = string.IsNullOrEmpty(NetworkBadgeText) ? Visibility.Collapsed : Visibility.Visible;
+        (NetworkBadgeBackground, NetworkBadgeForeground) = GetNetworkBadgeBrushes(route);
+    }
+
+    private readonly bool _busy;
+    private readonly bool _controlled;
+
+    public LanPeer Peer { get; }
+    public string Name => Peer.Name;
+    public Style? NameStyle => GetNameStyle(Peer);
+    public string Icon => Peer.IsMobile ? "\uE8EA" : "\uE7F4";
+    public double Opacity => Peer.IsOnline ? 1 : 0.65;
+    public string Details => Peer.ControllerOnly
+        ? LocalizationService.GetString(Peer.IsMobile ? "Lan_MobileController" : "Lan_ControllerOnly")
+        : $"{LocalizationService.GetString(Peer.IsOnline ? "Status_Online" : "Status_Offline")} - {Peer.Address}:{Peer.Port}";
+    public string Hint => GetHint(Peer);
+    public string NetworkBadgeText { get; }
+    public Visibility NetworkBadgeVisibility { get; }
+    public Brush NetworkBadgeBackground { get; }
+    public Brush NetworkBadgeForeground { get; }
+
+    public static string FormatNetworkBadgeText(LanNetworkRouteInfo? route)
+    {
+        if (route == null) return string.Empty;
+        string key = route.IsVirtual ? "Lan_BadgeVirtualFmt" : "Lan_BadgePhysicalFmt";
+        return LocalizationService.Format(key, route.AdapterName);
+    }
+
+    public static (Brush Background, Brush Foreground) GetNetworkBadgeBrushes(LanNetworkRouteInfo? route)
+    {
+        if (route == null || !route.IsVirtual) return (PhysicalBadgeBg, PhysicalBadgeFg);
+        return route.IsBuiltInVirtualLan
+            ? (BuiltInVirtualBadgeBg, BuiltInVirtualBadgeFg)
+            : (ExternalVirtualBadgeBg, ExternalVirtualBadgeFg);
+    }
+
     public static string GetHint(LanPeer? device) => LocalizationService.GetString(
         device?.ControllerOnly == true ? "Lan_ControllerOnlyHint" :
         device?.IsOnline != true ? "Lan_HostUnavailable" : device.IsPaired ? "Lan_ConnectHint" : "Lan_PairHint");
-    public string Action => LocalizationService.GetString(peer.IsPaired ? "Lan_Connect" : "Lan_Pair");
-    public string Remove => LocalizationService.GetString(peer.ControllerOnly ? "Lan_Revoke" : "Lan_Forget");
-    public Visibility ActionVisibility => peer.CanControl ? Visibility.Visible : Visibility.Collapsed;
-    public Visibility RemoveVisibility => peer.IsPaired ? Visibility.Visible : Visibility.Collapsed;
-    public bool CanAct => peer.CanControl && !busy && (peer.IsPaired || !controlled);
-    public bool CanRemove => !busy && !controlled;
+    public string Action => LocalizationService.GetString(Peer.IsPaired ? "Lan_Connect" : "Lan_Pair");
+    public string Remove => LocalizationService.GetString(Peer.ControllerOnly ? "Lan_Revoke" : "Lan_Forget");
+    public Visibility ActionVisibility => Peer.CanControl ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility RemoveVisibility => Peer.IsPaired ? Visibility.Visible : Visibility.Collapsed;
+    public bool CanAct => Peer.CanControl && !_busy && (Peer.IsPaired || !_controlled);
+    public bool CanRemove => !_busy && !_controlled;
 
     internal static Style? GetNameStyle(LanPeer device)
     {
@@ -75,6 +119,7 @@ public sealed partial class LanDevicesPage : Page
         LocalizationService.LanguageChanged += UpdateLanguage;
         Service.DevicesChanged += OnDevicesChanged;
         App.Engine.Coordinator.RemoteSessionStateChanged += OnHostStateChanged;
+        InitializeVirtualLanUi();
         ApplyLocalization();
         RefreshDevices();
         if (!_library && _selectedFingerprint == null && settings.AllowLanRemoteControl && !Service.IsHosting)
@@ -84,6 +129,7 @@ public sealed partial class LanDevicesPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         _active = false;
+        CleanupVirtualLanUi();
         HidePairingQr();
         _pairing = null;
         _operation?.Cancel();
@@ -99,6 +145,7 @@ public sealed partial class LanDevicesPage : Page
         if (!_active) return;
         ApplyLocalization();
         RefreshDevices();
+        RenderVirtualLanSnapshot(App.Engine.EasyTier.GetSnapshot());
     });
 
     private void OnDevicesChanged() => DispatcherQueue.TryEnqueue(RefreshDevices);
@@ -127,6 +174,8 @@ public sealed partial class LanDevicesPage : Page
         AuthorizedTitle.Text = LocalizationService.GetString("Lan_AuthorizedTitle");
         ForgetPeerButton.Content = LocalizationService.GetString("Lan_Forget");
         CancelButton.Content = LocalizationService.GetString("Dialog_Cancel");
+        ActiveNetworksTitle.Text = LocalizationService.GetString("Lan_ActiveNetworksTitle");
+        ApplyVirtualLanLocalization();
     }
 
     private void LayoutBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -176,6 +225,7 @@ public sealed partial class LanDevicesPage : Page
         LibraryPanel.Visibility = _library ? Visibility.Visible : Visibility.Collapsed;
         NearbyPanel.Visibility = UseSidebar ? Visibility.Collapsed : Visibility.Visible;
         PeerPanel.Visibility = PeerActions.Visibility = _selectedFingerprint != null ? Visibility.Visible : Visibility.Collapsed;
+        RefreshActiveNetworksStrip(show: managing || _library);
         try
         {
             if (_library)
@@ -195,6 +245,20 @@ public sealed partial class LanDevicesPage : Page
                 if (peer == null && _selectedPeer != null) peer = _selectedPeer with { IsOnline = false, IsPaired = false };
                 _selectedPeer = peer;
                 PageTitle.Text = peer?.Name ?? LocalizationService.GetString("Lan_Title");
+                var peerRoute = peer is { ControllerOnly: false } ? LanNetwork.DescribePeerNetwork(peer.Address) : null;
+                string peerBadgeText = LanDeviceCard.FormatNetworkBadgeText(peerRoute);
+                if (!string.IsNullOrEmpty(peerBadgeText))
+                {
+                    var (bg, fg) = LanDeviceCard.GetNetworkBadgeBrushes(peerRoute);
+                    PeerNetworkBadge.Background = bg;
+                    PeerNetworkBadgeText.Foreground = fg;
+                    PeerNetworkBadgeText.Text = peerBadgeText;
+                    PeerNetworkBadge.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    PeerNetworkBadge.Visibility = Visibility.Collapsed;
+                }
                 PeerDetails.Text = peer == null ? LocalizationService.GetString("Status_Offline") :
                     peer.ControllerOnly ? LocalizationService.GetString(peer.IsMobile ? "Lan_MobileController" : "Lan_ControllerOnly") :
                     $"{peer.Address}:{peer.Port} - {LocalizationService.GetString(peer.IsPaired ? "Lan_Paired" : "Lan_Unpaired")}";

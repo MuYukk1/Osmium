@@ -326,14 +326,24 @@
   <data name="VLan_LeaveRoom" xml:space="preserve"><value>退出房间</value></data>
   <data name="VLan_LocalIpLabel" xml:space="preserve"><value>本机虚拟局域网 IP（可直接发给朋友联机）</value></data>
   <data name="VLan_CopyIp" xml:space="preserve"><value>复制 IP</value></data>
-  <data name="VLan_P2pOnlyHeader" xml:space="preserve"><value>仅 P2P 直连（--p2p-only）</value></data>
-  <data name="VLan_P2pOnlyOn" xml:space="preserve"><value>开启：公共节点仅用于 NAT 打洞，绝不走中继流量</value></data>
-  <data name="VLan_P2pOnlyOff" xml:space="preserve"><value>关闭：允许通过自定义节点中转（适合自建节点）</value></data>
+  <data name="VLan_P2pOnlyHeader" xml:space="preserve"><value>仅 P2P 直连（关闭则允许节点中继）</value></data>
+  <data name="VLan_P2pOnlyOn" xml:space="preserve"><value>仅 P2P 直连：节点只用于 NAT 打洞，绝不走中继流量</value></data>
+  <data name="VLan_P2pOnlyOff" xml:space="preserve"><value>允许节点中继：优先 P2P 直连，打洞失败自动走公共/自定义节点中继</value></data>
   <data name="VLan_UdpBroadcastHeader" xml:space="preserve"><value>局域网游戏广播发现</value></data>
   <data name="VLan_Enabled" xml:space="preserve"><value>已开启</value></data>
   <data name="VLan_Disabled" xml:space="preserve"><value>已关闭</value></data>
-  <data name="VLan_AdvancedNodesHeader" xml:space="preserve"><value>自定义引导 / 中转节点（可选）</value></data>
-  <data name="VLan_BootstrapNodesHint" xml:space="preserve"><value>留空默认使用 EasyTier 官方公共节点纯打洞；如需使用自建节点，每行填写一个地址（如 tcp://your-server:11010）。</value></data>
+  <data name="VLan_AdvancedNodesHeader" xml:space="preserve"><value>公共 / 自定义节点与测速（可选）</value></data>
+  <data name="VLan_BootstrapNodesHint" xml:space="preserve"><value>留空默认使用 EasyTier 公共节点；也可每行填入一个自定义节点地址（如 tcp://your-server:11010）。点击「一键测速」可测量节点延迟并按最快优先填入。</value></data>
+  <data name="VLan_TestNodes" xml:space="preserve"><value>一键测速</value></data>
+  <data name="VLan_TestingNodes" xml:space="preserve"><value>测速中...</value></data>
+  <data name="VLan_ApplyFastestNodes" xml:space="preserve"><value>按最快优选</value></data>
+  <data name="VLan_ResetDefaultNodes" xml:space="preserve"><value>恢复默认</value></data>
+  <data name="VLan_NodeTimeout" xml:space="preserve"><value>超时/不可达</value></data>
+  <data name="VLan_NodesOptimizedFmt" xml:space="preserve"><value>已按延迟从低到高填入 {0} 个可用节点。</value></data>
+  <data name="VLan_NoReachableNodes" xml:space="preserve"><value>未测到可用节点，请检查网络或更换节点地址。</value></data>
+  <data name="Lan_BadgePhysicalFmt" xml:space="preserve"><value>物理局域网 · {0}</value></data>
+  <data name="Lan_BadgeVirtualFmt" xml:space="preserve"><value>虚拟局域网 · {0}</value></data>
+  <data name="Lan_ActiveNetworksTitle" xml:space="preserve"><value>当前可用物理 / 虚拟局域网网卡</value></data>
   <data name="VLan_RecentRooms" xml:space="preserve"><value>最近加入的房间</value></data>
   <data name="VLan_PeersTitle" xml:space="preserve"><value>房间成员</value></data>
   <data name="VLan_PeersEmpty" xml:space="preserve"><value>尚未加入房间。未加入时零后台进程、零额外内存占用。</value></data>

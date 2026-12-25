@@ -326,14 +326,24 @@
   <data name="VLan_LeaveRoom" xml:space="preserve"><value>Leave Room</value></data>
   <data name="VLan_LocalIpLabel" xml:space="preserve"><value>Your Virtual LAN IP (share for direct LAN game join)</value></data>
   <data name="VLan_CopyIp" xml:space="preserve"><value>Copy IP</value></data>
-  <data name="VLan_P2pOnlyHeader" xml:space="preserve"><value>P2P Direct Only (--p2p-only)</value></data>
-  <data name="VLan_P2pOnlyOn" xml:space="preserve"><value>Direct P2P only (bootstrap nodes punch NAT only, never relay traffic)</value></data>
-  <data name="VLan_P2pOnlyOff" xml:space="preserve"><value>Allow relay fallback via configured nodes</value></data>
+  <data name="VLan_P2pOnlyHeader" xml:space="preserve"><value>P2P Direct Only (Turn off to allow node relay)</value></data>
+  <data name="VLan_P2pOnlyOn" xml:space="preserve"><value>P2P Direct Only: nodes assist NAT punch only, never relay traffic</value></data>
+  <data name="VLan_P2pOnlyOff" xml:space="preserve"><value>Allow Node Relay: prefer P2P direct, fall back to public/custom node relay if punch fails</value></data>
   <data name="VLan_UdpBroadcastHeader" xml:space="preserve"><value>LAN Game Broadcast Discovery</value></data>
   <data name="VLan_Enabled" xml:space="preserve"><value>Enabled</value></data>
   <data name="VLan_Disabled" xml:space="preserve"><value>Disabled</value></data>
-  <data name="VLan_AdvancedNodesHeader" xml:space="preserve"><value>Custom Bootstrap / Relay Nodes (Optional)</value></data>
-  <data name="VLan_BootstrapNodesHint" xml:space="preserve"><value>Leave empty to use official public EasyTier nodes for P2P hole punching. Enter one URI per line (e.g. tcp://your-server:11010) to use custom nodes.</value></data>
+  <data name="VLan_AdvancedNodesHeader" xml:space="preserve"><value>Public / Custom Bootstrap &amp; Relay Nodes (Latency Test)</value></data>
+  <data name="VLan_BootstrapNodesHint" xml:space="preserve"><value>Leave empty to use default public EasyTier nodes, or enter one URI per line (e.g. tcp://your-server:11010). Click Test Latency to measure node RTT and sort by fastest.</value></data>
+  <data name="VLan_TestNodes" xml:space="preserve"><value>Test Latency</value></data>
+  <data name="VLan_TestingNodes" xml:space="preserve"><value>Testing...</value></data>
+  <data name="VLan_ApplyFastestNodes" xml:space="preserve"><value>Use Fastest</value></data>
+  <data name="VLan_ResetDefaultNodes" xml:space="preserve"><value>Reset Defaults</value></data>
+  <data name="VLan_NodeTimeout" xml:space="preserve"><value>Unreachable</value></data>
+  <data name="VLan_NodesOptimizedFmt" xml:space="preserve"><value>Applied {0} fastest reachable node(s).</value></data>
+  <data name="VLan_NoReachableNodes" xml:space="preserve"><value>No reachable nodes found. Check your network or try other node URIs.</value></data>
+  <data name="Lan_BadgePhysicalFmt" xml:space="preserve"><value>Physical LAN · {0}</value></data>
+  <data name="Lan_BadgeVirtualFmt" xml:space="preserve"><value>Virtual LAN · {0}</value></data>
+  <data name="Lan_ActiveNetworksTitle" xml:space="preserve"><value>Active Physical &amp; Virtual Networks</value></data>
   <data name="VLan_RecentRooms" xml:space="preserve"><value>Recent Rooms</value></data>
   <data name="VLan_PeersTitle" xml:space="preserve"><value>Room Members</value></data>
   <data name="VLan_PeersEmpty" xml:space="preserve"><value>Not in a room yet. Create or join a room code to start P2P mesh networking (0 background processes when idle).</value></data>

@@ -197,7 +197,6 @@ public sealed partial class MainWindow : Window
         NavGamepadText.SetShortcutName(LocalizationService.GetString("Nav_GamepadMapper"));
         NavPortMappingText.SetShortcutName(LocalizationService.GetString("Nav_PortMapping"));
         NavHeaderLan.Content = LocalizationService.GetString("Lan_Title");
-        NavVirtualLanText.Text = LocalizationService.GetString("Nav_VirtualLan");
         ApplyLanLayout();
 
         string accountLabel = App.Engine.AccountService.IsLoggedIn &&

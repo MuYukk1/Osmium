@@ -122,14 +122,6 @@
                     </controls:DevicePresenceLabel>
                 </NavigationViewItem>
                 <NavigationViewItemHeader x:Name="NavHeaderLan" />
-                <NavigationViewItem x:Name="NavVirtualLanItem" Tag="VirtualLan">
-                    <NavigationViewItem.Icon>
-                        <FontIcon Glyph="&#xE968;" FontSize="18" />
-                    </NavigationViewItem.Icon>
-                    <NavigationViewItem.Content>
-                        <TextBlock x:Name="NavVirtualLanText" FontFamily="{StaticResource AppGlobalFont}" />
-                    </NavigationViewItem.Content>
-                </NavigationViewItem>
                 <NavigationViewItem x:Name="NavLanItem" Tag="LanDevices">
                     <NavigationViewItem.Icon>
                         <SymbolIcon Symbol="Add" />

@@ -126,7 +126,11 @@ public sealed partial class MainWindow
             string state = LocalizationService.GetString(peer.IsMobile ? "Lan_MobileController" :
                 peer.ControllerOnly ? "Lan_ControllerOnly" : peer.IsPaired ? "Lan_Paired" : "Lan_Unpaired");
             string address = peer.ControllerOnly ? peer.Address : $"{peer.Address}:{peer.Port}";
-            ToolTipService.SetToolTip(item, $"{peer.Name} - {state} - {address}");
+            string netLabel = LanDeviceCard.FormatNetworkBadgeText(LanNetwork.DescribePeerNetwork(peer.Address));
+            string tooltip = string.IsNullOrEmpty(netLabel)
+                ? $"{peer.Name} - {state} - {address}"
+                : $"{peer.Name} - {state} - {address} [{netLabel}]";
+            ToolTipService.SetToolTip(item, tooltip);
         }
     }
 

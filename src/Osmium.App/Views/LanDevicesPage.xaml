@@ -16,8 +16,16 @@
                     </Grid.ColumnDefinitions>
                     <FontIcon Glyph="{x:Bind Icon}" FontSize="22" Opacity="{x:Bind Opacity}" />
                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" FontSize="17" FontWeight="SemiBold"
-                                   TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" FontSize="17" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}" />
+                            <Border CornerRadius="6" Padding="7,2" VerticalAlignment="Center"
+                                    Visibility="{x:Bind NetworkBadgeVisibility}"
+                                    Background="{x:Bind NetworkBadgeBackground}">
+                                <TextBlock Text="{x:Bind NetworkBadgeText}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{x:Bind NetworkBadgeForeground}" />
+                            </Border>
+                        </StackPanel>
                         <TextBlock Text="{x:Bind Details}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Opacity="{x:Bind Opacity}" TextWrapping="Wrap" />
                     </StackPanel>
@@ -31,12 +39,196 @@
                 </Grid>
             </Border>
         </DataTemplate>
+
+        <DataTemplate x:Key="VirtualLanPeerTemplate" x:DataType="local:VirtualLanPeerCard">
+            <Border Margin="0,0,0,8" Padding="14,10" CornerRadius="10" BorderThickness="1"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Glyph="{x:Bind Icon}" FontSize="18" VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{x:Bind Hostname}" FontSize="15" FontWeight="SemiBold"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Border CornerRadius="6" Padding="6,2" Background="{x:Bind NetworkBadgeBackground}">
+                                <TextBlock Text="{x:Bind NetworkBadgeText}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{x:Bind NetworkBadgeForeground}" />
+                            </Border>
+                            <Border CornerRadius="6" Padding="6,2" Background="{x:Bind BadgeBackground}">
+                                <TextBlock Text="{x:Bind BadgeText}" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{x:Bind BadgeForeground}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="{x:Bind Details}" FontSize="12.5"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button Content="{x:Bind CopyIpLabel}" Visibility="{x:Bind HasIpVisibility}"
+                                Tag="{x:Bind Ipv4}" Click="VlanCopyPeerIp_Click" />
+                        <Button Content="{x:Bind RemoteControlLabel}" Visibility="{x:Bind CanRemoteVisibility}"
+                                IsEnabled="{x:Bind CanRemote}" Tag="{x:Bind Ipv4}" Click="VlanRemoteControlPeer_Click"
+                                Style="{StaticResource AccentButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="BootstrapNodeProbeTemplate" x:DataType="local:BootstrapNodeProbeCard">
+            <Border Margin="0,0,0,6" Padding="10,6" CornerRadius="8"
+                    Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                <Grid ColumnSpacing="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="{x:Bind Uri}" FontFamily="Consolas" FontSize="12.5"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Border Grid.Column="1" CornerRadius="6" Padding="7,2" Background="{x:Bind BadgeBackground}">
+                        <TextBlock Text="{x:Bind LatencyText}" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{x:Bind BadgeForeground}" />
+                    </Border>
+                </Grid>
+            </Border>
+        </DataTemplate>
     </Page.Resources>
+
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Padding="28" Spacing="18">
             <TextBlock x:Name="PageTitle" Style="{StaticResource TitleTextBlockStyle}" TextWrapping="Wrap" />
 
+            <!-- Active Physical & Virtual Networks Strip -->
+            <StackPanel x:Name="ActiveNetworksPanel" Spacing="6" Visibility="Collapsed">
+                <TextBlock x:Name="ActiveNetworksTitle" FontSize="12.5"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ScrollViewer HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="ActiveNetworksStrip" Orientation="Horizontal" Spacing="8" />
+                </ScrollViewer>
+            </StackPanel>
+
             <StackPanel x:Name="ManagePanel" Spacing="18">
+                <!-- Built-in Virtual LAN Room (EasyTier) Card -->
+                <Border Padding="20" CornerRadius="12" BorderThickness="1"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+                    <StackPanel Spacing="12">
+                        <StackPanel Spacing="3">
+                            <TextBlock x:Name="VlanCardTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="VlanCardSubtitle" FontSize="12.5"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <InfoBar x:Name="VlanStatusInfoBar" IsOpen="False" IsClosable="True" />
+
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="VlanRoomCodeBox" MaxLength="48" />
+                            <Button x:Name="VlanGenerateCodeButton" Grid.Column="1" VerticalAlignment="Bottom"
+                                    Click="VlanGenerateCodeButton_Click" />
+                            <Button x:Name="VlanCopyCodeButton" Grid.Column="2" VerticalAlignment="Bottom"
+                                    Click="VlanCopyCodeButton_Click" />
+                        </Grid>
+
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button x:Name="VlanJoinLeaveButton" Style="{StaticResource AccentButtonStyle}"
+                                    MinWidth="148" Click="VlanJoinLeaveButton_Click" />
+                            <ProgressRing x:Name="VlanProgressRing" Width="20" Height="20"
+                                          Visibility="Collapsed" VerticalAlignment="Center" />
+                            <TextBlock x:Name="VlanRoomStatusText" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border x:Name="VlanLocalIpBanner" Visibility="Collapsed" Padding="14,10" CornerRadius="8"
+                                Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="VlanLocalIpLabel" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock x:Name="VlanLocalIpValue" FontSize="18" FontWeight="SemiBold"
+                                               FontFamily="Consolas" />
+                                </StackPanel>
+                                <Button x:Name="VlanCopyLocalIpButton" Grid.Column="1" VerticalAlignment="Center"
+                                        Click="VlanCopyLocalIpButton_Click" />
+                            </Grid>
+                        </Border>
+
+                        <Grid ColumnSpacing="24">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ToggleSwitch x:Name="VlanP2pOnlySwitch" Toggled="VlanOptionSwitch_Toggled" />
+                            <ToggleSwitch x:Name="VlanUdpBroadcastSwitch" Grid.Column="1" Toggled="VlanOptionSwitch_Toggled" />
+                        </Grid>
+
+                        <Expander x:Name="VlanAdvancedNodesExpander" HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="10" Padding="0,4">
+                                <TextBlock x:Name="VlanBootstrapNodesHint" FontSize="12"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+                                <TextBox x:Name="VlanBootstrapNodesBox" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="72" FontFamily="Consolas"
+                                         LostFocus="VlanBootstrapNodesBox_LostFocus" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="VlanTestNodesButton" Click="VlanTestNodesButton_Click" />
+                                    <Button x:Name="VlanApplyFastestNodesButton" IsEnabled="False"
+                                            Click="VlanApplyFastestNodesButton_Click" />
+                                    <Button x:Name="VlanResetDefaultNodesButton"
+                                            Click="VlanResetDefaultNodesButton_Click" />
+                                    <ProgressRing x:Name="VlanProbeProgressRing" Width="18" Height="18"
+                                                  Visibility="Collapsed" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <ItemsControl x:Name="VlanNodeProbeResultsList"
+                                              ItemTemplate="{StaticResource BootstrapNodeProbeTemplate}" />
+                            </StackPanel>
+                        </Expander>
+
+                        <StackPanel x:Name="VlanRecentRoomsPanel" Spacing="6" Visibility="Collapsed">
+                            <TextBlock x:Name="VlanRecentRoomsTitle" FontSize="12"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <StackPanel x:Name="VlanRecentRoomsButtons" Orientation="Horizontal" Spacing="6" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="VlanPeersPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBlock x:Name="VlanPeersTitle" FontSize="14" FontWeight="SemiBold" />
+                            <ItemsControl x:Name="VlanPeersList" ItemTemplate="{StaticResource VirtualLanPeerTemplate}" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Nearby Devices (Physical LAN + All Virtual LANs) -->
+                <StackPanel x:Name="NearbyPanel" Spacing="10">
+                    <TextBlock x:Name="NearbyTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock x:Name="NearbyEmpty" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    <ItemsControl x:Name="NearbyList" ItemTemplate="{StaticResource LanCardTemplate}" />
+                </StackPanel>
+
+                <!-- Manual Direct IP Probe -->
+                <TextBlock x:Name="ManualTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBox x:Name="AddressBox" Width="188" MaxLength="15" />
+                    <TextBox x:Name="PortBox" Width="96" MaxLength="5" />
+                    <Button x:Name="ProbeButton" VerticalAlignment="Bottom" Click="ProbeButton_Click" />
+                </StackPanel>
+
+                <!-- Local LAN Hosting & Layout Controls -->
                 <ComboBox x:Name="LayoutBox" SelectionChanged="LayoutBox_SelectionChanged" MinWidth="200">
                     <ComboBoxItem x:Name="CardsOption" />
                     <ComboBoxItem x:Name="GridCardsOption" />
@@ -62,18 +254,6 @@
                     <TextBlock x:Name="PairingQrHint" TextWrapping="Wrap" />
                 </StackPanel>
 
-                <TextBlock x:Name="ManualTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
-                <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBox x:Name="AddressBox" Width="188" MaxLength="15" />
-                    <TextBox x:Name="PortBox" Width="96" MaxLength="5" />
-                    <Button x:Name="ProbeButton" VerticalAlignment="Bottom" Click="ProbeButton_Click" />
-                </StackPanel>
-
-                <StackPanel x:Name="NearbyPanel" Spacing="10">
-                    <TextBlock x:Name="NearbyTitle" Style="{StaticResource SubtitleTextBlockStyle}" />
-                    <TextBlock x:Name="NearbyEmpty" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
-                    <ItemsControl x:Name="NearbyList" ItemTemplate="{StaticResource LanCardTemplate}" />
-                </StackPanel>
                 <TextBlock x:Name="AuthorizedTitle" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
                 <StackPanel x:Name="AuthorizedList" Spacing="8" />
             </StackPanel>
@@ -97,8 +277,16 @@
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" FontSize="22" FontWeight="SemiBold"
-                                                   TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <TextBlock Text="{x:Bind Name}" Style="{x:Bind NameStyle}" FontSize="22" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{x:Bind Name}" />
+                                            <Border CornerRadius="6" Padding="7,2" VerticalAlignment="Center"
+                                                    Visibility="{x:Bind NetworkBadgeVisibility}"
+                                                    Background="{x:Bind NetworkBadgeBackground}">
+                                                <TextBlock Text="{x:Bind NetworkBadgeText}" FontSize="11" FontWeight="SemiBold"
+                                                           Foreground="{x:Bind NetworkBadgeForeground}" />
+                                            </Border>
+                                        </StackPanel>
                                         <TextBlock Text="{x:Bind Details}" TextWrapping="Wrap" Opacity="{x:Bind Opacity}" />
                                         <TextBlock Text="{x:Bind Hint}" TextWrapping="Wrap" Opacity="{x:Bind Opacity}"
                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -117,6 +305,10 @@
                 </ItemsRepeater>
             </StackPanel>
             <StackPanel x:Name="PeerPanel" Spacing="14" Visibility="Collapsed">
+                <Border x:Name="PeerNetworkBadge" HorizontalAlignment="Left" CornerRadius="6" Padding="8,3"
+                        Visibility="Collapsed">
+                    <TextBlock x:Name="PeerNetworkBadgeText" FontSize="12" FontWeight="SemiBold" />
+                </Border>
                 <TextBlock x:Name="PeerDetails" TextWrapping="Wrap" />
                 <TextBlock x:Name="PeerHint" TextWrapping="Wrap" />
             </StackPanel>

@@ -356,7 +356,6 @@ public sealed partial class MainWindow : Window
             "QuickLaunch" => typeof(QuickLaunchPage),
             "GamepadMapper" => typeof(GamepadMapperPage),
             "PortMapping" => typeof(PortMappingPage),
-            "VirtualLan" => typeof(VirtualLanPage),
             "LanDevices" or "LanLibrary" => typeof(LanDevicesPage),
             var t when t.StartsWith("LanDevice:", StringComparison.Ordinal) => typeof(LanDevicesPage),
             "MessageCenter" => typeof(MessageCenterPage),

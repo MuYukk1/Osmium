@@ -530,7 +530,8 @@ namespace osmium
 
     bool OsmiumTransport::InitializeLan(uint32_t localAddress, uint16_t& outPort)
     {
-        if (natpunch::ClassifyIPv4(localAddress) != natpunch::IPv4Class::Lan || !BindIpv4Socket(localAddress))
+        const auto cls = natpunch::ClassifyIPv4(localAddress);
+        if ((cls != natpunch::IPv4Class::Lan && cls != natpunch::IPv4Class::SharedCgnat) || !BindIpv4Socket(localAddress))
             return false;
         m_LanOnly = true;
         outPort = m_LocalPort4;
@@ -540,8 +541,9 @@ namespace osmium
     bool OsmiumTransport::ConnectLanPeer(uint32_t peerAddress, uint16_t peerPort, proto::PeerRole role,
                                          const uint8_t key[32])
     {
+        const auto peerCls = natpunch::ClassifyIPv4(peerAddress);
         if (!m_LanOnly || m_Sock4 == INVALID_SOCKET || m_Connected.load() || peerPort == 0 ||
-            natpunch::ClassifyIPv4(peerAddress) != natpunch::IPv4Class::Lan) return false;
+            (peerCls != natpunch::IPv4Class::Lan && peerCls != natpunch::IPv4Class::SharedCgnat)) return false;
 
         sockaddr_in peer{};
         peer.sin_family = AF_INET;

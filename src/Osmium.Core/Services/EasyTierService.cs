@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -36,6 +37,13 @@ public sealed record VirtualLanPeerInfo(
     string TunnelProto,
     string Version);
 
+public sealed record BootstrapNodeProbeResult(
+    string Uri,
+    bool Reachable,
+    int? LatencyMs,
+    string Protocol,
+    string Error);
+
 public sealed record VirtualLanSnapshot(
     EasyTierRoomState State,
     string RoomCode,
@@ -56,6 +64,7 @@ public sealed class EasyTierService : IDisposable
 
     public static readonly string[] DefaultPublicBootstrapNodes =
     [
+        "tcp://public.easytier.cn:11010",
         "tcp://public.easytier.top:11010",
         "tcp://public2.easytier.cn:54321"
     ];
@@ -161,6 +170,88 @@ public sealed class EasyTierService : IDisposable
             .Take(8)
             .ToArray();
         return list.Length > 0 ? list : DefaultPublicBootstrapNodes;
+    }
+
+    public static async Task<IReadOnlyList<BootstrapNodeProbeResult>> ProbeBootstrapNodesAsync(
+        IEnumerable<string> uris,
+        CancellationToken ct = default)
+    {
+        var unique = uris
+            .Select(u => u?.Trim() ?? string.Empty)
+            .Where(u => u.Contains("://", StringComparison.Ordinal))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(12)
+            .ToArray();
+
+        if (unique.Length == 0) unique = DefaultPublicBootstrapNodes;
+
+        var tasks = unique.Select(uri => ProbeSingleNodeAsync(uri, ct));
+        var results = await Task.WhenAll(tasks).ConfigureAwait(false);
+        return results
+            .OrderByDescending(r => r.Reachable)
+            .ThenBy(r => r.LatencyMs ?? int.MaxValue)
+            .ToArray();
+    }
+
+    private static async Task<BootstrapNodeProbeResult> ProbeSingleNodeAsync(string rawUri, CancellationToken ct)
+    {
+        if (!Uri.TryCreate(rawUri, UriKind.Absolute, out var parsed) || string.IsNullOrWhiteSpace(parsed.Host))
+        {
+            return new BootstrapNodeProbeResult(rawUri, false, null, string.Empty, "Invalid URI");
+        }
+
+        string scheme = parsed.Scheme.ToLowerInvariant();
+        int port = parsed.Port > 0 ? parsed.Port : scheme switch
+        {
+            "wss" or "https" => 443,
+            "ws" or "http" => 80,
+            _ => 11010
+        };
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(2500);
+
+        if (scheme is "tcp" or "tls" or "ws" or "wss")
+        {
+            try
+            {
+                using var tcp = new TcpClient();
+                var sw = Stopwatch.StartNew();
+                await tcp.ConnectAsync(parsed.Host, port, timeoutCts.Token).ConfigureAwait(false);
+                sw.Stop();
+                int rtt = Math.Max(1, (int)Math.Round(sw.Elapsed.TotalMilliseconds));
+                return new BootstrapNodeProbeResult(rawUri, true, rtt, scheme.ToUpperInvariant(), string.Empty);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return new BootstrapNodeProbeResult(rawUri, false, null, scheme.ToUpperInvariant(), "Timeout");
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return new BootstrapNodeProbeResult(rawUri, false, null, scheme.ToUpperInvariant(), ex.GetType().Name);
+            }
+        }
+
+        // For udp://, wg://, quic:// etc., use ICMP ping to measure host reachability & RTT.
+        try
+        {
+            using var ping = new Ping();
+            var reply = await ping.SendPingAsync(parsed.Host, 2500).WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+            if (reply.Status == IPStatus.Success)
+            {
+                int rtt = Math.Max(1, (int)reply.RoundtripTime);
+                return new BootstrapNodeProbeResult(rawUri, true, rtt, scheme.ToUpperInvariant(), string.Empty);
+            }
+            return new BootstrapNodeProbeResult(rawUri, false, null, scheme.ToUpperInvariant(), reply.Status.ToString());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new BootstrapNodeProbeResult(rawUri, false, null, scheme.ToUpperInvariant(), "Timeout");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return new BootstrapNodeProbeResult(rawUri, false, null, scheme.ToUpperInvariant(), ex.GetType().Name);
+        }
     }
 
     public bool TryResolveBinaries(out string corePath, out string cliPath)

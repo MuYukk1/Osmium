@@ -6,7 +6,13 @@ using Osmium.Core.Models;
 
 namespace Osmium.Core.Network;
 
-internal static class LanNetwork
+public sealed record LanNetworkRouteInfo(
+    string AdapterName,
+    string LocalAddress,
+    bool IsVirtual,
+    bool IsBuiltInVirtualLan);
+
+public static class LanNetwork
 {
     private const int MaxAddresses = 16;
     private static volatile int _adapterPolicy;
@@ -18,7 +24,15 @@ internal static class LanNetwork
         _preferredAdapterId = preferredAdapterId?.Trim() ?? string.Empty;
     }
 
-    internal readonly record struct Interface(IPAddress Address, IPAddress Broadcast, uint Network, uint Mask, int Index)
+    internal readonly record struct Interface(
+        IPAddress Address,
+        IPAddress Broadcast,
+        uint Network,
+        uint Mask,
+        int Index,
+        string AdapterName = "",
+        bool IsVirtual = false,
+        bool IsBuiltInVirtualLan = false)
     {
         public void Bind(Socket socket)
         {
@@ -40,7 +54,7 @@ internal static class LanNetwork
     {
         string value = text.Trim();
         if (value.Length <= 15 && IPAddress.TryParse(value, out var parsed) &&
-            IsPrivate(parsed) && value == parsed.ToString())
+            (IsPrivate(parsed) || IsCgnat(parsed)) && value == parsed.ToString())
         {
             address = parsed;
             return true;
@@ -50,7 +64,60 @@ internal static class LanNetwork
         return false;
     }
 
-    public static Interface[] GetInterfaces()
+    public static IReadOnlyList<LanNetworkRouteInfo> GetActiveNetworks()
+    {
+        var list = GetInterfaces();
+        var result = new List<LanNetworkRouteInfo>(list.Length);
+        foreach (var iface in list)
+        {
+            result.Add(new LanNetworkRouteInfo(
+                string.IsNullOrWhiteSpace(iface.AdapterName) ? iface.Address.ToString() : iface.AdapterName,
+                iface.Address.ToString(),
+                iface.IsVirtual,
+                iface.IsBuiltInVirtualLan));
+        }
+        return result;
+    }
+
+    public static LanNetworkRouteInfo? DescribePeerNetwork(string? ipAddress)
+    {
+        if (string.IsNullOrWhiteSpace(ipAddress) || !IPAddress.TryParse(ipAddress.Trim(), out var peerIp) ||
+            peerIp.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return null;
+        }
+
+        uint peerVal = ToNumber(peerIp);
+        Interface? best = null;
+        uint bestMask = 0;
+        foreach (var iface in GetInterfaces())
+        {
+            if ((peerVal & iface.Mask) != iface.Network) continue;
+            if (best == null || iface.Mask > bestMask)
+            {
+                best = iface;
+                bestMask = iface.Mask;
+            }
+        }
+
+        if (best is { } matched)
+        {
+            return new LanNetworkRouteInfo(
+                string.IsNullOrWhiteSpace(matched.AdapterName) ? matched.Address.ToString() : matched.AdapterName,
+                matched.Address.ToString(),
+                matched.IsVirtual,
+                matched.IsBuiltInVirtualLan);
+        }
+
+        if (IsCgnat(peerIp))
+        {
+            return new LanNetworkRouteInfo("CGNAT", string.Empty, IsVirtual: true, IsBuiltInVirtualLan: false);
+        }
+
+        return null;
+    }
+
+    internal static Interface[] GetInterfaces()
     {
         NetworkInterface[] adapters;
         try { adapters = NetworkInterface.GetAllNetworkInterfaces(); }
@@ -71,7 +138,14 @@ internal static class LanNetwork
             bool isPreferred = hasPref && string.Equals(adapter.Id, preferredId, StringComparison.OrdinalIgnoreCase);
             if (hasPref && policy == NetworkAdapterPolicy.OnlySelected && !isPreferred)
                 continue;
-            if (!isPreferred && adapter.NetworkInterfaceType == NetworkInterfaceType.Tunnel)
+
+            if (!isPreferred && IsLocalProxyAdapter(adapter))
+                continue;
+
+            bool isBuiltIn = IsBuiltInVirtualLanAdapter(adapter);
+            bool isVirtualMesh = isBuiltIn || IsVirtualMeshAdapter(adapter);
+            if (!isPreferred && !isVirtualMesh &&
+                (adapter.NetworkInterfaceType == NetworkInterfaceType.Tunnel || IsHypervisorAdapter(adapter)))
                 continue;
 
             UnicastIPAddressInformationCollection unicast;
@@ -84,14 +158,15 @@ internal static class LanNetwork
             }
             catch (NetworkInformationException) { continue; }
 
+            string adapterName = string.IsNullOrWhiteSpace(adapter.Name) ? adapter.Description : adapter.Name;
             foreach (var entry in unicast)
             {
-                bool allowedAddress = IsPrivate(entry.Address) || (isPreferred && IsCgnat(entry.Address));
+                bool allowedAddress = IsPrivate(entry.Address) || ((isVirtualMesh || isPreferred) && IsCgnat(entry.Address));
                 if (!allowedAddress || entry.PrefixLength is < 1 or > 31) continue;
                 uint mask = uint.MaxValue << (32 - entry.PrefixLength);
                 uint network = ToNumber(entry.Address) & mask;
                 var broadcast = entry.PrefixLength == 31 ? IPAddress.None : FromNumber(network | ~mask);
-                var iface = new Interface(entry.Address, broadcast, network, mask, index);
+                var iface = new Interface(entry.Address, broadcast, network, mask, index, adapterName, isVirtualMesh, isBuiltIn);
                 if (isPreferred) preferredAddresses.Add(iface);
                 else addresses.Add(iface);
                 if (preferredAddresses.Count + addresses.Count == MaxAddresses) break;
@@ -107,6 +182,43 @@ internal static class LanNetwork
             return preferredAddresses.ToArray();
         }
         return addresses.ToArray();
+    }
+
+    private static bool IsBuiltInVirtualLanAdapter(NetworkInterface adapter) =>
+        string.Equals(adapter.Name, "OsmiumLAN", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLocalProxyAdapter(NetworkInterface adapter)
+    {
+        string text = $"{adapter.Name} {adapter.Description}".ToLowerInvariant();
+        return text.Contains("clash") || text.Contains("mihomo") || text.Contains("metacubex") ||
+               text.Contains("sing-box") || text.Contains("singbox") || text.Contains("v2ray") ||
+               text.Contains("xray") || text.Contains("nekoray") || text.Contains("flclash") ||
+               text.Contains("verge") || text.Contains("shadowsocks") || text.Contains("proxifier");
+    }
+
+    private static bool IsHypervisorAdapter(NetworkInterface adapter)
+    {
+        string text = $"{adapter.Name} {adapter.Description}".ToLowerInvariant();
+        return text.Contains("hyper-v") || text.Contains("vethernet") || text.Contains("wsl") ||
+               text.Contains("docker") || text.Contains("vmware") || text.Contains("virtualbox") ||
+               text.Contains("vbox") || text.Contains("teredo") || text.Contains("isatap") ||
+               text.Contains("6to4");
+    }
+
+    private static bool IsVirtualMeshAdapter(NetworkInterface adapter)
+    {
+        if (IsLocalProxyAdapter(adapter) || IsHypervisorAdapter(adapter)) return false;
+        string text = $"{adapter.Name} {adapter.Description}".ToLowerInvariant();
+        if (text.Contains("osmiumlan") || text.Contains("easytier") || text.Contains("tailscale") ||
+            text.Contains("zerotier") || text.Contains("wireguard") || text.Contains("wintun") ||
+            text.Contains("radmin") || text.Contains("hamachi") || text.Contains("nebula") ||
+            text.Contains("netbird") || text.Contains("headscale") || text.Contains("openvpn") ||
+            text.Contains("tap-windows") || text.Contains("n2n") || text.Contains("tinc") ||
+            text.Contains("p2p") || text.Contains("mesh"))
+        {
+            return true;
+        }
+        return adapter.NetworkInterfaceType == NetworkInterfaceType.Tunnel;
     }
 
     public static bool IsPrivate(IPAddress address)
