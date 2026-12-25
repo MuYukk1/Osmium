@@ -79,6 +79,17 @@ public static class LanNetwork
         return result;
     }
 
+    public static bool IsVirtualInterfaceAddress(IPAddress localAddress)
+    {
+        if (localAddress.AddressFamily != AddressFamily.InterNetwork) return false;
+        if (IsCgnat(localAddress)) return true;
+        foreach (var iface in GetInterfaces())
+        {
+            if (iface.Address.Equals(localAddress)) return iface.IsVirtual;
+        }
+        return false;
+    }
+
     public static LanNetworkRouteInfo? DescribePeerNetwork(string? ipAddress)
     {
         if (string.IsNullOrWhiteSpace(ipAddress) || !IPAddress.TryParse(ipAddress.Trim(), out var peerIp) ||

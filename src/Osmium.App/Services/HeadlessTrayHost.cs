@@ -76,6 +76,9 @@ internal static class HeadlessTrayHost
     public static bool SignalAndWaitYieldForDesktopUi()
     {
         if (!IsRunning()) return true;
+        // Never set Yield if a host stream/pipeline is already active; otherwise the latched
+        // event would terminate the background tray as soon as the session ends.
+        if (IsStreaming()) return false;
 
         try
         {
@@ -92,7 +95,18 @@ internal static class HeadlessTrayHost
         for (int i = 0; i < 40; i++)
         {
             if (!IsRunning()) return true;
-            if (IsStreaming() && i >= 4) return false;
+            if (IsStreaming() && i >= 2)
+            {
+                try
+                {
+                    if (EventWaitHandle.TryOpenExisting(TrayHostYieldEventName, out var yieldEvt))
+                    {
+                        using (yieldEvt) yieldEvt.Reset();
+                    }
+                }
+                catch { }
+                return false;
+            }
             Thread.Sleep(100);
         }
         return !IsRunning();
@@ -162,9 +176,17 @@ internal static class HeadlessTrayHost
         string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Osmium.ico");
         TrayIconHelper? tray = null;
 
+        bool IsHostBusy() => engine.Coordinator.IsHostStreaming || engine.Coordinator.HasActiveHostPipeline;
+
+        void SyncBusyEvent()
+        {
+            if (IsHostBusy()) streamingEvt.Set();
+            else streamingEvt.Reset();
+        }
+
         TrayMenuSnapshot GetSnapshot()
         {
-            bool streaming = engine.Coordinator.IsHostStreaming;
+            bool streaming = IsHostBusy();
             var vlan = engine.EasyTier.GetSnapshot();
             string tip = LocalizationService.GetString("App_Name");
             if (streaming) tip += " - " + LocalizationService.GetString("Status_Streaming");
@@ -187,7 +209,7 @@ internal static class HeadlessTrayHost
             File.Exists(iconPath) ? iconPath : null,
             onRestore: () =>
             {
-                if (engine.Coordinator.IsHostStreaming)
+                if (IsHostBusy())
                 {
                     tray?.ShowNotification(
                         LocalizationService.GetString("App_Name"),
@@ -209,9 +231,14 @@ internal static class HeadlessTrayHost
             onSystemShutdown: () => RequestQuit(handoff: false, relaunch: false),
             getSnapshot: GetSnapshot);
 
+        engine.Coordinator.RemoteSessionStateChanged += () =>
+        {
+            SyncBusyEvent();
+            tray.UpdateTooltip(GetSnapshot().Tooltip);
+        };
         engine.Coordinator.HostSessionStarted += info =>
         {
-            streamingEvt.Set();
+            SyncBusyEvent();
             tray.UpdateTooltip(GetSnapshot().Tooltip);
             tray.ShowNotification(
                 LocalizationService.GetString("App_Name"),
@@ -219,7 +246,7 @@ internal static class HeadlessTrayHost
         };
         engine.Coordinator.HostSessionEnded += _ =>
         {
-            streamingEvt.Reset();
+            SyncBusyEvent();
             tray.UpdateTooltip(GetSnapshot().Tooltip);
         };
         engine.EasyTier.StateChanged += _ => tray.UpdateTooltip(GetSnapshot().Tooltip);
@@ -231,10 +258,19 @@ internal static class HeadlessTrayHost
         {
             while (!watcherCts.IsCancellationRequested)
             {
-                if (yieldEvt.WaitOne(0) && !engine.Coordinator.IsHostStreaming)
+                if (yieldEvt.WaitOne(0))
                 {
-                    RequestQuit(handoff: true, relaunch: false);
-                    break;
+                    if (IsHostBusy())
+                    {
+                        // Busy protecting an active stream: clear the yield signal so it cannot
+                        // unexpectedly kill the tray host after the session finishes.
+                        yieldEvt.Reset();
+                    }
+                    else
+                    {
+                        RequestQuit(handoff: true, relaunch: false);
+                        break;
+                    }
                 }
                 try { await Task.Delay(200, watcherCts.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }

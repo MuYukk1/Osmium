@@ -50,7 +50,7 @@ internal static class LanDiscovery
     public static async Task<List<LanPeer>> SearchAsync(CancellationToken cancellation, string? untilFingerprint = null)
     {
         var networks = LanNetwork.GetInterfaces();
-        var peers = new Dictionary<string, LanPeer>(StringComparer.Ordinal);
+        var peers = new Dictionary<string, (LanPeer Peer, bool IsVirtual)>(StringComparer.Ordinal);
         if (networks.Length == 0) return [];
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -89,9 +89,22 @@ internal static class LanDiscovery
                     if (peer == null) continue;
                     lock (peers)
                     {
+                        if (peers.TryGetValue(peer.Fingerprint, out var existing))
+                        {
+                            // Prefer physical LAN over virtual LAN when the same device responds on both.
+                            if (existing.IsVirtual && !network.IsVirtual)
+                            {
+                                peers[peer.Fingerprint] = (peer, false);
+                            }
+                            continue;
+                        }
                         if (peers.Count >= MaxResults) return;
-                        peers.TryAdd(peer.Fingerprint, peer);
-                        if (peers.Count < MaxResults && peer.Fingerprint != untilFingerprint) continue;
+                        peers[peer.Fingerprint] = (peer, network.IsVirtual);
+                        if (peers.Count < MaxResults &&
+                            (peer.Fingerprint != untilFingerprint || network.IsVirtual))
+                        {
+                            continue;
+                        }
                     }
                     deadline.Cancel();
                     break;
@@ -103,7 +116,7 @@ internal static class LanDiscovery
 
         await Task.WhenAll(networks.Distinct().Select(SearchOnAsync)).ConfigureAwait(false);
         cancellation.ThrowIfCancellationRequested();
-        return peers.Values.ToList();
+        return peers.Values.Select(v => v.Peer).ToList();
     }
 
     public static async Task RespondAsync(Socket socket, int tcpPort, byte[] fingerprint, Func<string?> getName,

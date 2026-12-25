@@ -539,7 +539,7 @@ namespace osmium
     }
 
     bool OsmiumTransport::ConnectLanPeer(uint32_t peerAddress, uint16_t peerPort, proto::PeerRole role,
-                                         const uint8_t key[32])
+                                         const uint8_t key[32], bool isVirtualLan)
     {
         const auto peerCls = natpunch::ClassifyIPv4(peerAddress);
         if (!m_LanOnly || m_Sock4 == INVALID_SOCKET || m_Connected.load() || peerPort == 0 ||
@@ -563,7 +563,10 @@ namespace osmium
         m_ActiveSock.store(m_Sock4, std::memory_order_release);
         m_UdpConnected.store(true, std::memory_order_release);
         m_LastAuthRxMs.store(NowMillis(), std::memory_order_relaxed);
-        m_Route.store(static_cast<int32_t>(TransportRoute::LanIPv4));
+        // Virtual LANs (EasyTier/Tailscale/ZeroTier) often traverse WAN P2P or relays;
+        // use P2pIPv4 media policy (WAN pacing, FEC, bitrate floor & profile) instead of
+        // assuming gigabit physical switch headroom, while keeping LAN pairing/encryption.
+        m_Route.store(static_cast<int32_t>(isVirtualLan ? TransportRoute::P2pIPv4 : TransportRoute::LanIPv4));
         m_Connected.store(true, std::memory_order_release);
         if (role == proto::PeerRole::Host)
         {

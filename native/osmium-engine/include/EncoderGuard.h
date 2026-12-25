@@ -46,14 +46,18 @@ namespace osmium::video
         int32_t effectiveKbps,
         uint64_t reopenElapsedMs,
         int32_t configuredKbps = 0,
-        int32_t floorKbps = 0)
+        int32_t floorKbps = 0,
+        bool sendPressure = false)
     {
         if (supportsRuntimeBitrate || activeKbps <= 0 || effectiveKbps <= 0 || effectiveKbps == activeKbps)
         {
             return {false, false};
         }
 
-        const bool severeDrop = (static_cast<int64_t>(effectiveKbps) * 10LL <= static_cast<int64_t>(activeKbps) * 6LL);
+        const int64_t diff = std::abs(static_cast<int64_t>(effectiveKbps) - static_cast<int64_t>(activeKbps));
+        const bool severeDrop =
+            (static_cast<int64_t>(effectiveKbps) * 10LL <= static_cast<int64_t>(activeKbps) * 6LL) ||
+            (sendPressure && effectiveKbps < activeKbps && diff * 100LL >= static_cast<int64_t>(activeKbps) * 10LL);
         if (severeDrop)
         {
             return {reopenElapsedMs >= kNonRuntimeBitrateSevereCooldownMs, true};
@@ -66,7 +70,6 @@ namespace osmium::video
             return {true, false};
         }
 
-        const int64_t diff = std::abs(static_cast<int64_t>(effectiveKbps) - static_cast<int64_t>(activeKbps));
         const bool hitBoundary = (configuredKbps > 0 && effectiveKbps == configuredKbps) ||
                                  (floorKbps > 0 && effectiveKbps == floorKbps);
         const bool significantDelta =

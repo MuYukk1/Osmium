@@ -112,23 +112,22 @@ namespace
             if (nowUs >= targetUs) return;
 
             uint64_t remUs = targetUs - nowUs;
-            if (remUs > 1000ULL)
+            if (m_Timer && remUs > 250ULL)
             {
-                uint64_t sleepUs = remUs - 800ULL;
-                if (m_Timer)
+                // Keep spin-wait tail tight (~150us) so high-bitrate WAN pacing does not burn
+                // a full CPU core on laptops while preserving sub-millisecond pacing precision.
+                uint64_t sleepUs = remUs - 150ULL;
+                LARGE_INTEGER due{};
+                due.QuadPart = -static_cast<LONGLONG>(sleepUs * 10ULL);
+                if (SetWaitableTimer(m_Timer, &due, 0, nullptr, nullptr, FALSE))
                 {
-                    LARGE_INTEGER due{};
-                    due.QuadPart = -static_cast<LONGLONG>(sleepUs * 10ULL);
-                    if (SetWaitableTimer(m_Timer, &due, 0, nullptr, nullptr, FALSE))
-                    {
-                        WaitForSingleObject(m_Timer, static_cast<DWORD>(sleepUs / 1000ULL + 5ULL));
-                    }
+                    WaitForSingleObject(m_Timer, static_cast<DWORD>(sleepUs / 1000ULL + 5ULL));
                 }
-                else
-                {
-                    DWORD ms = static_cast<DWORD>(sleepUs / 1000ULL);
-                    if (ms > 0) Sleep(ms);
-                }
+            }
+            else if (!m_Timer && remUs > 1500ULL)
+            {
+                DWORD ms = static_cast<DWORD>((remUs - 500ULL) / 1000ULL);
+                if (ms > 0) Sleep(ms);
             }
 
             while (NowMicros() < targetUs)
@@ -2155,11 +2154,22 @@ namespace
                 const video::InitialLanFramePacer startup(isLanRoute, frameId, ep.isKeyFrame,
                     payload.size(), totalChunks + parityTotal);
                 const bool paceWan = !isLanRoute && (!isRelayRoute || (totalChunks > 1 && job.bitrateKbps >= 3000));
-                const uint64_t wanRateKbps = isRelayRoute
-                                                 ? (std::max)(uint64_t{6000}, static_cast<uint64_t>(job.bitrateKbps) * 2)
-                                                 : paceWan
-                                                 ? video::WanPacingRateKbps(job.bitrateKbps, congLevel)
-                                                 : 0ULL;
+                const int32_t activeEncKbps = ctx->encoderBitrateKbps.load(std::memory_order_relaxed);
+                const int32_t pacingBaseKbps = (!isRelayRoute && activeEncKbps > job.bitrateKbps)
+                    ? activeEncKbps : job.bitrateKbps;
+                uint64_t wanRateKbps = isRelayRoute
+                                           ? (std::max)(uint64_t{6000}, static_cast<uint64_t>(job.bitrateKbps) * 2)
+                                           : paceWan
+                                           ? video::WanPacingRateKbps(pacingBaseKbps, congLevel)
+                                           : 0ULL;
+                // Account for FEC parity shards in pacing rate so parity overhead does not cause
+                // the sender pacer to stall and backpressure capture/encode on QSV/AMF/NVENC.
+                if (wanRateKbps > 0 && !isRelayRoute && parityTotal > 0 && totalChunks > 0)
+                {
+                    wanRateKbps = (wanRateKbps * static_cast<uint64_t>(totalChunks + parityTotal) +
+                                   static_cast<uint64_t>(totalChunks) - 1ULL) /
+                                  static_cast<uint64_t>(totalChunks);
+                }
                 const bool sendKeyRedundantPass = (!useFec && !isRelayRoute && ep.isKeyFrame &&
                     totalChunks <= 36 && congLevel <= 1 &&
                     ctx->idrRecoveryPending.exchange(false, std::memory_order_acq_rel));
@@ -3923,10 +3933,13 @@ namespace
                         const uint32_t probeLoss = wanP2pRoute ? wanLossPermille : lossPermille;
                         const auto probePath = relayRoute ? video::BitrateProbePath::Relay :
                             (lanRoute ? video::BitrateProbePath::Lan : video::BitrateProbePath::Wan);
+                        const bool allowGentleDesktopProbe =
+                            (requestedFps > 60 && hadUpdates) ||
+                            (wanP2pRoute && activeWanProfile < video::kWanFullProfile && offeredVideoKbps > 0);
                         const int32_t nextKbps = bitrateProbe.Observe(nowMs, rttMs, probeLoss, offeredVideoKbps,
                             effectiveBitrateKbps, ctx->Encoder().GetActiveBitrateKbps(),
                             relayRoute ? relayGuard.Ceiling(nowMs, configuredBitrateKbps) : configuredBitrateKbps,
-                            bitrateChangeForcesIdr, sendPressure, probePath, requestedFps > 60 && hadUpdates);
+                            bitrateChangeForcesIdr, sendPressure, probePath, allowGentleDesktopProbe);
                         if (nextKbps != effectiveBitrateKbps)
                         {
                             effectiveBitrateKbps = nextKbps;
@@ -3955,7 +3968,7 @@ namespace
                 : video::kNonRuntimeProfileReopenCooldownMs;
             const auto reopenDecision = video::EvaluateBitrateReopen(
                 runtimeBitrate, activeKbps, effectiveBitrateKbps, reopenElapsedMs,
-                configuredBitrateKbps, floorKbps);
+                configuredBitrateKbps, floorKbps, sendPressure);
             const bool bitrateReopen = reopenDecision.shouldReopen;
             if (!ctx->reconfigNeeded.load() && ((profileChanged && reopenElapsedMs >= profileReopenGapMs) || bitrateReopen))
             {
@@ -6344,6 +6357,9 @@ namespace
         uint64_t blackholeWindowStartMs = 0;
         uint32_t blackholeStreak = 0;
         uint64_t lastBlackholeHintMs = 0;
+        uint8_t lastPongVideoProg = 0;
+        bool hasPongVideoProg = false;
+        uint64_t videoStarveSinceMs = 0;
         std::vector<uint8_t> plain;
 
         while (!ctx->stopFlag.load())
@@ -6358,6 +6374,8 @@ namespace
                 blackholeWindowStartMs = 0;
                 blackholeStreak = 0;
                 lastBlackholeHintMs = 0;
+                hasPongVideoProg = false;
+                videoStarveSinceMs = 0;
                 if (routeChanged && route == static_cast<int32_t>(TransportRoute::CloudRelay))
                     SendReliableIdrRequest(ctx->transport);
             }
@@ -6672,7 +6690,40 @@ namespace
                     const uint64_t nowUs = NowMicros();
                     if (ctx->transport->RecordPongRtt(pong->timestampUs, nowUs, pong->hdr.flags, pong->hdr.reserved))
                     {
-                        ctx->health.Pong(NowMillis(), pong->hdr.flags, pong->hdr.reserved);
+                        const uint64_t pongNowMs = NowMillis();
+                        ctx->health.Pong(pongNowMs, pong->hdr.flags, pong->hdr.reserved);
+                        // FEC-safe total-blackhole detector: small Pong packets return normally while host
+                        // video frame progress advances, yet zero video chunks reach client (even when FEC
+                        // equalizes chunk sizes so no 1/N tail chunk survives).
+                        const bool isRelayNow =
+                            (ctx->transport->GetTransportRoute() == static_cast<int32_t>(TransportRoute::CloudRelay));
+                        if (!isRelayNow && pong->hdr.flags == recovery::progressFlag)
+                        {
+                            const uint8_t curVideoProg = static_cast<uint8_t>(pong->hdr.reserved & 0xFFU);
+                            const uint64_t lastVideoMs = ctx->lastRecvVideoChunkMs.load(std::memory_order_relaxed);
+                            const bool videoSilent = (lastVideoMs == 0) ||
+                                (pongNowMs > lastVideoMs && pongNowMs - lastVideoMs >= 1500ULL);
+                            if (hasPongVideoProg && curVideoProg != lastPongVideoProg && videoSilent)
+                            {
+                                if (videoStarveSinceMs == 0) videoStarveSinceMs = pongNowMs;
+                                else if (pongNowMs - videoStarveSinceMs >= 1200ULL &&
+                                         (lastBlackholeHintMs == 0 || pongNowMs - lastBlackholeHintMs >= 2500ULL))
+                                {
+                                    lastBlackholeHintMs = pongNowMs;
+                                    videoStarveSinceMs = pongNowMs;
+                                    proto::MtuProbeAckPayload hint{};
+                                    hint.hdr.flags = proto::kMtuFlagBlackholeHint;
+                                    ctx->transport->SendEncrypted(proto::AppPacketType::MtuProbeAck, &hint, sizeof(hint));
+                                    OSM_LOG_WARN("Client detected zero-video MTU blackhole while Pong progress advanced; signaled host");
+                                }
+                            }
+                            else if (!videoSilent)
+                            {
+                                videoStarveSinceMs = 0;
+                            }
+                            lastPongVideoProg = curVideoProg;
+                            hasPongVideoProg = true;
+                        }
                         const uint64_t rttUs = nowUs - pong->timestampUs;
                         if (pong->hostTimeUs > 0)
                         {
@@ -7310,14 +7361,14 @@ namespace
             peakQueueMs = std::max(peakQueueMs, queueSpanMs);
             const bool severeBacklog =
                 !gateWaiting &&
-                ((queueSpanMs >= 250ULL && queuedAfterPop >= 12) ||
+                ((queueSpanMs >= 150ULL && queuedAfterPop >= 6) ||
                     queuedAfterPop >= (osmium::kVideoMaxQueuedFrames * 3) / 4);
 
 
             if (!severeBacklog) backlogSinceMs = 0;
             else if (backlogSinceMs == 0) backlogSinceMs = nowMs;
             const uint64_t backlogCooldownMs = std::max<uint64_t>(1500ULL, rttMs * 4ULL);
-            if (severeBacklog && (nowMs - backlogSinceMs) >= 400ULL &&
+            if (severeBacklog && (nowMs - backlogSinceMs) >= 250ULL &&
                 (lastBacklogIdrMs == 0 || (nowMs - lastBacklogIdrMs) >= backlogCooldownMs))
             {
                 lastBacklogIdrMs = nowMs;
@@ -8126,11 +8177,13 @@ OSMIUM_API int32_t Osmium_CreateLanTransport(uint32_t localAddress, void** outTr
 }
 
 OSMIUM_API int32_t Osmium_ConnectLanTransport(
-    void* transport, uint32_t peerAddress, uint16_t peerPort, int32_t localRole, const uint8_t* key32)
+    void* transport, uint32_t peerAddress, uint16_t peerPort, int32_t localRole, const uint8_t* key32,
+    int32_t isVirtualLan)
 {
     if (!transport || !key32 || (localRole != 1 && localRole != 2)) return 0;
     auto role = localRole == 2 ? proto::PeerRole::Host : proto::PeerRole::Client;
-    return static_cast<OsmiumTransport*>(transport)->ConnectLanPeer(peerAddress, peerPort, role, key32) ? 1 : 0;
+    return static_cast<OsmiumTransport*>(transport)->ConnectLanPeer(
+        peerAddress, peerPort, role, key32, isVirtualLan != 0) ? 1 : 0;
 }
 
 OSMIUM_API int32_t Osmium_ResolveRelayProbeIpv4Route(

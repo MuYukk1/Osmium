@@ -53,12 +53,14 @@ public sealed partial class P2PCoordinator
             BinaryPrimitives.WriteUInt16BigEndian(request, localPort);
             await channel.SendAsync(LanMessage.Connect, request, setup.Token).ConfigureAwait(false);
             var config = CreateClientConfig(target, $"Osmium - {hostName}");
+            bool isVirtualLan = LanNetwork.IsVirtualInterfaceAddress(channel.Local.Address) ||
+                LanNetwork.DescribePeerNetwork(channel.Remote.Address.ToString())?.IsVirtual == true;
             string endpoint;
             using (var offer = LanMediaOffer.Decode(await channel.ExpectAsync(LanMessage.MediaOffer, LanMediaOffer.Size,
                        setup.Token).ConfigureAwait(false)))
             {
                 setup.Token.ThrowIfCancellationRequested();
-                endpoint = OpenLanMedia(transport, channel.Remote.Address, offer.Port, offer, host: false);
+                endpoint = OpenLanMedia(transport, channel.Remote.Address, offer.Port, offer, host: false, isVirtualLan);
                 int authenticated = await Task.Run(() => NativeMethods.Osmium_AuthenticateClient(transport, offer.AuthTag,
                     in config, LanAuthTimeoutMs), setup.Token).ConfigureAwait(false);
                 if (authenticated != 1) throw new LanRemoteException("Lan_ErrorMedia");
@@ -76,7 +78,7 @@ public sealed partial class P2PCoordinator
                 HostName = Tr("Session_WhoControllingWhomFmt", "{0} is controlling {1}",
                     LanNames.Sanitize(_settings.Identity.DeviceName), hostName),
                 TargetDeviceName = hostName,
-                TransportRoute = 1,
+                TransportRoute = isVirtualLan ? 3 : 1,
                 ActiveEndpoint = endpoint,
                 SignalingServerUrl = string.Empty,
                 SignalingServerHost = string.Empty,
@@ -189,13 +191,15 @@ public sealed partial class P2PCoordinator
             }
 
             (transport, ushort localPort) = CreateLanMediaTransport(channel.Local.Address);
+            bool isVirtualLan = LanNetwork.IsVirtualInterfaceAddress(channel.Local.Address) ||
+                LanNetwork.DescribePeerNetwork(channel.Remote.Address.ToString())?.IsVirtual == true;
             OsmiumClientConfig profile;
             string endpoint;
             using (var offer = LanMediaOffer.Create(localPort))
             {
                 await offer.SendAsync(channel, setup.Token).ConfigureAwait(false);
                 setup.Token.ThrowIfCancellationRequested();
-                endpoint = OpenLanMedia(transport, channel.Remote.Address, peerPort, offer, host: true);
+                endpoint = OpenLanMedia(transport, channel.Remote.Address, peerPort, offer, host: true, isVirtualLan);
                 var auth = await Task.Run(() =>
                 {
                     int result = NativeMethods.Osmium_WaitClientAuthHost(transport, offer.AuthTag, offer.AuthTag,
@@ -239,7 +243,7 @@ public sealed partial class P2PCoordinator
                 ControllerDisplayName = peerName,
                 HostDisplayName = localName,
                 ActiveEndpoint = endpoint,
-                TransportRoute = 1
+                TransportRoute = isVirtualLan ? 3 : 1
             };
 
             if (config.AllowInputControl != 0) MarkHostInputStarting(pending);
@@ -410,9 +414,11 @@ public sealed partial class P2PCoordinator
         throw new LanRemoteException("Lan_ErrorMedia");
     }
 
-    private static string OpenLanMedia(IntPtr transport, IPAddress peer, ushort port, LanMediaOffer offer, bool host)
+    private static string OpenLanMedia(IntPtr transport, IPAddress peer, ushort port, LanMediaOffer offer, bool host,
+        bool isVirtualLan)
     {
-        if (NativeMethods.Osmium_ConnectLanTransport(transport, LanNetwork.ToNumber(peer), port, host ? 2 : 1, offer.Key) == 0)
+        if (NativeMethods.Osmium_ConnectLanTransport(transport, LanNetwork.ToNumber(peer), port, host ? 2 : 1,
+                offer.Key, isVirtualLan ? 1 : 0) == 0)
             throw new LanRemoteException("Lan_ErrorMedia");
         return new IPEndPoint(peer, port).ToString();
     }

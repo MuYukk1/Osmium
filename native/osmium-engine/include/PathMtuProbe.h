@@ -213,7 +213,8 @@ namespace osmium::video
         }
 
         // Fallback blackhole detector that works even against unmodified peers:
-        // small Ping/Pong packets keep returning at normal RTT, yet >=40% of video packets disappear.
+        // small Ping/Pong packets keep returning at normal RTT, yet video loss saturates
+        // near the 6-bit Ping telemetry ceiling (kPingMaxLossPermille = 126‰).
         bool ObserveHostLossHeuristic(
             uint64_t nowMs,
             bool isRelay,
@@ -232,16 +233,18 @@ namespace osmium::video
 
             const bool rttNormal = (baselineRttMs == 0) ||
                 (rttMs <= baselineRttMs + (std::max)(40U, baselineRttMs / 2U));
-            if (lossPermille >= 400U && rttNormal)
+            // Ping telemetry caps at 126‰ (63 * 2‰); treat >= 100‰ (10%+) with normal RTT
+            // sustained over >= 1.5s (>= 3 samples) as MTU blackhole symptom.
+            if (lossPermille >= 100U && rttNormal)
             {
                 if (m_LossHeuristicStreak == 0) m_LossHeuristicSinceMs = nowMs;
                 ++m_LossHeuristicStreak;
-                if (m_LossHeuristicStreak >= 2 && nowMs - m_LossHeuristicSinceMs >= 1000ULL)
+                if (m_LossHeuristicStreak >= 3 && nowMs - m_LossHeuristicSinceMs >= 1500ULL)
                 {
                     return OnBlackholeSignal(nowMs, nextProbeId);
                 }
             }
-            else if (lossPermille < 150U)
+            else if (lossPermille < 30U)
             {
                 m_LossHeuristicStreak = 0;
                 m_LossHeuristicSinceMs = 0;

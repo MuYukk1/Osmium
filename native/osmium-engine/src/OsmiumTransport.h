@@ -60,7 +60,8 @@ namespace osmium
             bool ipv4Only = false);
 
         bool InitializeLan(uint32_t localAddress, uint16_t& outPort);
-        bool ConnectLanPeer(uint32_t peerAddress, uint16_t peerPort, proto::PeerRole role, const uint8_t key[32]);
+        bool ConnectLanPeer(uint32_t peerAddress, uint16_t peerPort, proto::PeerRole role, const uint8_t key[32],
+                            bool isVirtualLan = false);
 
         bool ConnectPeer(
             const uint8_t sessionToken[16],

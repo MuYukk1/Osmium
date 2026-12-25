@@ -595,7 +595,7 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int Osmium_ConnectLanTransport(IntPtr transport, uint peerAddress, ushort peerPort,
-        int localRole, byte[] key32);
+        int localRole, byte[] key32, int isVirtualLan);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]

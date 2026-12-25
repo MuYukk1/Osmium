@@ -90,6 +90,7 @@ public sealed class EasyTierService : IDisposable
     private IReadOnlyList<VirtualLanPeerInfo> _peers = [];
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
+    private bool _detachedForHandoff;
     private bool _disposed;
 
     public event Action<VirtualLanSnapshot>? StateChanged;
@@ -452,8 +453,11 @@ public sealed class EasyTierService : IDisposable
 
             if (!rpcReady)
             {
-                _log.Warn($"EasyTier RPC portal 127.0.0.1:{rpcPort} did not respond immediately; continuing background polling.");
-                UpdateState(EasyTierRoomState.Running, status: "Connected (waiting for peers)...", error: string.Empty);
+                const string timeoutErr = "EasyTier RPC portal did not respond in time. Please check firewall/UAC or try different nodes.";
+                _log.Warn($"EasyTier RPC portal 127.0.0.1:{rpcPort} did not respond within startup timeout; cleaning up.");
+                await StopInternalAsync().ConfigureAwait(false);
+                UpdateState(EasyTierRoomState.Error, status: string.Empty, error: timeoutErr);
+                return (false, timeoutErr);
             }
 
             StartPollingLoop(cliPath, rpcPort);
@@ -541,7 +545,7 @@ public sealed class EasyTierService : IDisposable
             var check = Process.Start(new ProcessStartInfo
             {
                 FileName = "netsh",
-                Arguments = $"advfirewall firewall show rule name=\"{ruleName}\"",
+                Arguments = $"advfirewall firewall show rule name=\"{ruleName}\" verbose",
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
@@ -549,8 +553,21 @@ public sealed class EasyTierService : IDisposable
             });
             if (check != null)
             {
+                string ruleOut = check.StandardOutput.ReadToEnd();
                 check.WaitForExit(3000);
-                if (check.ExitCode == 0) return;
+                if (check.ExitCode == 0)
+                {
+                    if (ruleOut.Contains(corePath, StringComparison.OrdinalIgnoreCase)) return;
+                    // Stale rule pointing to an older build/path: replace it so EasyTier is not blocked.
+                    var del = Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "netsh",
+                        Arguments = $"advfirewall firewall delete rule name=\"{ruleName}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    });
+                    del?.WaitForExit(3000);
+                }
             }
 
             var add = Process.Start(new ProcessStartInfo
@@ -626,12 +643,19 @@ public sealed class EasyTierService : IDisposable
                     else
                     {
                         consecutiveFailures++;
-                        if (IsOwnedProcessExited() || consecutiveFailures >= 5)
+                        if (IsOwnedProcessExited())
                         {
                             ClearActiveSessionFile();
                             UpdateState(EasyTierRoomState.Stopped, status: string.Empty,
-                                error: IsOwnedProcessExited() ? "EasyTier process exited." : string.Empty);
+                                error: "EasyTier process exited.");
                             break;
+                        }
+                        if (consecutiveFailures >= 5)
+                        {
+                            // Keep active_room_session.json intact when core exit is unconfirmed so
+                            // the user can still leave/clean up the room cleanly instead of orphaning it.
+                            UpdateState(EasyTierRoomState.Error, status: string.Empty,
+                                error: "Lost contact with EasyTier RPC portal.");
                         }
                     }
                 }
@@ -737,6 +761,7 @@ public sealed class EasyTierService : IDisposable
 
     private async Task<IReadOnlyList<VirtualLanPeerInfo>?> QueryPeersAsync(string cliPath, int rpcPort, CancellationToken ct)
     {
+        Process? proc = null;
         try
         {
             var psi = new ProcessStartInfo
@@ -749,12 +774,13 @@ public sealed class EasyTierService : IDisposable
                 RedirectStandardError = true,
                 StandardOutputEncoding = Encoding.UTF8
             };
-            using var proc = Process.Start(psi);
+            proc = Process.Start(psi);
             if (proc == null) return null;
 
-            string output = await proc.StandardOutput.ReadToEndAsync(ct).ConfigureAwait(false);
             using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             waitCts.CancelAfter(3000);
+
+            string output = await proc.StandardOutput.ReadToEndAsync(waitCts.Token).ConfigureAwait(false);
             await proc.WaitForExitAsync(waitCts.Token).ConfigureAwait(false);
             if (proc.ExitCode != 0 || string.IsNullOrWhiteSpace(output)) return null;
 
@@ -762,7 +788,15 @@ public sealed class EasyTierService : IDisposable
         }
         catch
         {
+            if (proc != null)
+            {
+                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+            }
             return null;
+        }
+        finally
+        {
+            proc?.Dispose();
         }
     }
 
@@ -988,12 +1022,14 @@ public sealed class EasyTierService : IDisposable
         catch { }
     }
 
-    // Call before handing off UI process to --tray-host so an active EasyTier room survives uninterrupted.
+    // Call before handing off UI process to --tray-host (or vice versa) so an active
+    // EasyTier room and active_room_session.json survive uninterrupted for the new owner.
     public void DetachForHandoff()
     {
         StopPollingLoop();
         lock (_gate)
         {
+            _detachedForHandoff = true;
             _stopEventName = string.Empty;
             _ownedProcess?.Dispose();
             _ownedProcess = null;
@@ -1004,6 +1040,14 @@ public sealed class EasyTierService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        bool detached;
+        lock (_gate) detached = _detachedForHandoff;
+        if (detached)
+        {
+            StopPollingLoop();
+            _opLock.Dispose();
+            return;
+        }
         try
         {
             StopInternalAsync().GetAwaiter().GetResult();

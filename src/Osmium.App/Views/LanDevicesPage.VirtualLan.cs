@@ -134,6 +134,7 @@ public sealed partial class LanDevicesPage : Page
     private bool _vlanLoading;
     private bool _vlanProbingPeer;
     private bool _vlanProbingNodes;
+    private static bool s_autoEnabledLanHostingForRoom;
     private EasyTierRoomState _lastVlanState = EasyTierRoomState.Stopped;
     private IReadOnlyList<BootstrapNodeProbeResult> _lastNodeProbeResults = [];
     private CancellationTokenSource? _vlanOpCts;
@@ -429,11 +430,20 @@ public sealed partial class LanDevicesPage : Page
 
     private void VlanApplyFastestNodesButton_Click(object sender, RoutedEventArgs e)
     {
-        var fastest = _lastNodeProbeResults.Where(r => r.Reachable).Select(r => r.Uri).ToArray();
-        if (fastest.Length == 0)
+        var fastest = _lastNodeProbeResults.Where(r => r.Reachable).Select(r => r.Uri).ToList();
+        if (fastest.Count == 0)
         {
             ShowVlanNotice(InfoBarSeverity.Warning, LocalizationService.GetString("VLan_NoReachableNodes"));
             return;
+        }
+
+        // Preserve any non-TCP/untested fallback nodes at the bottom instead of silently deleting them.
+        foreach (var r in _lastNodeProbeResults.Where(r => !r.Reachable))
+        {
+            if (!fastest.Contains(r.Uri, StringComparer.OrdinalIgnoreCase))
+            {
+                fastest.Add(r.Uri);
+            }
         }
 
         string formatted = string.Join("\n", fastest);
@@ -441,7 +451,8 @@ public sealed partial class LanDevicesPage : Page
         var s = App.Engine.SettingsService.Settings;
         s.VirtualLanBootstrapNodes = formatted;
         App.Engine.SettingsService.SaveSettings();
-        ShowVlanNotice(InfoBarSeverity.Success, LocalizationService.Format("VLan_NodesOptimizedFmt", fastest.Length));
+        int reachableCount = _lastNodeProbeResults.Count(r => r.Reachable);
+        ShowVlanNotice(InfoBarSeverity.Success, LocalizationService.Format("VLan_NodesOptimizedFmt", reachableCount));
     }
 
     private void VlanResetDefaultNodesButton_Click(object sender, RoutedEventArgs e)
@@ -458,10 +469,21 @@ public sealed partial class LanDevicesPage : Page
     private async void VlanJoinLeaveButton_Click(object sender, RoutedEventArgs e)
     {
         var snap = EasyTier.GetSnapshot();
-        if (snap.State == EasyTierRoomState.Running)
+        if (snap.State is EasyTierRoomState.Running or EasyTierRoomState.Error &&
+            !string.IsNullOrEmpty(snap.RoomCode) && snap.State == EasyTierRoomState.Running)
         {
             VlanStatusInfoBar.IsOpen = false;
             await EasyTier.LeaveRoomAsync();
+            if (s_autoEnabledLanHostingForRoom && !App.Engine.SettingsService.Settings.AllowLanRemoteControl)
+            {
+                s_autoEnabledLanHostingForRoom = false;
+                try
+                {
+                    Service.SetHosting(false, App.Engine.SettingsService.Settings.LanListenPort);
+                    if (_active) RefreshHostingControls();
+                }
+                catch { }
+            }
             return;
         }
 
@@ -478,22 +500,6 @@ public sealed partial class LanDevicesPage : Page
         s.VirtualLanBootstrapNodes = VlanBootstrapNodesBox.Text.Trim();
         App.Engine.SettingsService.SaveSettings();
 
-        // Auto-enable LAN hosting so room members can initiate account-free remote control.
-        if (!Service.IsHosting)
-        {
-            try
-            {
-                Service.SetHosting(true, s.LanListenPort);
-                s.AllowLanRemoteControl = true;
-                App.Engine.SettingsService.SaveSettings();
-                RefreshHostingControls();
-            }
-            catch (Exception ex)
-            {
-                App.Engine.Logging.Warn($"Auto-enabling LAN hosting for Virtual LAN failed: {ex.Message}");
-            }
-        }
-
         VlanStatusInfoBar.IsOpen = false;
         _vlanOpCts?.Cancel();
         _vlanOpCts?.Dispose();
@@ -504,9 +510,27 @@ public sealed partial class LanDevicesPage : Page
             s.VirtualLanUdpBroadcast,
             s.VirtualLanBootstrapNodes,
             _vlanOpCts.Token);
-        if (!ok && _active && !string.IsNullOrWhiteSpace(err))
+        if (!ok)
         {
-            ShowVlanNotice(InfoBarSeverity.Error, err);
+            if (_active && !string.IsNullOrWhiteSpace(err))
+                ShowVlanNotice(InfoBarSeverity.Error, err);
+            return;
+        }
+
+        // Only enable temporary LAN hosting AFTER joining succeeds (and without permanently mutating
+        // AllowLanRemoteControl in settings.json), so leaving restores the user's original preference.
+        if (!Service.IsHosting)
+        {
+            try
+            {
+                Service.SetHosting(true, s.LanListenPort);
+                s_autoEnabledLanHostingForRoom = !s.AllowLanRemoteControl;
+                if (_active) RefreshHostingControls();
+            }
+            catch (Exception ex)
+            {
+                App.Engine.Logging.Warn($"Auto-enabling temporary LAN hosting for Virtual LAN failed: {ex.Message}");
+            }
         }
     }
 

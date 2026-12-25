@@ -1259,7 +1259,7 @@ namespace osmium
                 (isNvenc && gpuTarget->vendorId == 0x10DE) ||
                 (isAmf && gpuTarget->vendorId == 0x1002) ||
                 (isQsv && gpuTarget->vendorId == 0x8086);
-            const bool allowNv12Frames = chosenFmt == AV_PIX_FMT_NV12 && !wantYuv444;
+            const bool allowNv12Frames = chosenFmt == AV_PIX_FMT_NV12;
             const bool allowP010Frames = chosenFmt == AV_PIX_FMT_P010LE && gpuTarget->isCaptureDevice;
             if (vendorMatches && allowHardwareFrames && !qsvCompatibility && (allowNv12Frames || allowP010Frames))
             {

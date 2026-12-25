@@ -54,7 +54,7 @@ namespace osmium::video
             const int loss = static_cast<int>((std::min)(lossPermille, 1000U));
             if (!keyFrame && !loss && !congestion && nowMs < m_ReducedUntilMs.load(std::memory_order_relaxed))
             {
-                if (lan && chunks == 1) return {0, 0};
+                if (chunks <= 2) return {0, 0};
                 return {lan ? 2 : 5, 1};
             }
             if (lan) return {std::clamp(10 + loss * 2 / 10, 10, 40), 1};

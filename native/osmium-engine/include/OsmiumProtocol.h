@@ -78,8 +78,9 @@ namespace osmium::proto
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52,
         ControlSuperScreen = 0x53,
-        MtuProbe = 0x54,
-        MtuProbeAck = 0x55
+        // OsmiumX private extension range (0xE0+) to avoid colliding with upstream opcodes (e.g. 0x54).
+        MtuProbe = 0xE0,
+        MtuProbeAck = 0xE1
     };
 
     enum class VideoCodecId : uint8_t
