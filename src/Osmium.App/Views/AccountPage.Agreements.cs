@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Osmium.App.Services;
 using Osmium.Core.Services;
 
@@ -13,9 +15,16 @@ public sealed partial class AccountPage
 
     private void ApplyAgreementStrings()
     {
-        TermsCheck.Content = PrivacyCheck.Content = LocalizationService.GetString("Acc_AgreementRead");
-        TermsLink.Content = LocalizationService.GetString("Acc_Terms");
-        PrivacyLink.Content = LocalizationService.GetString("Acc_Privacy");
+        var intro = LocalizationService.GetString("Acc_AgreementRead");
+        var terms = LocalizationService.GetString("Acc_Terms");
+        var conjunction = LocalizationService.GetString("Acc_AgreementConjunction");
+        var privacy = LocalizationService.GetString("Acc_Privacy");
+        AgreementCheck.Content = intro;
+        AutomationProperties.SetName(AgreementCheck, $"{intro} {terms}{conjunction}{privacy}");
+        AgreementLinks.Inlines.Clear();
+        AgreementLinks.Inlines.Add(CreateAgreementLink("terms", terms));
+        AgreementLinks.Inlines.Add(new Run { Text = conjunction });
+        AgreementLinks.Inlines.Add(CreateAgreementLink("privacy", privacy));
         CrossBorderLink.Content = LocalizationService.GetString("Acc_CrossBorder");
         RecipientsLink.Content = LocalizationService.GetString("Acc_Recipients");
         RetryAgreements.Content = LocalizationService.GetString("Acc_AgreementsRetry");
@@ -29,8 +38,8 @@ public sealed partial class AccountPage
         var account = App.Engine.AccountService;
         _agreementOrigin = account.GetServiceBaseUri();
         account.SetAgreementConsent(_agreementOrigin, null);
-        TermsCheck.IsChecked = PrivacyCheck.IsChecked = false;
-        TermsCheck.IsEnabled = PrivacyCheck.IsEnabled = false;
+        AgreementCheck.IsChecked = false;
+        AgreementCheck.IsEnabled = false;
     }
 
     private async Task LoadAgreementsAsync(bool changed = false)
@@ -47,22 +56,34 @@ public sealed partial class AccountPage
         AgreementsLoading.Visibility = Visibility.Collapsed;
         if (_agreementOrigin != account.GetServiceBaseUri()) manifest = null;
         _agreements = manifest;
-        TermsCheck.IsEnabled = PrivacyCheck.IsEnabled = manifest != null;
+        AgreementCheck.IsEnabled = manifest != null;
         RetryAgreements.Visibility = manifest == null ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AgreementCheck_Changed(object sender, RoutedEventArgs e)
     {
         if (_agreementOrigin == null) return;
-        var accepted = TermsCheck.IsChecked == true && PrivacyCheck.IsChecked == true;
+        var accepted = AgreementCheck.IsChecked == true && _agreements != null;
         App.Engine.AccountService.SetAgreementConsent(_agreementOrigin, accepted ? _agreements : null);
         if (accepted) AgreementsChangedText.Visibility = Visibility.Collapsed;
         ApplyAuthAvailabilityUi();
     }
 
+    private Hyperlink CreateAgreementLink(string id, string label)
+    {
+        var link = new Hyperlink();
+        link.Inlines.Add(new Run { Text = label });
+        link.Click += (_, _) => OpenAgreement(id);
+        return link;
+    }
+
     private void AgreementLink_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not HyperlinkButton { Tag: string id }) return;
+        if (sender is HyperlinkButton { Tag: string id }) OpenAgreement(id);
+    }
+
+    private void OpenAgreement(string id)
+    {
         var account = App.Engine.AccountService;
         var document = _agreements?.Documents.FirstOrDefault(d => d.Id == id);
         var suffix = document != null && _agreementOrigin == account.GetServiceBaseUri()

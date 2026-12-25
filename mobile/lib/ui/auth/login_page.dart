@@ -1213,15 +1213,21 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                     ),
                                   ),
 
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 12),
                                   AgreementPanel(
                                     gate: _agreements,
                                     open: ref.read(platformBridgeProvider).openExternalUrl,
                                     color: brandColor,
                                     foreground: OsmiumColors.textPrimary(isDark),
                                     busy: _submitting || _oauthBusy || _sendingCode,
+                                    combinedCheckboxBuilder: (value, onChanged) =>
+                                        MiuixCheckbox(
+                                          value: value,
+                                          enabled: onChanged != null,
+                                          onChanged: onChanged,
+                                        ),
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 16),
 
                                   // Full-width rounded-12 soft-gray-to-cobalt CTA button
                                   GestureDetector(

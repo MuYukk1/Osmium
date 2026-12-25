@@ -42,19 +42,18 @@
                     </Border.RenderTransform>
                     <StackPanel x:Name="StepPanelModeSelect">
                         <StackPanel Margin="18,12,18,10" Spacing="4">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <CheckBox x:Name="TermsCheck" MinWidth="0" IsEnabled="False" VerticalAlignment="Top"
+                            <Grid ColumnSpacing="4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <CheckBox x:Name="AgreementCheck" MinWidth="0" Padding="8,0,0,0" IsEnabled="False"
+                                          VerticalAlignment="Center" VerticalContentAlignment="Center"
                                           Checked="AgreementCheck_Changed" Unchecked="AgreementCheck_Changed" />
-                                <HyperlinkButton x:Name="TermsLink" Tag="terms" Padding="4" VerticalAlignment="Top"
-                                                 Click="AgreementLink_Click" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="4">
-                                <CheckBox x:Name="PrivacyCheck" MinWidth="0" IsEnabled="False" VerticalAlignment="Top"
-                                          Checked="AgreementCheck_Changed" Unchecked="AgreementCheck_Changed" />
-                                <HyperlinkButton x:Name="PrivacyLink" Tag="privacy" Padding="4" VerticalAlignment="Top"
-                                                 Click="AgreementLink_Click" />
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="12" Margin="28,0,0,0">
+                                <TextBlock x:Name="AgreementLinks" Grid.Column="1" TextWrapping="Wrap"
+                                           VerticalAlignment="Center" />
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Spacing="12" Margin="24,0,0,0">
                                 <HyperlinkButton x:Name="CrossBorderLink" Tag="cross-border" FontSize="12" Padding="4" Click="AgreementLink_Click" />
                                 <HyperlinkButton x:Name="RecipientsLink" Tag="recipients" FontSize="12" Padding="4" Click="AgreementLink_Click" />
                             </StackPanel>

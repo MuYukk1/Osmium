@@ -105,9 +105,16 @@ class AgreementGate extends Interceptor with ChangeNotifier {
   }
 
   void setConsent(String id, bool value) {
-    if (!ready) return;
-    if (id == 'terms') _terms = value;
-    if (id == 'privacy') _privacy = value;
+    if (id == 'terms') _setConsent(value, _privacy);
+    if (id == 'privacy') _setConsent(_terms, value);
+  }
+
+  void setCombinedConsent(bool value) => _setConsent(value, value);
+
+  void _setConsent(bool terms, bool privacy) {
+    if (!ready || (_terms == terms && _privacy == privacy)) return;
+    _terms = terms;
+    _privacy = privacy;
     if (accepted) _changed = false;
     notifyListeners();
   }
@@ -154,6 +161,11 @@ class AgreementGate extends Interceptor with ChangeNotifier {
   }
 }
 
+typedef AgreementCheckboxBuilder = Widget Function(
+  bool value,
+  ValueChanged<bool?>? onChanged,
+);
+
 class AgreementPanel extends StatelessWidget {
   const AgreementPanel({
     super.key,
@@ -162,6 +174,7 @@ class AgreementPanel extends StatelessWidget {
     required this.color,
     required this.foreground,
     this.busy = false,
+    this.combinedCheckboxBuilder,
   });
 
   final AgreementGate gate;
@@ -169,6 +182,7 @@ class AgreementPanel extends StatelessWidget {
   final Color color;
   final Color foreground;
   final bool busy;
+  final AgreementCheckboxBuilder? combinedCheckboxBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -207,20 +221,91 @@ class AgreementPanel extends StatelessWidget {
       }
     }
 
-    Widget link(int index) => CupertinoButton(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      minimumSize: const Size(0, 32),
-      onPressed: () => read(index),
-      child: Text(
-        labels[index],
-        style: style.copyWith(
-          fontWeight: FontWeight.w600,
-          decoration: TextDecoration.underline,
-          decorationColor: color,
-          decorationThickness: 1.4,
+    final checkboxBuilder = combinedCheckboxBuilder;
+    const leadingWidth = 36.0;
+    const rowHeight = 36.0;
+    Widget link(int index) {
+      final combined = checkboxBuilder != null;
+      final primary = index < 2;
+      return CupertinoButton(
+        padding: EdgeInsets.symmetric(vertical: combined ? 4 : 6),
+        minimumSize: Size(0, combined && primary ? rowHeight : 32),
+        onPressed: () => read(index),
+        child: Text(
+          labels[index],
+          style: combined
+              ? style.copyWith(
+                  fontSize: primary ? 13 : 12,
+                  color: primary ? color : foreground.withValues(alpha: 0.76),
+                  fontWeight: primary ? FontWeight.w600 : FontWeight.w500,
+                )
+              : style.copyWith(
+                  fontWeight: FontWeight.w600,
+                  decoration: TextDecoration.underline,
+                  decorationColor: color,
+                  decorationThickness: 1.4,
+                ),
         ),
-      ),
-    );
+      );
+    }
+
+    Widget combinedAgreement(AgreementCheckboxBuilder builder) {
+      final enabled = gate.ready && !busy;
+      final checked = gate.accepted;
+      final intro = zh ? '我已阅读并同意' : 'I agree to the';
+      final join = zh ? '与' : 'and';
+      final label = [intro, labels[0], join, labels[1]].join(zh ? '' : ' ');
+      void change(bool? value) => gate.setCombinedConsent(value == true);
+      final toggle = enabled ? () => change(!checked) : null;
+
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            label: label,
+            checked: checked,
+            enabled: enabled,
+            onTap: toggle,
+            excludeSemantics: true,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: toggle,
+              child: SizedBox(
+                width: leadingWidth,
+                height: rowHeight,
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: builder(checked, enabled ? change : null),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Wrap(
+              spacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CupertinoButton(
+                  padding: EdgeInsets.zero,
+                  minimumSize: const Size(0, rowHeight),
+                  onPressed: toggle,
+                  child: Text(intro, style: style),
+                ),
+                link(0),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(join, style: style),
+                    const SizedBox(width: 4),
+                    Flexible(child: link(1)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
 
     Widget agreement(int index, bool value) => Row(
       children: [
@@ -251,10 +336,16 @@ class AgreementPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        agreement(0, gate._terms),
-        agreement(1, gate._privacy),
+        if (checkboxBuilder != null)
+          combinedAgreement(checkboxBuilder)
+        else ...[
+          agreement(0, gate._terms),
+          agreement(1, gate._privacy),
+        ],
         Padding(
-          padding: const EdgeInsets.only(left: 8),
+          padding: EdgeInsetsDirectional.only(
+            start: checkboxBuilder == null ? 8 : leadingWidth,
+          ),
           child: Wrap(spacing: 16, children: [link(2), link(3)]),
         ),
         if (gate._loading)

@@ -1769,6 +1769,7 @@
   <data name="Cli_Conflict" xml:space="preserve"><value>本机服务已绑定其他设备配置。</value></data>
   <data name="Cli_NoCode" xml:space="preserve"><value>请先通过--fixed-stdin设置安全码或使用--rotate生成新码。</value></data>
   <data name="Acc_AgreementRead" xml:space="preserve"><value>我已阅读并同意</value></data>
+  <data name="Acc_AgreementConjunction" xml:space="preserve"><value>与</value></data>
   <data name="Acc_Terms" xml:space="preserve"><value>用户服务协议</value></data>
   <data name="Acc_Privacy" xml:space="preserve"><value>隐私政策</value></data>
   <data name="Acc_CrossBorder" xml:space="preserve"><value>跨境传输告知书</value></data>
