@@ -1095,10 +1095,19 @@ public sealed partial class AccountService : IDisposable
         return result;
     }
 
-    public Task<AccountApiResult<AccountDeviceUpdateResultData>> RequestDeviceUpdateAsync(string deviceId)
+    public Task<AccountApiResult<AccountDeviceUpdateResultData>> CheckDeviceUpdateAsync(string deviceId)
         => SendAuthenticatedJsonAsync<AccountDeviceUpdateResultData>(HttpMethod.Post,
-            "/api/account/devices/update", new { device_id = DeviceIdentity.NormalizeDeviceId(deviceId) },
+            "/api/account/devices/update/check", new { device_id = DeviceIdentity.NormalizeDeviceId(deviceId) },
             retryOnTransient: false);
+
+    public Task<AccountApiResult<AccountDeviceUpdateResultData>> RequestDeviceUpdateAsync(string deviceId, string? expectedVersion = null)
+    {
+        string target = DeviceIdentity.NormalizeDeviceId(deviceId);
+        return SendAuthenticatedJsonAsync<AccountDeviceUpdateResultData>(HttpMethod.Post,
+            "/api/account/devices/update", expectedVersion == null
+                ? new { device_id = target }
+                : new { device_id = target, expected_version = expectedVersion }, retryOnTransient: false);
+    }
 
     public Task<AccountApiResult<AccountDevicePowerResultData>> SendDevicePowerCommandAsync(string deviceId,
         string action)
@@ -1149,12 +1158,17 @@ public sealed partial class AccountService : IDisposable
             blocked_user_id = blockedUserId
         });
 
-    public Task<AccountApiResult<AccountLoginSessionData>> VerifyTwoFaLoginAsync(string twoFaToken, string code)
-        => SendAnonymousJsonAsync<AccountLoginSessionData>(HttpMethod.Post, "/api/auth/login/2fa/verify", new
-        {
-            two_fa_token = twoFaToken.Trim(),
-            code = code.Trim()
-        }, retryOnTransient: false);
+    public Task<AccountApiResult<AccountOtpSentData>> SendTwoFaEmailAsync(string twoFaToken)
+        => SendAnonymousJsonAsync<AccountOtpSentData>(HttpMethod.Post, "/api/auth/login/2fa/email/send-code",
+            new { two_fa_token = twoFaToken.Trim() }, retryOnTransient: false);
+
+    public Task<AccountApiResult<AccountLoginSessionData>> VerifyTwoFaLoginAsync(string twoFaToken, string code, bool useEmail = false)
+    {
+        string token = twoFaToken.Trim();
+        return SendAnonymousJsonAsync<AccountLoginSessionData>(HttpMethod.Post, "/api/auth/login/2fa/verify",
+            useEmail ? new { two_fa_token = token, code = code.Trim(), factor = "email" }
+                     : new { two_fa_token = token, code = code.Trim() }, retryOnTransient: false);
+    }
 
     public async Task<AccountApiResult<AccountLoginSessionData>> LoginWithKeyAsync(string loginKey)
     {
@@ -1235,6 +1249,13 @@ public sealed partial class AccountService : IDisposable
         => SendAuthenticatedJsonAsync<LoginKeyCreateData>(HttpMethod.Post, "/api/account/login-keys/create", new
         {
             code = code.Trim(),
+            name = name.Trim()
+        }, retryOnTransient: false);
+
+    public Task<AccountApiResult<object>> RenamePasskeyAsync(string id, string name)
+        => SendAuthenticatedJsonAsync<object>(HttpMethod.Post, "/api/account/passkeys/rename", new
+        {
+            id = id.Trim(),
             name = name.Trim()
         }, retryOnTransient: false);
 

@@ -66,6 +66,7 @@ public sealed partial class AccountPage : Page
     private void StopQrLoginSession(bool cancelRemote)
     {
         _qrCountdownTimer?.Stop();
+        QrLoadingRing.IsActive = false;
         var oldCts = _qrCts;
         _qrCts = null;
         try
@@ -164,7 +165,7 @@ public sealed partial class AccountPage : Page
         _appliedQrAvatarUri = null;
         QrCodeImage.Source = null;
         QrOverlayBorder.Visibility = Visibility.Collapsed;
-        QrLoadingRing.IsActive = true;
+        QrLoadingRing.IsActive = IsLoaded && App.MainWindowInstance?.PresentationPaused != true;
         QrLoadingRing.Visibility = Visibility.Visible;
         QrCountdownText.Visibility = Visibility.Collapsed;
         QrStatusText.Text = string.Empty;

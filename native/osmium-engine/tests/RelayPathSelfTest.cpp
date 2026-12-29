@@ -1,6 +1,7 @@
 #include "RelayPathPolicy.h"
 
 #include <cassert>
+#include <deque>
 #include <optional>
 
 namespace
@@ -35,7 +36,64 @@ namespace
         return verified;
     }
 
-    enum class Reply { Echo, Stale, Lost, Commit, WrongToken, Legacy, NoResponse, Relay };
+    // Symmetric virtual path. Both peers send every sample on the same clock,
+    // so the local outgoing packet is also the peer packet in flight.
+    bool TimedProbe(int rtt, int tick, unsigned relayRtt, bool echo = true,
+                    osmium::relaypath::ProbeFeedback* feedback = nullptr)
+    {
+        using namespace osmium;
+        uint64_t now = 0;
+        std::deque<std::pair<uint64_t, proto::P2pPathProbePayload>> wire;
+        return relaypath::VerifyProbe(
+            [&] { return now; },
+            [&](proto::P2pPathProbePayload packet)
+            {
+                packet.hdr.type = static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe);
+                if (!echo) { packet.hdr.flags = 0; packet.hdr.reserved = 0; }
+                wire.emplace_back(now + rtt / 2, packet);
+            },
+            [&](std::vector<uint8_t>& incoming)
+            {
+                now += tick;
+                if (wire.empty() || wire.front().first > now) return 0;
+                const auto& packet = wire.front().second;
+                incoming.resize(sizeof(packet));
+                std::memcpy(incoming.data(), &packet, sizeof(packet));
+                wire.pop_front();
+                return static_cast<int>(incoming.size());
+            },
+            [] { return false; }, true, -1, relayRtt, false, feedback);
+    }
+
+    bool DelayedStandby(uint32_t rtt, uint32_t measured)
+    {
+        using namespace osmium;
+        uint64_t now = 1;
+        uint8_t token[16]{1};
+        std::deque<std::pair<uint64_t, proto::P2pStandbyPayload>> wire;
+        relaypath::StandbyPolicy policy;
+        return relaypath::HoldDirectStandby(
+            [&] { return now; },
+            [&](proto::P2pStandbyPayload packet)
+            {
+                packet.hdr.type = static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe);
+                wire.emplace_back(now + rtt / 2, packet);
+            },
+            [&](std::vector<uint8_t>& bytes, bool)
+            {
+                now += 10;
+                if (wire.empty() || wire.front().first > now) return 0;
+                const auto& packet = wire.front().second;
+                bytes.resize(sizeof(packet));
+                std::memcpy(bytes.data(), &packet, sizeof(packet));
+                wire.pop_front();
+                return static_cast<int>(bytes.size());
+            },
+            [] { return true; }, [&] { return now < 7000; }, [](uint64_t) {},
+            token, policy, measured);
+    }
+
+    enum class Reply { Echo, Stale, Lost, Commit, WrongToken, Legacy, NoResponse, Relay, ReadyOnly, SilentRelay };
 
     bool RunStandby(Reply reply, uint64_t& now, osmium::relaypath::StandbyPolicy& policy)
     {
@@ -44,6 +102,8 @@ namespace
         proto::P2pStandbyPayload peer{};
         bool sent = false;
         uint8_t serial = 0;
+        relaypath::FirstDirectPacket first;
+        const bool mixed = reply == Reply::Relay || reply == Reply::ReadyOnly || reply == Reply::SilentRelay;
         return relaypath::HoldDirectStandby(
             [&] { return now; },
             [&](const proto::P2pStandbyPayload& outgoing)
@@ -60,7 +120,24 @@ namespace
             [&](std::vector<uint8_t>& bytes, bool switching)
             {
                 now += 40;
-                if (reply == Reply::NoResponse) return 0;
+                if (reply == Reply::NoResponse || reply == Reply::SilentRelay) return 0;
+                if (mixed)
+                {
+                    if (switching && reply == Reply::Relay)
+                    {
+                        assert(sent);
+                        first.bytes.assign(sizeof(proto::PingPongPayload), 0);
+                        first.bytes[0] = static_cast<uint8_t>(proto::AppPacketType::Ping);
+                    }
+                    else
+                    {
+                        peer.hdr.type = static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe);
+                        peer.ready = 1;
+                        bytes.resize(sizeof(peer));
+                        std::memcpy(bytes.data(), &peer, sizeof(peer));
+                    }
+                    return 1; // MobileTransport returns success rather than a byte count.
+                }
                 if (switching && (reply == Reply::Commit || reply == Reply::WrongToken))
                 {
                     if (now < 1600) return 0;
@@ -82,7 +159,7 @@ namespace
                 return static_cast<int>(bytes.size());
             },
             [] { return true; }, [&] { return now < 4500; }, [](uint64_t) {},
-            reply == Reply::Relay ? nullptr : token, policy);
+            mixed ? nullptr : token, policy, 0, &first);
     }
 
     void CheckLegacyReady(bool fromRelay, bool dropHostReplies)
@@ -143,6 +220,10 @@ namespace
         assert(session.CanProbe(true, true, persistent));
         now = 0;
         assert(RunStandby(Reply::Relay, now, session));
+        now = 0;
+        assert(!RunStandby(Reply::ReadyOnly, now, session));
+        now = 0;
+        assert(!RunStandby(Reply::SilentRelay, now, session));
         assert(!session.CanProbe(false, true, persistent));
         assert(relaypath::StandbyPolicy{}.CanProbe(false, true, persistent));
     }
@@ -181,6 +262,25 @@ namespace
 
 int main()
 {
+    using namespace osmium;
+    std::mutex receiveLock;
+    relaypath::FirstDirectPacket first, session;
+    std::vector<uint8_t> out;
+    uint64_t sequence = 0;
+    for (auto type : {proto::AppPacketType::AuxData, proto::AppPacketType::KcpSegment})
+    {
+        first.bytes = {static_cast<uint8_t>(type), 1, 2, 3, 4};
+        first.sequence = 42;
+        session.Publish(&first);
+        assert(session.Take(receiveLock, out, &sequence));
+        assert(out.size() == 5 && out[0] == static_cast<uint8_t>(type));
+        assert(sequence == (type == proto::AppPacketType::KcpSegment ? 0u : 42u));
+        assert(!session.Take(receiveLock, out, &sequence));
+    }
+    first.bytes = {1, 2, 3, 4};
+    session.Publish(&first);
+    session.Publish(nullptr);
+    assert(!session.Take(receiveLock, out));
     CheckMixedVersions();
     CheckHandoff();
     assert(RunProbe(0, true));
@@ -191,12 +291,63 @@ int main()
     assert(!RunProbe(2, true, true));
     assert(!RunProbe(0, false, true));
 
-    osmium::relaypath::RelayCycleBudget cycles;
-    for (int i = 0; i < 5; ++i) assert(!cycles.RecordReturn(true));
-    assert(cycles.RecordReturn(true));
-    assert(osmium::relaypath::RelayCycleBudget{}.RecordReturn(false));
+    using osmium::relaypath::PunchTiming;
+    const auto aligned = PunchTiming::ForRelay(250, 0);
+    assert(PunchTiming::HostDelayMs(aligned.offerFlags | 7) == 120 && !aligned.clientDelayMs);
+    assert(PunchTiming::HostDelayMs(PunchTiming::ForRelay(250, 1).offerFlags) == 280);
+    const auto reverse = PunchTiming::ForRelay(250, 2);
+    assert(reverse.offerFlags == 0 && reverse.clientDelayMs == 120);
+    assert(PunchTiming::HostDelayMs(PunchTiming::ForRelay(2000, 0).offerFlags) == 1000);
+    assert(PunchTiming::HostDelayMs(PunchTiming::ForRelay(850, 1).offerFlags) > 425);
+    osmium::relaypath::ProbeFeedback feedback;
+    assert(TimedProbe(850, 4, 1200, true, &feedback));
+    assert(feedback.echo && feedback.rttP90 >= 850 && feedback.rttP90 < 865);
+    assert(DelayedStandby(850, feedback.rttP90));
+    assert(!DelayedStandby(850, 0));
+    assert(TimedProbe(250, 40, 260));
+    assert(TimedProbe(30, 4, 200));
+    assert(!TimedProbe(350, 4, 100));
+    assert(TimedProbe(350, 4, 100, false, &feedback)); // No echo from an older peer.
+    assert(!feedback.echo && !feedback.rttP90);
+    assert(TimedProbe(350, 4, 0));
+    assert(!TimedProbe(2200, 4, 0));
+
+    // Isolated loss within one window is fine; a stall across windows is not.
+    const auto sample = [](std::initializer_list<int> dropped, int relayLoss = -1, bool fasterControl = false)
+    {
+        osmium::relaypath::ProbeResult result(true);
+        for (int i = 0; i <= 60; ++i)
+            if (std::find(dropped.begin(), dropped.end(), i) == dropped.end())
+                result.Record(static_cast<uint16_t>(i), true);
+        return result.Passed(relayLoss, fasterControl);
+    };
+    assert(sample({1, 14}));
+    assert(sample({1, 14, 35}));
+    assert(!sample({18, 19, 20}));
+    assert(!sample({1, 8, 14}));
+    assert(!sample({1, 14, 35, 47}));
+    assert(sample({1, 14, 35, 47}, 1000));
+    assert(!sample({1, 14, 35, 47, 49}, 1500));
+    assert(!sample({60}));
+    assert(sample({1, 14, 35, 47, 49}, -1, true));
+    assert(!sample({1, 14, 35, 47, 49, 51}, -1, true));
+    assert(!sample({19, 20, 21}, -1, true));
+
+    osmium::relaypath::RelayRetry retry;
+    assert(retry.DelayMs(0, 1000) == 1000);
+    retry.OnFallback(1000);
+    assert(retry.DelayMs(1000, 1000) == 30000);
+    assert(retry.DelayMs(16000, 1000) == 15000);
+    assert(retry.DelayMs(31000, 1000) == 1000);
+    retry.OnFallback(32000);
+    assert(retry.DelayMs(32000, 1000) == 60000);
+    for (int i = 0; i < 10; ++i) retry.OnFallback(100000);
+    assert(retry.DelayMs(100000, 1000) == 90000);
+    assert(retry.DelayMs(190000, 1000) == 1000);
     assert(osmium::relaypath::RetryDelayMs(15000, 0) == 15000);
-    assert(osmium::relaypath::RetryDelayMs(15000, 999) == 90000);
+    assert(osmium::relaypath::RetryDelayMs(15000, 1) == 30000);
+    assert(osmium::relaypath::RetryDelayMs(15000, 999) == 45000);
+    assert(osmium::relaypath::RetryDelayMs(120000, 3) == 120000);
     assert(osmium::relaypath::NextProbeRound(UINT16_MAX) == 1);
     assert(osmium::relaypath::IsNewProbeRound(1, UINT16_MAX));
     assert(!osmium::relaypath::IsNewProbeRound(UINT16_MAX, 1));

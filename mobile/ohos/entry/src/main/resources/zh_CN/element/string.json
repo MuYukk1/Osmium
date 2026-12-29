@@ -27,6 +27,14 @@
     {
       "name": "captcha_title",
       "value": "安全验证"
+    },
+    {
+      "name": "feedback_title",
+      "value": "反馈社区"
+    },
+    {
+      "name": "feedback_suggest",
+      "value": "功能建议"
     }
   ]
 }

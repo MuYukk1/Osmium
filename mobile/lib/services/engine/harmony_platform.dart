@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
+import 'package:osmium_network/feedback.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
@@ -53,6 +54,16 @@ class HarmonyPlatform {
   static Future<bool> verify(Uri url) async =>
       await channel.invokeMethod<bool>('verify', {'url': url.toString()}) ??
       false;
+
+  static Future<bool> openFeedbackWebView(FeedbackEntry entry) async =>
+      await channel.invokeMethod<bool>('openFeedbackWebView', {
+        'ticket': entry.ticket ?? '',
+        'target': entry.target.name,
+        'payload': entry.payload ?? Uint8List(0),
+      }) ?? false;
+
+  static Future<void> closeFeedbackWebView() =>
+      channel.invokeMethod<void>('closeFeedbackWebView');
 }
 
 final class _HarmonyPreferences extends SharedPreferencesAsyncPlatform {

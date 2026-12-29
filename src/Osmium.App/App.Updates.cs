@@ -91,18 +91,18 @@ public partial class App
         bool handedOff = false;
         try
         {
-            if (StartupWindowsUpdate.HasSignedUpdater)
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
+            deadline.CancelAfter(TimeSpan.FromSeconds(8));
+            var result = await StartupWindowsUpdate.GetOfferAsync(Engine.AccountService.GetServiceBaseUri(),
+                LocalizationService.ActiveLanguage, deadline.Token);
+            if (result.Plan is { } offer)
             {
-                var result = await TryManualSignedUpdateAsync(window);
-                if (result.HasValue)
-                {
-                    handedOff = result == ManualUpdateResult.HandedOff;
-                    if (handedOff) window.ForceExit();
-                    return result.Value;
-                }
+                var decision = await TryManualUpdateAsync(window, offer);
+                handedOff = decision == ManualUpdateResult.HandedOff;
+                if (handedOff) window.ForceExit();
+                return decision;
             }
-            var endpoint = GetUpdateEndpoint();
-            var release = await UpdateService.CheckAsync(endpoint, AppVersionInfo.Current, _updateLifetime.Token);
+            var release = result.Manual;
             _pendingUpdate = release;
             if (release == null) return ManualUpdateResult.UpToDate;
             return ShowUpdateWindow(release) ? ManualUpdateResult.Available : ManualUpdateResult.Failed;
@@ -112,7 +112,8 @@ public partial class App
             if (!_updateLifetime.IsCancellationRequested) Engine.Logging.Info("Manual update check timed out.");
             return ManualUpdateResult.Failed;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidDataException
+            or FormatException or System.Security.Cryptography.CryptographicException or NotSupportedException)
         {
             Engine.Logging.Info($"Manual update check failed: {DescribeUpdateFailure(ex)}");
             return ManualUpdateResult.Failed;
@@ -123,17 +124,11 @@ public partial class App
         }
     }
 
-    private async Task<ManualUpdateResult?> TryManualSignedUpdateAsync(MainWindow window)
+    private async Task<ManualUpdateResult> TryManualUpdateAsync(MainWindow window, WindowsUpdatePlan offer)
     {
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
-        deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        PendingUpdate? offer;
-        try { offer = await StartupWindowsUpdate.GetOfferAsync(Engine.AccountService.GetServiceBaseUri(), deadline.Token); }
-        catch (NotSupportedException) { return null; }
-        if (offer == null) return null;
         if (GetUpdateBlocker(false) != null) return ManualUpdateResult.Busy;
         CloseUpdateAnnouncement();
-        var progress = new WindowsUpdateWindow(StartupWindowsUpdate.VersionOf(offer),
+        var progress = new WindowsUpdateWindow(offer.Version,
             (window.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default, false, _updateLifetime.Token, ApplyAsync);
         try
         {
@@ -202,7 +197,7 @@ public partial class App
         try
         {
             var window = new UpdateAnnouncementWindow(release,
-                (MainWindowInstance?.Content as FrameworkElement)?.ActualTheme);
+                (MainWindowInstance?.Content as FrameworkElement)?.ActualTheme, () => _ = CheckForUpdateManuallyAsync());
             _updateWindow = window;
             window.Closed += (_, _) =>
             {

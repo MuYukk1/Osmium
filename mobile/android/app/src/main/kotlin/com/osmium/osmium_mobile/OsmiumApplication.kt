@@ -2,6 +2,8 @@ package com.osmium.osmium_mobile
 
 import android.app.Application
 import android.os.Process
+import java.io.File
+import java.security.MessageDigest
 import java.util.Date
 import kotlin.system.exitProcess
 
@@ -11,9 +13,9 @@ class OsmiumApplication : Application() {
         val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
             try {
-                filesDir.resolve("jvm-crash.log").writeText(
-                    "[${Date()}] Thread=${thread.name}\n${error.stackTraceToString()}"
-                )
+                val record = "[${Date()}] Thread=${thread.name}\n${error.stackTraceToString()}".toByteArray()
+                filesDir.resolve("jvm-crash.log").writeBytes(record)
+                if (record.size <= 524288) markCrash(record)
             } catch (_: Exception) {
                 // Keep the original exception when local logging fails.
             } finally {
@@ -25,5 +27,19 @@ class OsmiumApplication : Application() {
                 }
             }
         }
+    }
+
+    private fun markCrash(record: ByteArray) {
+        val directory = File(filesDir, "osmium-diagnostics")
+        val session = File(directory, "session")
+        val disabled = File(directory, "disabled")
+        if (disabled.exists() || !session.isFile || session.length() !in 68L..100L) return
+        val binding = session.readText()
+        if (!Regex("[a-f0-9]{64}\\n\\d{1,4}(?:\\.\\d{1,5}){1,3}").matches(binding)) return
+        val digest = MessageDigest.getInstance("SHA-256").digest(record)
+            .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
+        val marker = File(directory, "jvm.tmp")
+        marker.writeText(binding + "\n" + System.currentTimeMillis() / 1000 + "\n" + digest)
+        if (disabled.exists() || !marker.renameTo(File(directory, "jvm.pending"))) marker.delete()
     }
 }

@@ -59,8 +59,10 @@
                                     ShouldConstrainToRootBounds="True"
                                     MenuFlyoutPresenterStyle="{StaticResource OsmiumDeviceHeaderMenuPresenterStyle}">
                             <MenuFlyoutItem x:Name="MenuConnectItem" Click="ConnectInteractive_Click" />
+                            <MenuFlyoutItem x:Name="MenuTerminalItem" Click="ConnectTerminal_Click" />
                             <MenuFlyoutItem x:Name="MenuViewOnlyItem" Click="ConnectViewOnly_Click" />
                             <MenuFlyoutItem x:Name="MenuExtendedDisplayItem" Click="ToggleExtendedDisplay_Click" Visibility="Collapsed" />
+                            <MenuFlyoutItem x:Name="MenuRemoteUpdateCheckItem" Click="RemoteUpdateCheck_Click" Visibility="Collapsed" />
                             <MenuFlyoutItem x:Name="MenuRemoteUpdateItem" Click="RemoteUpdate_Click" Visibility="Collapsed" />
                             <MenuFlyoutItem x:Name="MenuBlacklistControllerItem" Click="BlacklistController_Click" Visibility="Collapsed" />
                             <MenuFlyoutSeparator />
@@ -333,6 +335,7 @@
                                 <FontIcon Style="{StaticResource OsmiumDockActionIconStyle}" Glyph="&#xF134;" />
                                 <Button.Flyout>
                                     <MenuFlyout x:Name="DockMoreFlyout" Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyoutItem x:Name="FlyoutRemoteUpdateCheck" Click="RemoteUpdateCheck_Click" Visibility="Collapsed" />
                                         <MenuFlyoutItem x:Name="FlyoutRemoteUpdate" Click="RemoteUpdate_Click" Visibility="Collapsed" />
                                         <MenuFlyoutItem x:Name="FlyoutRenameDevice" Click="RenamePeerDevice_Click" />
                                         <MenuFlyoutItem x:Name="FlyoutCopyId" Click="CopyDeviceId_Click" />
@@ -352,6 +355,12 @@
                         IsHitTestVisible="False" />
             </Grid>
 
+
+            <StackPanel x:Name="RemoteUpdateProgress" Orientation="Horizontal" Spacing="10" Visibility="Collapsed">
+                <ProgressRing x:Name="RemoteUpdateSpinner" IsActive="False" Width="18" Height="18" />
+                <TextBlock x:Name="RemoteUpdateProgressText" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
 
             <TextBlock x:Name="DeviceNoteText" Visibility="Collapsed" TextWrapping="Wrap"
                        IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

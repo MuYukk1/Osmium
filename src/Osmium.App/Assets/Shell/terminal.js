@@ -5,7 +5,8 @@ const terminal = new Terminal({
 });
 const fit = new FitAddon.FitAddon();
 const host = chrome.webview;
-const send = (type, data = {}) => host.postMessage({ type, ...data });
+let binding = 0;
+const send = (type, data = {}) => host.postMessage({ type, binding, ...data });
 terminal.loadAddon(fit);
 terminal.open(terminalContainer);
 terminal.parser.registerOscHandler(52, () => true);
@@ -42,7 +43,28 @@ host.addEventListener("message", ({ data }) => {
     document.documentElement.lang = data.language;
     document.title = data.title;
     terminalContainer.setAttribute("aria-label", data.label);
+  } else if (data.type === "open") {
+    binding = data.binding;
+    terminal.reset();
+    terminal.clear();
+    terminal.options.disableStdin = false;
+    fit.fit();
+    terminal.focus();
+    send("resize", { cols: terminal.cols, rows: terminal.rows });
+  } else if (data.type === "clear") {
+    terminal.clear();
+    terminal.focus();
+  } else if (data.type === "copy") {
+    if (terminal.hasSelection()) send("copy", { text: terminal.getSelection() });
+    terminal.focus();
+  } else if (data.type === "font") {
+    terminal.options.fontSize = data.size;
+    fit.fit();
+    terminal.focus();
   } else if (data.type === "stop") {
+    binding = 0;
+    terminal.reset();
+    terminal.clear();
     terminal.options.disableStdin = true;
   }
 });

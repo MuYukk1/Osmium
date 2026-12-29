@@ -4,9 +4,12 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:osmium_network/terminal_manager.dart';
+import 'package:osmium_mobile/ui/session/terminal_labels.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_miuix/miuix.dart';
 
+import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/constants/osmium_strings.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/mobile_platform.dart';
@@ -80,6 +83,8 @@ class ControlPanelSheet extends StatefulWidget {
   State<ControlPanelSheet> createState() => _ControlPanelSheetState();
 }
 
+enum _PanelPage { main, more, networkDetail }
+
 class _ControlPanelSheetState extends State<ControlPanelSheet>
     with TickerProviderStateMixin {
   late final AnimationController _slide;
@@ -88,8 +93,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
 
   _PendingPower? _confirm;
   bool _volumeOpen = false;
-  bool _showMorePage = false;
-  bool _showNetworkDetail = false;
+  _PanelPage _page = _PanelPage.main;
+  _PanelPage _networkDetailOrigin = _PanelPage.more;
 
   @override
   void initState() {
@@ -120,8 +125,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     _confirm = null;
     _volumeOpen = false;
     if (!widget.visible) {
-      _showMorePage = false;
-      _showNetworkDetail = false;
+      _page = _PanelPage.main;
     }
     if (widget.visible) {
       _dragSpring.stop();
@@ -375,9 +379,20 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                     duration: const Duration(milliseconds: 180),
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
-                    child: _showMorePage
-                        ? _buildMorePage(isLandscape, pad)
-                        : _buildMainPage(isLandscape, pad),
+                    child: switch (_page) {
+                      _PanelPage.main => _buildMainPage(isLandscape, pad),
+                      _PanelPage.more => _buildMorePage(isLandscape, pad),
+                      _PanelPage.networkDetail => _NetworkDetailPage(
+                        key: const ValueKey('panel-network-detail'),
+                        controller: widget.controller,
+                        signals: widget.signals,
+                        settings: widget.settings,
+                        isLandscape: isLandscape,
+                        pad: pad,
+                        onBack: () =>
+                            setState(() => _page = _networkDetailOrigin),
+                      ),
+                    },
                   ),
                 ),
               ),
@@ -549,6 +564,31 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           onTap: ctrl.viewOnlyLocked ? null : ctrl.toggleViewOnly,
         ),
       ),
+      if (!ctrl.viewOnlyLocked)
+        SizedBox(
+          width: 72,
+          child: SessionQuickTile(
+            icon: Icons.terminal_rounded,
+            label: context.l10n.termTitle,
+            onTap: ctrl.terminalLink == null ? null : () {
+              final labels = terminalLabels(context);
+              widget.onClose();
+              unawaited(openTerminals(context, () => ctrl.terminalLink, labels));
+            },
+          ),
+        ),
+      SizedBox(
+        width: 72,
+        child: SessionQuickTile(
+          icon: Icons.draw_outlined,
+          label: context.l10n.inkMode,
+          active: ctrl.inkBoard.active,
+          onTap: () {
+            widget.onClose();
+            ctrl.inkBoard.start();
+          },
+        ),
+      ),
       SizedBox(
         width: 72,
         child: SessionQuickTile(
@@ -565,7 +605,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
         child: SessionQuickTile(
           icon: Icons.more_horiz_rounded,
           label: context.l10n.more,
-          onTap: () => setState(() => _showMorePage = true),
+          onTap: () => setState(() => _page = _PanelPage.more),
         ),
       ),
     ];
@@ -1223,6 +1263,15 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
               ),
             ),
           ),
+        const SizedBox(height: 8),
+        SessionGroupButton(
+          icon: Icons.monitor_heart_outlined,
+          label: context.l10n.viewDetailedStats,
+          onTap: () => setState(() {
+            _networkDetailOrigin = _PanelPage.main;
+            _page = _PanelPage.networkDetail;
+          }),
+        ),
       ],
     );
   }
@@ -1317,34 +1366,14 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           // Card 2: Network Status with live ms (Image 7)
           ValueListenableBuilder<SessionStatsSnapshot>(
             valueListenable: widget.signals.osdStats,
-            builder: (_, stats, _) => Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _MoreActionCard(
-                  icon: Icons.language_rounded,
-                  title: isZh ? '网络状态' : 'Network status',
-                  trailingText: '${stats.rttMs} ms',
-                  onTap: () =>
-                      setState(() => _showNetworkDetail = !_showNetworkDetail),
-                ),
-                if (_showNetworkDetail) ...[
-                  const SizedBox(height: 8),
-                  SessionGroup(
-                    padding: const EdgeInsets.all(14),
-                    children: [
-                      Text(
-                        '${stats.routeLabel} | ${stats.fps} fps | '
-                        '${(stats.bitrateKbps / 1000.0).toStringAsFixed(1)} Mbps | '
-                        'Loss ${stats.packetLossPercent.toStringAsFixed(1)}%',
-                        style: OsmiumTheme.monoStyle(
-                          fontSize: 12,
-                          color: Colors.white.withValues(alpha: 0.85),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
+            builder: (_, stats, _) => _MoreActionCard(
+              icon: Icons.language_rounded,
+              title: context.l10n.networkOsdTitle,
+              trailingText: stats.rttMs > 0 ? '${stats.rttMs} ms' : '--',
+              onTap: () => setState(() {
+                _networkDetailOrigin = _PanelPage.more;
+                _page = _PanelPage.networkDetail;
+              }),
             ),
           ),
           const SizedBox(height: 10),
@@ -1536,7 +1565,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                   behavior: HitTestBehavior.opaque,
                   onTap: () {
                     OsmiumHaptics.selection();
-                    setState(() => _showMorePage = false);
+                    setState(() => _page = _PanelPage.main);
                   },
                   child: const SizedBox(
                     width: 36,
@@ -2051,6 +2080,302 @@ class _TransferProgress extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _NetworkDetailPage extends StatefulWidget {
+  const _NetworkDetailPage({
+    super.key,
+    required this.controller,
+    required this.signals,
+    required this.settings,
+    required this.isLandscape,
+    required this.pad,
+    required this.onBack,
+  });
+
+  final RemoteSessionController controller;
+  final SessionSignals signals;
+  final OsmiumSettings settings;
+  final bool isLandscape;
+  final EdgeInsets pad;
+  final VoidCallback onBack;
+
+  @override
+  State<_NetworkDetailPage> createState() => _NetworkDetailPageState();
+}
+
+class _NetworkDetailPageState extends State<_NetworkDetailPage> {
+  Timer? _tick;
+
+  @override
+  void initState() {
+    super.initState();
+    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  String _formatElapsed(DateTime? connectedAt) {
+    if (connectedAt == null) return '00:00:00';
+    final totalSeconds = math.max(
+      0,
+      DateTime.now().difference(connectedAt).inSeconds,
+    );
+    final hh = (totalSeconds ~/ 3600).toString().padLeft(2, '0');
+    final mm = ((totalSeconds % 3600) ~/ 60).toString().padLeft(2, '0');
+    final ss = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
+  }
+
+  Color _latencyColor(int rttMs) {
+    if (rttMs <= 0) return Colors.white.withValues(alpha: 0.45);
+    if (rttMs <= 40) return const Color(0xFF4ADE80);
+    if (rttMs <= 100) return const Color(0xFFF5A623);
+    return OsmiumColors.dangerFgDark;
+  }
+
+  Widget _specRow(String label, String value, String sep) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 96,
+            child: Text(
+              '$label$sep',
+              style: TextStyle(
+                fontFamily: OsmiumTheme.fontFamily,
+                fontSize: 13,
+                color: Colors.white.withValues(alpha: 0.58),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: OsmiumTheme.monoStyle(
+                fontSize: 13,
+                color: Colors.white.withValues(alpha: 0.92),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final isZh = Localizations.localeOf(context).languageCode == 'zh';
+    final sep = isZh ? '：' : ': ';
+    final clientOs = isHarmonyOS
+        ? 'HarmonyOS'
+        : Platform.isAndroid
+        ? 'Android'
+        : Platform.isIOS
+        ? 'iOS'
+        : Platform.operatingSystem;
+
+    final body = ValueListenableBuilder<SessionStatsSnapshot>(
+      valueListenable: widget.signals.osdStats,
+      builder: (context, stats, _) {
+        final routeLabel = switch (stats.transportRoute) {
+          1 => l10n.statRouteLanDirect,
+          2 => l10n.statRouteIpv6Direct,
+          3 => l10n.statRouteP2pDirect,
+          4 => stats.relayLocation.isNotEmpty
+              ? l10n.statRouteRelayWithLocation(stats.relayLocation)
+              : l10n.statRouteRelay,
+          _ => '--',
+        };
+        final localIp = widget.controller.localIpForRoute(stats.transportRoute);
+        final peerIp = widget.controller.peerIp;
+        final latencyColor = _latencyColor(stats.rttMs);
+
+        return SingleChildScrollView(
+          padding: EdgeInsets.only(
+            top: 6,
+            bottom: (widget.isLandscape ? widget.pad.bottom : 0) + 18,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: OsmiumColors.sessionCardFill.withValues(alpha: 0.86),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.signal_cellular_alt_rounded,
+                      size: 18,
+                      color: latencyColor,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${l10n.statNetworkLatency}$sep${stats.rttMs > 0 ? '${stats.rttMs} ms' : '--'}',
+                        style: OsmiumTheme.monoStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              SessionGroup(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                children: [
+                  _specRow(
+                    l10n.statFrameLatency,
+                    stats.decodeTimeMs > 0
+                        ? '${stats.decodeTimeMs.round()} ms'
+                        : '--',
+                    sep,
+                  ),
+                  _specRow(l10n.statFrameRate, '${stats.fps} fps', sep),
+                  _specRow(
+                    l10n.statBandwidth,
+                    '${(stats.bitrateKbps / 1000.0).toStringAsFixed(1)} Mbps',
+                    sep,
+                  ),
+                  _specRow(
+                    l10n.statPacketLoss,
+                    '${stats.packetLossPercent.toStringAsFixed(1)}%',
+                    sep,
+                  ),
+                  _specRow(
+                    l10n.statConnectionTime,
+                    _formatElapsed(widget.controller.connectedAt),
+                    sep,
+                  ),
+                  _specRow(
+                    widget.settings.enableEncryption
+                        ? l10n.statEncryptedChannel
+                        : l10n.statTransportChannel,
+                    routeLabel,
+                    sep,
+                  ),
+                  if (stats.signalProtocol case final String protocol)
+                    _specRow(l10n.statSignalProtocol, protocol, sep),
+                  if (stats.relayProtocol case final String protocol)
+                    _specRow(l10n.statRelayProtocol, protocol, sep),
+                  if (stats.transportRoute != 4)
+                    _specRow(
+                      l10n.statHostIp,
+                      peerIp.isNotEmpty ? peerIp : '--',
+                      sep,
+                    ),
+                  _specRow(
+                    l10n.statClientIp,
+                    localIp.isNotEmpty ? localIp : '--',
+                    sep,
+                  ),
+                  _specRow(
+                    l10n.statClientVersion,
+                    OsmiumConstants.protocolVersion,
+                    sep,
+                  ),
+                  _specRow(l10n.statClientSystem, clientOs, sep),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Container(
+                      height: 0.65,
+                      color: Colors.white.withValues(alpha: 0.10),
+                    ),
+                  ),
+                  _specRow(l10n.statDecoder, l10n.statHardwareDecode, sep),
+                  _specRow(l10n.statCodecMode, stats.codecLabel, sep),
+                  _specRow(
+                    l10n.statResolution,
+                    stats.videoWidth > 0 && stats.videoHeight > 0
+                        ? '${stats.videoWidth}×${stats.videoHeight}'
+                        : '--',
+                    sep,
+                  ),
+                  _specRow(
+                    l10n.statColorFormat,
+                    '${stats.isHdr ? 'HDR10' : 'SDR'} · ${stats.isYuv444 ? 'YUV 4:4:4' : 'YUV 4:2:0'}',
+                    sep,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    return Column(
+      mainAxisSize: widget.isLandscape ? MainAxisSize.max : MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 38,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    OsmiumHaptics.selection();
+                    widget.onBack();
+                  },
+                  child: const SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Icon(
+                        Icons.arrow_back_ios_new_rounded,
+                        size: 18,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Text(
+                l10n.networkOsdTitle,
+                style: const TextStyle(
+                  fontFamily: OsmiumTheme.fontFamily,
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        if (widget.isLandscape)
+          Expanded(child: body)
+        else
+          Flexible(child: body),
+      ],
     );
   }
 }

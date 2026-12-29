@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <numeric>
 #include <random>
 #include <string>
@@ -120,6 +121,21 @@ namespace osmium::natpunch
         if (!balanced) return {start + 270, deadline, deadline};
         return {start + 75, start + (hasAlternative ? 280 : 500), deadline};
     }
+
+    // Remember a slow, unsuccessful gateway discovery only on the very same
+    // dual-stack network. Never cache a mapping, public port or STUN result.
+    struct GatewayDiscoveryMiss
+    {
+        uint32_t local = 0;
+        uint32_t gateway = 0;
+        std::array<uint8_t, 16> address{};
+        uint64_t expires = 0;
+
+        bool Matches(uint32_t lan, uint32_t gw, const std::array<uint8_t, 16>& v6, uint64_t now) const
+        {
+            return lan && gw && now < expires && local == lan && gateway == gw && address == v6;
+        }
+    };
 
     enum class NatKind : uint8_t
     {
@@ -406,6 +422,22 @@ namespace osmium::natpunch
     
     
     
+    // For a single, already wide symmetric mapping, a further bind can only
+    // increase the span. It cannot make the mapping port-preserving if no
+    // primary observation matches the local port. Keep the probe whenever it
+    // can still change the classification or the selected IPv4 punch plan.
+    inline bool ExtraBindMayHelp(const NatInfo& info, const std::vector<StunObservation>& obs,
+                                 uint16_t localPort, bool foregroundDualStack)
+    {
+        if (!foregroundDualStack || !localPort || info.kind != NatKind::SymHard ||
+            info.multipleExits || info.remapped || info.portSpan <= 4096 || obs.size() < 3)
+            return true;
+        return std::any_of(obs.begin(), obs.end(), [&](const auto& sample)
+        {
+            return sample.mappedIp != info.publicIp || sample.mappedPort == localPort;
+        });
+    }
+
     inline uint16_t NatCandidatePort(const std::vector<StunObservation>& obs, uint16_t srflxPort,
                                      uint32_t targetIp = 0, uint16_t preferredPort = 0)
     {
@@ -901,8 +933,11 @@ namespace osmium::natpunch
     {
     public:
         PortSweep(uint16_t hintPort1 = 0, uint16_t hintPort2 = 0,
-                  const std::vector<uint16_t>& predictedPorts = {}, bool prioritizeObservedRange = false)
+                  const PunchPlan& plan = {}, NatKind peer = NatKind::Unknown, bool background = false)
         {
+            const bool predicted = plan.mode == PunchMode::BothEasySym && !plan.peerPorts.empty();
+            const bool repeat = plan.mode == PunchMode::SymToSymHard;
+            const bool nearby = peer == NatKind::SymHard && (repeat || plan.mode == PunchMode::SymToCone_ConeSide);
             constexpr uint16_t kMinPort = 1024;
             constexpr uint16_t kMaxPort = 65535;
             constexpr size_t kTotalPorts = kMaxPort - kMinPort + 1;
@@ -914,7 +949,7 @@ namespace osmium::natpunch
             const bool hasH1 = validHint(hintPort1);
             const bool hasH2 = validHint(hintPort2);
 
-            if (!hasH1 && !hasH2 && predictedPorts.empty())
+            if (!hasH1 && !hasH2 && !predicted)
             {
                 m_Ports.resize(kTotalPorts);
                 std::iota(m_Ports.begin(), m_Ports.end(), kMinPort);
@@ -925,11 +960,14 @@ namespace osmium::natpunch
 
             std::vector<uint8_t> used(kTotalPorts, 0);
             m_Ports.reserve(kTotalPorts);
-            for (uint16_t port : predictedPorts)
+            if (predicted)
             {
-                if (port < kMinPort || used[port - kMinPort]) continue;
-                used[port - kMinPort] = 1;
-                m_Ports.push_back(port);
+                for (uint16_t port : plan.peerPorts)
+                {
+                    if (port < kMinPort || used[port - kMinPort]) continue;
+                    used[port - kMinPort] = 1;
+                    m_Ports.push_back(port);
+                }
             }
             auto appendRange = [&](uint16_t lo, uint16_t hi)
             {
@@ -956,19 +994,30 @@ namespace osmium::natpunch
             if (hasH1 && hasH2)
             {
                 const int diff = std::abs(static_cast<int>(hintPort1) - static_cast<int>(hintPort2));
-                if (prioritizeObservedRange && diff <= 256)
+                if (nearby && diff <= 256)
                 {
                     const int width = (std::max)(320, diff + 128);
                     const int midpoint = (static_cast<int>(hintPort1) + static_cast<int>(hintPort2)) / 2;
                     const int start = std::clamp(midpoint - width / 2, static_cast<int>(kMinPort),
                                                  static_cast<int>(kMaxPort) - width + 1);
-                    const size_t first = m_Ports.size();
-                    appendRange(static_cast<uint16_t>(start), static_cast<uint16_t>(start + width - 1));
-                    std::vector<uint16_t> window(m_Ports.begin() + first, m_Ports.end());
-                    for (int pass = 0; pass < 2; ++pass)
+                    // Try the measured cluster before the outer range, with the
+                    // same packet budget, including across port block boundaries.
+                    const int inner = (std::max)(64, 2 * diff);
+                    if (inner < width)
                     {
-                        std::shuffle(window.begin(), window.end(), rng);
-                        m_Ports.insert(m_Ports.end(), window.begin(), window.end());
+                        const int lo = std::clamp(midpoint - inner / 2, start, start + width - inner);
+                        appendRange(static_cast<uint16_t>(lo), static_cast<uint16_t>(lo + inner - 1));
+                    }
+                    appendRange(static_cast<uint16_t>(start), static_cast<uint16_t>(start + width - 1));
+                    if (background) return; // At most 320 entries are consumed.
+                    if (repeat)
+                    {
+                        auto window = m_Ports;
+                        for (int pass = 0; pass < 2; ++pass)
+                        {
+                            std::shuffle(window.begin(), window.end(), rng);
+                            m_Ports.insert(m_Ports.end(), window.begin(), window.end());
+                        }
                     }
                 }
                 if (diff <= 256 && (hintPort1 >> 8) == (hintPort2 >> 8))
@@ -1112,13 +1161,206 @@ namespace osmium::natpunch
             : plan.sweepDelayMs;
     }
 
+    constexpr int kSweepAckGraceMs = 250;
+
+    // Ordinary IPv4 and IPv6 candidates are probed in parallel. Only postpone
+    // the extra IPv4 sockets and port sweep, and only within the existing budget.
+    inline int PunchPlanDelayMs(const PunchPlan& plan, int requestedMs, bool likelySameLan,
+                                bool publicIPv6, bool firstForegroundAttempt)
+    {
+        if (likelySameLan) return 380;
+        if (!publicIPv6) return 0;
+        constexpr int normalDelayMs = 100;
+        if (!firstForegroundAttempt || plan.mode != PunchMode::SymToSymHard ||
+            !plan.sweepPorts || plan.sprayPeerPorts)
+            return normalDelayMs;
+
+        constexpr int ipv6WindowMs = 450;
+        const int available = (std::max)(requestedMs, plan.minTimeoutMs) -
+            SweepStartMs(plan) - plan.sweepSpreadMs - kSweepAckGraceMs;
+        return std::clamp(available, normalDelayMs, ipv6WindowMs);
+    }
+
+    inline bool HasPunchPlanWork(const PunchPlan& plan, int sweepBudget)
+    {
+        // A wide symmetric NAT retry has no sweep and no predicted ports.
+        return !plan.IsDefault() && (plan.mode != PunchMode::SymToSymHard ||
+            sweepBudget > 0 || plan.sprayPeerPorts);
+    }
+
     inline int PunchTimeoutMs(const PunchPlan& plan, int requestedMs, int planDelayMs, int sweepBudget)
     {
         if (sweepBudget == 0) return (std::max)(requestedMs, plan.minTimeoutMs);
-        constexpr int ackGraceMs = 250;
         const int sweepEndMs = planDelayMs + SweepStartMs(plan) + plan.sweepSpreadMs;
-        return (std::max)({requestedMs, plan.minTimeoutMs, sweepEndMs + ackGraceMs});
+        return (std::max)({requestedMs, plan.minTimeoutMs, sweepEndMs + kSweepAckGraceMs});
     }
+
+    // A wide symmetric NAT gets no second port sweep. On a dual-stack WAN,
+    // keep listening across the usual 2.4 s retry boundary. Borrow only from
+    // the idle part of the second attempt, never from its requested timeout.
+    inline int DirectAttemptMs(const PunchPlan& plan, int requestedMs, int planDelayMs,
+                               int attempt, bool foregroundIPv6)
+    {
+        const int budget = SweepPortsForAttempt(plan, attempt);
+        const int normal = PunchTimeoutMs(plan, requestedMs, planDelayMs, budget);
+        if (!foregroundIPv6 || attempt > 2 || plan.mode != PunchMode::SymToSymHard ||
+            !plan.sweepPorts || plan.sprayPeerPorts || plan.sweepPortsPerSocketRetry != 0)
+            return normal;
+        const int borrow = std::clamp(plan.minTimeoutMs - (std::max)(requestedMs, 1800), 0, 600);
+        return attempt == 1 ? normal + borrow : normal - borrow;
+    }
+
+    // Keep the original public addresses first. A second port for the same
+    // address represents the already-bound wildcard socket, never a prediction.
+    constexpr size_t kMaxPublicIPv6Candidates = 4;
+
+    // Address6 is sockaddr_in6 supplied by the platform. The candidate has
+    // already passed the local or opt-in peer address and type checks.
+    template<class Address6, class Endpoint>
+    inline bool ReadPublicIPv6(const Endpoint& candidate, Address6& address)
+    {
+        static_assert(sizeof(candidate.addr) >= sizeof(Address6));
+        if (candidate.tier != 2 || candidate.type != "pub6" || candidate.addrLen != sizeof(Address6))
+            return false;
+        std::memcpy(&address, &candidate.addr, sizeof(address));
+        return address.sin6_port != 0;
+    }
+
+    template<class Address6, class Endpoint>
+    inline bool ContainsPublicIPv6Address(const std::vector<Endpoint>& candidates, const Address6& address)
+    {
+        return std::any_of(candidates.begin(), candidates.end(), [&](const auto& candidate)
+        {
+            Address6 existing{};
+            return ReadPublicIPv6(candidate, existing) &&
+                std::memcmp(&existing.sin6_addr, &address.sin6_addr, sizeof(address.sin6_addr)) == 0;
+        });
+    }
+
+    struct IPv6ProbeTarget
+    {
+        size_t wildcardIndex;
+        bool alternate;
+    };
+
+    // Once a normal pair has had several RTTs without any authenticated
+    // response, periodically swap its destinations for one short window.
+    // Each source still sends once per batch. A peer with only one port
+    // always uses the original path, including when talking to an older build.
+    inline bool CrossIPv6Pair(uint64_t elapsedMs, bool foreground, bool exactSource,
+                              bool received, const IPv6ProbeTarget& target, size_t primary)
+    {
+        return foreground && exactSource && !received && !target.alternate &&
+               target.wildcardIndex != primary && elapsedMs >= 150 && (elapsedMs - 150) % 300 < 100;
+    }
+
+    // Resolve pairs once, after filtering and sorting. Each primary still gets
+    // all explicit source sockets, but one wildcard probe moves to its alternate.
+    template<class Address6, class Endpoint>
+    inline std::vector<IPv6ProbeTarget> PlanIPv6Targets(const std::vector<Endpoint>& candidates, bool enabled)
+    {
+        std::vector<IPv6ProbeTarget> targets;
+        targets.reserve(candidates.size());
+        std::array<size_t, kMaxPublicIPv6Candidates> publicIndices{};
+        size_t count = 0;
+        for (size_t i = 0; i < candidates.size(); ++i)
+        {
+            targets.push_back({i, false});
+            Address6 current{};
+            if (!enabled || count == publicIndices.size() || !ReadPublicIPv6(candidates[i], current)) continue;
+            for (size_t j = 0; j < count; ++j)
+            {
+                const size_t primary = publicIndices[j];
+                Address6 first{};
+                ReadPublicIPv6(candidates[primary], first);
+                if (std::memcmp(&current.sin6_addr, &first.sin6_addr, sizeof(first.sin6_addr)) != 0) continue;
+                if (first.sin6_port != current.sin6_port && targets[primary].wildcardIndex == primary)
+                    targets[primary].wildcardIndex = i;
+                targets[i].alternate = true;
+                break;
+            }
+            publicIndices[count++] = i;
+        }
+        return targets;
+    }
+
+    template<class Address6, class Endpoint>
+    inline size_t AppendIPv6Fallbacks(std::vector<Endpoint>& candidates, bool enabled, uint16_t wildcardPort)
+    {
+        // The bridge keeps 24 entries. Leave room for its public IPv4 hint.
+        constexpr size_t maxAdvertised = 23;
+        const size_t original = candidates.size();
+        if (!enabled || !wildcardPort || original >= maxAdvertised) return 0;
+        size_t count = 0;
+        for (const auto& candidate : candidates)
+        {
+            Address6 address{};
+            if (ReadPublicIPv6(candidate, address)) ++count;
+        }
+        if (!count || count >= kMaxPublicIPv6Candidates) return 0;
+        const auto targets = PlanIPv6Targets<Address6>(candidates, true);
+        for (size_t i = 0; i < original && count < kMaxPublicIPv6Candidates && candidates.size() < maxAdvertised; ++i)
+        {
+            Address6 address{};
+            if (targets[i].alternate || targets[i].wildcardIndex != i ||
+                !ReadPublicIPv6(candidates[i], address) || address.sin6_port == wildcardPort) continue;
+            address.sin6_port = wildcardPort; // network byte order
+            auto fallback = candidates[i];
+            std::memcpy(&fallback.addr, &address, sizeof(address));
+            candidates.push_back(fallback);
+            ++count;
+        }
+        return candidates.size() - original;
+    }
+
+    struct IPv6PunchStats
+    {
+        int probes = 0;
+        int crossTx = 0;
+        int sendFailures = 0;
+        int lastError = 0;
+        int pollErrorEvents = 0;
+        int lastPollError = 0;
+        int firstTxMs = -1;
+        int firstRawRxMs = -1;
+        int txBeforeRx = 0;
+        int lastTxBeforeRxMs = -1;
+        int maxTxGapMs = 0;
+        int firstRxMs = -1;
+        int firstAckMs = -1;
+        int firstNominationMs = -1;
+
+        // Count each successful probe, but measure pacing between the first
+        // successful sends of consecutive batches, independent of socket count.
+        void Sent(uint64_t elapsedMs, bool firstInBatch)
+        {
+            const int ms = static_cast<int>(elapsedMs);
+            if (firstTxMs < 0) firstTxMs = ms;
+            if (firstRxMs >= 0) return;
+            ++txBeforeRx;
+            lastTxBeforeRxMs = ms;
+            if (!firstInBatch) return;
+            if (lastBatchTxMs >= 0)
+                maxTxGapMs = (std::max)(maxTxGapMs, ms - lastBatchTxMs);
+            lastBatchTxMs = ms;
+        }
+
+        void ReceivedRaw(uint64_t elapsedMs)
+        {
+            if (firstRawRxMs < 0) firstRawRxMs = static_cast<int>(elapsedMs);
+        }
+
+        void Received(uint64_t elapsedMs, bool ack, bool nominated)
+        {
+            const int ms = static_cast<int>(elapsedMs);
+            if (firstRxMs < 0) firstRxMs = ms;
+            if (ack && firstAckMs < 0) firstAckMs = ms;
+            if (nominated && firstNominationMs < 0) firstNominationMs = ms;
+        }
+
+    private:
+        int lastBatchTxMs = -1;
+    };
 
     constexpr uint64_t kMaxWanNominationGraceMs = 520;
 

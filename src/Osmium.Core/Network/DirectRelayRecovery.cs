@@ -45,6 +45,7 @@ internal sealed class DirectRelayRecovery : IDisposable
                     int route = NativeMethods.Osmium_GetTransportRoute(transport);
                     if (route is 1 or 4)
                     {
+                        nextRequest = 0;
                         Volatile.Read(ref _manualRequest)?.Completion.TrySetResult(route == 4);
                         while (_offers.Reader.TryRead(out _)) { }
                         continue;
@@ -59,6 +60,7 @@ internal sealed class DirectRelayRecovery : IDisposable
                     bool requested = manual != null && !manual.Deadline.IsCancellationRequested &&
                         !manual.Completion.Task.IsCompleted;
                     bool recover = automatic && (automaticEnabled?.Invoke() ?? true) && state == 2;
+                    if (!recover && !requested) nextRequest = 0;
                     if (ConnectionInfo != null || hasExistingRelay?.Invoke() == true)
                     {
                         while (_offers.Reader.TryRead(out _)) { }
@@ -67,13 +69,22 @@ internal sealed class DirectRelayRecovery : IDisposable
                     if (_offers.Reader.TryRead(out var offer) && (role == 2 || recover || requested) &&
                         !offer.Unavailable && offer.RelayToken.Length != 0 && offer.RouteId.Length != 0)
                     {
-                        bool CanOpenRelay() => NativeMethods.Osmium_GetTransportRoute(transport) is 2 or 3 &&
-                            (role == 2 || (manual != null && !manual.Deadline.IsCancellationRequested &&
-                                          !manual.Completion.Task.IsCompleted) ||
-                             (automatic && (automaticEnabled?.Invoke() ?? true) &&
-                              NativeMethods.Osmium_GetDirectRecoveryState(transport) == 2));
-                        if (!CanOpenRelay()) continue;
-                        var relay = new CloudRelayTransport(transport, "Relay", log);
+                        bool withdrawn = false;
+                        bool CanBindRelay() => !token.IsCancellationRequested &&
+                            NativeMethods.Osmium_GetTransportRoute(transport) is 2 or 3 &&
+                            NativeMethods.Osmium_GetDirectRecoveryState(transport) != 0;
+                        bool StillNeeded()
+                        {
+                            if (withdrawn) return false;
+                            if (role == 2 || (manual != null && !manual.Deadline.IsCancellationRequested &&
+                                              !manual.Completion.Task.IsCompleted)) return true;
+                            if (automatic && (automaticEnabled?.Invoke() ?? true) &&
+                                NativeMethods.Osmium_GetTransportRoute(transport) == route &&
+                                NativeMethods.Osmium_GetDirectRecoveryState(transport) == 2) return true;
+                            withdrawn = true;
+                            return false;
+                        }
+                        var relay = new CloudRelayTransport(transport, "Relay", log) { RecoveryRequired = StillNeeded };
                         bool connected = false;
                         try
                         {
@@ -82,7 +93,7 @@ internal sealed class DirectRelayRecovery : IDisposable
                                 : null;
                             connected = await relay.ConnectAndBindAsync(sessionToken, role, timeout,
                                 manualLifetime?.Token ?? token,
-                                signaling, offer, canOpen: CanOpenRelay);
+                                signaling, offer, canOpen: CanBindRelay);
                             if (connected)
                             {
                                 Interlocked.Exchange(ref _relay, relay)?.Dispose();
@@ -95,6 +106,8 @@ internal sealed class DirectRelayRecovery : IDisposable
                         {
                             if (!connected) relay.Dispose();
                         }
+                        if (withdrawn) nextRequest = 0;
+                        continue;
                     }
                     else if (offer?.Unavailable == true && manual != null && !recover)
                     {

@@ -47,18 +47,58 @@ class MainlandP2pMonitor {
     final clock = Stopwatch()..start();
     var retryAt = 0;
     var pending = false;
-    return Timer.periodic(const Duration(milliseconds: 100), (timer) {
-      if (pending || clock.elapsedMilliseconds < retryAt || !active()) return;
+    P2pFailure? currentFailure() {
+      if (!active()) return null;
       final code = _failure(transport);
-      if (code <= 0 || code > P2pFailure.values.length) return;
+      return code > 0 && code <= P2pFailure.values.length ? P2pFailure.values[code - 1] : null;
+    }
+
+    return Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      if (pending) return;
+      final reason = currentFailure();
+      if (reason == null) {
+        retryAt = 0;
+        return;
+      }
+      if (clock.elapsedMilliseconds < retryAt) return;
       pending = true;
-      bool stillNeeded() => timer.isActive && active() && _failure(transport) == code;
+      bool stillNeeded() => timer.isActive && currentFailure() != null;
       unawaited(
-        recover(P2pFailure.values[code - 1], stillNeeded).whenComplete(() {
+        recover(reason, stillNeeded).whenComplete(() {
           pending = false;
           retryAt = stillNeeded() ? clock.elapsedMilliseconds + 4000 : 0;
         }),
       );
     });
+  }
+}
+
+final class P2pRelayAdmission {
+  P2pRelayAdmission(this._stillNeeded, this._cancel);
+
+  final bool Function() _stillNeeded;
+  final void Function() _cancel;
+  Timer? _watch;
+
+  bool _check() {
+    if (_stillNeeded()) return true;
+    _cancel();
+    return false;
+  }
+
+  bool watch() {
+    if (!_check()) return false;
+    _watch ??= Timer.periodic(const Duration(milliseconds: 100), (_) => _check());
+    return true;
+  }
+
+  bool beginVerification() {
+    stop();
+    return _check();
+  }
+
+  void stop() {
+    _watch?.cancel();
+    _watch = null;
   }
 }

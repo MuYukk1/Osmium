@@ -4,6 +4,7 @@
 #include <pty.h>
 #endif
 
+#include "../osmium-engine/include/LocalConsent.h"
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
@@ -47,24 +48,32 @@ void StopTerminal(Terminal* terminal) {
 }
 }
 
-extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenTerminal() {
+extern "C" __attribute__((visibility("default"))) void OsmiumPosix_LocalConsent(int32_t begin) {
+    if (begin) osmium::LocalConsent::Enter();
+    else osmium::LocalConsent::Leave();
+}
+
+static void* OpenTerminal(bool git) {
     if (getuid() == 0 || getuid() != geteuid() || getgid() != getegid()) return nullptr;
     auto* terminal = new (std::nothrow) Terminal();
     if (!terminal) return nullptr;
 
-    const char* shell = std::getenv("SHELL");
+    const char* shell = git ? "/bin/bash" : std::getenv("SHELL");
     if (!shell || shell[0] != '/') shell = "/bin/sh";
     const char* directory = std::getenv("HOME");
     char interactive[] = "-i";
     char fallback[] = "/bin/sh";
     char term[] = "TERM=xterm-256color";
+    char gitPath[] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin";
     char* args[]{const_cast<char*>(shell), interactive, nullptr};
     char* fallbackArgs[]{fallback, interactive, nullptr};
     std::vector<char*> environment;
     try {
         for (char** entry = environ; entry && *entry; ++entry) {
+            if (git && std::strncmp(*entry, "PATH=", 5) == 0) continue;
             if (std::strncmp(*entry, "TERM=", 5) != 0) environment.push_back(*entry);
         }
+        if (git) environment.push_back(gitPath);
         environment.push_back(term);
         environment.push_back(nullptr);
     } catch (...) {
@@ -87,7 +96,7 @@ extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenTerminal
                 ? std::min(descriptorLimit, static_cast<long>(std::numeric_limits<int>::max())) : 65536L;
             for (int fd = 3; fd < limit; ++fd) close(fd);
         }
-        if (directory && *directory) chdir(directory);
+        if ((!directory || !*directory || chdir(directory) != 0) && chdir("/") != 0) _exit(126);
         execve(shell, args, environment.data());
         execve(fallback, fallbackArgs, environment.data());
         _exit(127);
@@ -102,6 +111,19 @@ extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenTerminal
         return nullptr;
     }
     return terminal;
+}
+
+extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenTerminal() {
+    return OpenTerminal(false);
+}
+
+extern "C" __attribute__((visibility("default"))) int32_t OsmiumPosix_GitAvailable() {
+    return access("/bin/bash", X_OK) == 0 && (access("/usr/bin/git", X_OK) == 0 ||
+        access("/opt/homebrew/bin/git", X_OK) == 0 || access("/usr/local/bin/git", X_OK) == 0);
+}
+
+extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenGitTerminal() {
+    return OsmiumPosix_GitAvailable() ? OpenTerminal(true) : nullptr;
 }
 
 extern "C" __attribute__((visibility("default"))) int32_t OsmiumPosix_ReadTerminal(void* opaque, uint8_t* data, int32_t capacity) {

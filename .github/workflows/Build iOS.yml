@@ -7,6 +7,10 @@ on:
         description: Use an Intel Mac to build the IPA (uncheck for Apple silicon)
         type: boolean
         default: true
+      use_macos_26:
+        description: Use the macOS 26 Apple silicon runner instead of macOS 15
+        type: boolean
+        default: false
       upload_appstore:
         description: Upload signed App Store IPA to App Store Connect
         type: boolean
@@ -17,7 +21,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: ${{ inputs.use_intel_runner && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ inputs.use_macos_26 && 'macos-26' || inputs.use_intel_runner && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -40,11 +44,30 @@ jobs:
           cmake --version
           pod --version
 
+      - name: Prepare the Rust target for iOS devices
+        run: |
+          set -euo pipefail
+          toolchain=1.94.1
+          rustup toolchain install "$toolchain" --profile minimal --target aarch64-apple-ios --no-self-update
+          rustup default "$toolchain"
+          compiler=$(rustup which rustc)
+          libdir=$("$compiler" --target aarch64-apple-ios --print target-libdir)
+          test -d "$libdir"
+          ls "$libdir"/libcore-*.rlib >/dev/null
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+          echo "RUSTC=$compiler" >> "$GITHUB_ENV"
+          dirname "$compiler" >> "$GITHUB_PATH"
+
       - name: Build unsigned iOS app
         run: |
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
-          flutter build ios --release --no-codesign --no-pub
+          log="$RUNNER_TEMP/osmium-ios-build.log"
+          if ! flutter build ios --release --no-codesign --no-pub --verbose >"$log" 2>&1; then
+            grep -E 'PhaseScriptExecution |CompileC |CompileSwift |CompileAssetCatalog ' "$log" | tail -n 5 || true
+            grep -E -A 5 'error(\[[A-Z0-9]+\])?:|fatal error|Error \(Xcode\)|CMake Error|Unsupported architecture|Command .* failed|Caused by:|failed to run|not found|Missing Rust standard library|Traceback ' "$log" | tail -n 110 || true
+            exit 1
+          fi
 
       - name: Verify native engine exports
         run: |
@@ -100,6 +123,26 @@ jobs:
           profile_tmp="$RUNNER_TEMP/ios.mobileprovision"
           printf '%s' "$IOS_PROVISIONING_PROFILE" | base64 --decode > "$profile_tmp"
           security cms -D -i "$profile_tmp" -o "$RUNNER_TEMP/ios_profile.plist"
+          python3 - "$RUNNER_TEMP/ios_profile.plist" <<'PY'
+          import plistlib
+          import sys
+          from pathlib import Path
+
+          entitlements = Path("ios/Runner/Runner.entitlements")
+          app = Path("ios/Runner/Info.plist")
+          allowed = plistlib.loads(Path(sys.argv[1]).read_bytes())["Entitlements"]
+          requested = plistlib.loads(entitlements.read_bytes())
+          sign_in = "com.apple.developer.applesignin"
+          if "Default" not in allowed.get(sign_in, []):
+              sys.exit("The iOS profile must enable Sign in with Apple")
+          if not allowed.get("com.apple.developer.networking.multicast"):
+              requested.pop("com.apple.developer.networking.multicast", None)
+              print("::warning::The iOS profile does not grant multicast discovery")
+          entitlements.write_bytes(plistlib.dumps(requested))
+          info = plistlib.loads(app.read_bytes())
+          info["OsmiumAppleSignIn"] = True
+          app.write_bytes(plistlib.dumps(info))
+          PY
 
           profile_uuid=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/ios_profile.plist")
           profile_name=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/ios_profile.plist")
@@ -168,6 +211,7 @@ jobs:
               if cfg.get("name") == "Release":
                   bs = cfg.setdefault("buildSettings", {})
                   bs["CODE_SIGN_STYLE"] = "Manual"
+                  bs["PRODUCT_BUNDLE_IDENTIFIER"] = os.environ["IOS_BUNDLE_ID"]
                   bs["DEVELOPMENT_TEAM"] = team_id
                   bs["CODE_SIGN_IDENTITY"] = identity
                   bs["CODE_SIGN_IDENTITY[sdk=iphoneos*]"] = identity

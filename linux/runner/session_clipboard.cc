@@ -657,7 +657,7 @@ bool HandleSessionClipboard(GtkWindow* window, FlMethodCall* call) {
     g_signal_connect_object(window, "notify::is-active", G_CALLBACK(+[](
         GtkWindow*, GParamSpec*, GtkClipboard* board) {
       ++StateFor(board)->revision;
-    }), G_OBJECT(board), G_CONNECT_DEFAULT);
+    }), G_OBJECT(board), GConnectFlags{});
     g_object_set_data(G_OBJECT(window), focusSignal, GINT_TO_POINTER(1));
   }
   // Let pending GDK owner-change events run before comparing revisions.

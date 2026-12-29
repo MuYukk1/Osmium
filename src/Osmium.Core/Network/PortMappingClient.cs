@@ -303,7 +303,8 @@ internal static class PortMappingWire
     internal enum Command : byte
     {
         Allow = 1, Allowed, Stop, Open, Opened, Data, End, Reset, AllowShell,
-        OpenTerminal, TerminalOpened, TerminalInput, TerminalOutput, TerminalResize, TerminalClosed
+        OpenTerminal, TerminalOpened, TerminalInput, TerminalOutput, TerminalResize, TerminalClosed,
+        TerminalList, TerminalListResult, AcquireTerminal, TerminalAcquired, DetachTerminal, TerminateTerminal, TerminalTerminated, AdminRequest, AdminResult
     }
 
     internal static Task<bool> SendAsync(AuxTransferChannel channel, Command command, uint id,

@@ -21,6 +21,7 @@
         <CetCompat Condition="'$(RuntimeIdentifier)' == 'win-x64'">false</CetCompat>
         <SelfContained>true</SelfContained>
         <UseWinUI>true</UseWinUI>
+        <OsmiumWinUISdk>2.7.0</OsmiumWinUISdk>
         <WindowsPackageType>None</WindowsPackageType>
         <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
         <EnableMsixTooling>true</EnableMsixTooling>
@@ -46,7 +47,7 @@
           <PrivateAssets>all</PrivateAssets>
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
+        <PackageReference Include="Microsoft.WindowsAppSDK" Version="$(OsmiumWinUISdk)" />
         <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.29648.1000-preview" />
         <PackageReference Include="SSH.NET" Version="2026.0.0" />
     </ItemGroup>
@@ -84,6 +85,8 @@
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
             <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
         </Content>
+        <Content Include="..\..\assets\icons\aliyun.png" Link="Assets\icons\aliyun.png"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\..\assets\icons\google.svg">
             <Link>Assets\icons\google.svg</Link>
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
@@ -170,6 +173,23 @@
         </ItemGroup>
     </Target>
 
+    <Target Name="ResolveWindowsAppRuntimeInsights" BeforeTargets="AssignTargetPaths"
+            Condition="'$(WindowsAppSDKSelfContained)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <PropertyGroup>
+            <_RuntimeInsightsFile>Microsoft.WindowsAppRuntime.Insights.Resource.dll</_RuntimeInsightsFile>
+            <_RuntimeMsix>$(PkgMicrosoft_WindowsAppSDK_Runtime)\tools\MSIX\$(RuntimeIdentifier.Replace('win-', 'win10-'))\Microsoft.WindowsAppRuntime.2.msix</_RuntimeMsix>
+            <_RuntimeInsightsDir>$(IntermediateOutputPath)app-runtime\</_RuntimeInsightsDir>
+        </PropertyGroup>
+        <Error Condition="!Exists('$(_RuntimeMsix)')" Text="Windows App SDK runtime package missing for $(RuntimeIdentifier): $(_RuntimeMsix)" />
+        <Delete Files="$(_RuntimeInsightsDir)$(_RuntimeInsightsFile)" />
+        <Unzip SourceFiles="$(_RuntimeMsix)" DestinationFolder="$(_RuntimeInsightsDir)" Include="$(_RuntimeInsightsFile)" />
+        <Error Condition="!Exists('$(_RuntimeInsightsDir)$(_RuntimeInsightsFile)')" Text="$(_RuntimeInsightsFile) is missing from $(_RuntimeMsix)" />
+        <ItemGroup>
+            <None Include="$(_RuntimeInsightsDir)$(_RuntimeInsightsFile)" Link="$(_RuntimeInsightsFile)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+            <FileWrites Include="$(_RuntimeInsightsDir)$(_RuntimeInsightsFile)" />
+        </ItemGroup>
+    </Target>
+
     <Target Name="ResolveNativeRuntimeFiles" BeforeTargets="AssignTargetPaths">
         <PropertyGroup>
             <OsmiumNativePlatform Condition="'$(Platform)' == 'ARM64' or '$(RuntimeIdentifier)' == 'win-arm64'">ARM64</OsmiumNativePlatform>
@@ -242,4 +262,5 @@
 
         <Message Text="清理完成" Importance="high" />
     </Target>
+    <Import Project="..\..\scripts\winui\GraphicsRuntime.targets" />
 </Project>

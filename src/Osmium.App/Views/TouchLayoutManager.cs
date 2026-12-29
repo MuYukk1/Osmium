@@ -19,7 +19,7 @@ internal sealed partial class TouchLayoutManager : IDisposable
     private readonly string _userId;
     private readonly ContentControl _body = new();
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.WrapWholeWords };
-    private readonly ProgressBar _progress = new() { IsIndeterminate = true, Visibility = Visibility.Collapsed };
+    private readonly ProgressBar _progress = new() { Visibility = Visibility.Collapsed };
     private readonly TextBox _search = new() { MaxLength = 80, MinWidth = 185 };
     private readonly TextBox _gameSearch = new() { MaxLength = 80, MinWidth = 175 };
     private readonly ComboBox _modes = new();
@@ -122,6 +122,7 @@ internal sealed partial class TouchLayoutManager : IDisposable
     {
         if (_busy || !Current) return;
         _busy = true;
+        _progress.IsIndeterminate = true;
         _progress.Visibility = Visibility.Visible;
         _status.Text = "";
         _modes.IsEnabled = false;
@@ -134,6 +135,7 @@ internal sealed partial class TouchLayoutManager : IDisposable
             {
                 Content.IsHitTestVisible = true;
                 _modes.IsEnabled = true;
+                _progress.IsIndeterminate = false;
                 _progress.Visibility = Visibility.Collapsed;
                 if (!Current)
                 {

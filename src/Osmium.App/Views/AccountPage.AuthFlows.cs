@@ -14,9 +14,6 @@ using Windows.Graphics.Imaging;
 using Windows.Storage;
 using Windows.Storage.Streams;
 using Windows.System;
-using Windows.Win32;
-using Windows.Win32.Foundation;
-using Windows.Win32.UI.Controls.Dialogs;
 
 namespace Osmium.App.Views;
 
@@ -1019,9 +1016,24 @@ public sealed partial class AccountPage : Page
 
     private async void BtnChangeAvatar_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy || App.Engine.Coordinator.IsHostStreaming) return;
-        string? filePath = PickImageFileWin32();
-        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+        if (_isBusy || App.Engine.Coordinator.IsHostStreaming || App.MainWindowInstance is not { } window) return;
+        string? filePath;
+        SetBusy(true);
+        try
+        {
+            filePath = await ImageFilePicker.PickAsync(window, ImageFilePicker.Avatar);
+        }
+        catch (Exception ex)
+        {
+            App.Engine.Logging.Warn($"Avatar picker failed ({ex.GetType().Name})");
+            if (IsLoaded) ShowStatus(InfoBarSeverity.Error, LocalizationService.GetString("Acc_ErrInvalidAvatar"));
+            return;
+        }
+        finally
+        {
+            SetBusy(false);
+        }
+        if (string.IsNullOrWhiteSpace(filePath) || !IsLoaded || App.Engine.Coordinator.IsHostStreaming) return;
 
         var cropResult = await AvatarCropDialogHelper.ShowAsync(
             XamlRoot,
@@ -1066,38 +1078,6 @@ public sealed partial class AccountPage : Page
         finally
         {
             SetBusy(false);
-        }
-    }
-
-    private static unsafe string? PickImageFileWin32()
-    {
-        IntPtr hwnd = App.MainWindowInstance != null
-            ? WinRT.Interop.WindowNative.GetWindowHandle(App.MainWindowInstance)
-            : IntPtr.Zero;
-
-        const string filter = "Images\0*.png;*.jpg;*.jpeg;*.webp;*.bmp\0\0";
-        Span<char> file = stackalloc char[520];
-        file.Clear();
-        fixed (char* filterPointer = filter)
-        fixed (char* filePointer = file)
-        {
-            var dialog = new OPENFILENAMEW
-            {
-                lStructSize = (uint)sizeof(OPENFILENAMEW),
-                hwndOwner = (HWND)hwnd,
-                lpstrFilter = new PCWSTR(filterPointer),
-                lpstrFile = new PWSTR(filePointer),
-                nMaxFile = (uint)file.Length,
-                Flags = OPEN_FILENAME_FLAGS.OFN_EXPLORER | OPEN_FILENAME_FLAGS.OFN_FILEMUSTEXIST |
-                        OPEN_FILENAME_FLAGS.OFN_PATHMUSTEXIST | OPEN_FILENAME_FLAGS.OFN_NOCHANGEDIR
-            };
-            if (!PInvoke.GetOpenFileNameW(&dialog))
-            {
-                return null;
-            }
-
-            int end = file.IndexOf('\0');
-            return new string(end >= 0 ? file[..end] : file);
         }
     }
 

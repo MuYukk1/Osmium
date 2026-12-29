@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:osmium_network/apple_authorization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:osmium_message_center/osmium_message_center.dart';
@@ -13,6 +14,7 @@ import '../../core/strings.dart';
 import '../theme/osmium_typography.dart';
 import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
+import '../../services/account/account_service.dart';
 import '../../state/app_controller.dart';
 import '../session/captcha_webview_page.dart';
 import '../shell/shell_scope.dart';
@@ -23,6 +25,7 @@ import '../widgets/osmium_page.dart';
 import 'account_widgets.dart';
 import 'auth/account_auth_view.dart';
 import 'avatar_crop_sheet.dart';
+import 'security_key_dialogs.dart';
 import 'touch_layout_manager_sheet.dart';
 
 String get _pageTitle => appStrings.accountSecurity;
@@ -497,7 +500,16 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     final service = app.accountService;
     var completed = false;
     try {
-      if (!await bridge.openExternalUrl(data.authorizeUrl)) {
+      if (data.usesNativeApple) {
+        final result = await service.authorizeNativeApple(
+          data,
+          stillActive: () => mounted && service.isLoggedIn,
+        );
+        if (!mounted || result == AppleAuthorizationResult.cancelled) return;
+        if (result != AppleAuthorizationResult.submitted) {
+          throw FormatException(appStrings.linkingIncomplete);
+        }
+      } else if (!await bridge.openExternalUrl(data.authorizeUrl)) {
         throw FormatException(appStrings.couldNotOpenBrowser);
       }
       final deadline = DateTime.now().add(
@@ -586,6 +598,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     while (mounted) {
       final result = await service.fetchLoginKeys();
       if (!await _verify(app, result) || !mounted) return;
+      LoginKeyItemDto? editing;
       final action = await showMacosSheet<String>(
         context: context,
         builder: (ctx) => OsmiumSheet(
@@ -612,18 +625,53 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                 SettingsRow(
                   title: key.name,
                   caption: key.keyPrefix,
-                  trailing: OsmiumButton(
-                    controlSize: ControlSize.regular,
-                    secondary: true,
-                    onPressed: () => Navigator.of(ctx).pop(key.id),
-                    child: OsmiumText(appStrings.revoke),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (key.keyPrefix == 'Passkey' && service.supportsDeviceKeys) ...[
+                        OsmiumButton(
+                          controlSize: ControlSize.regular,
+                          secondary: true,
+                          onPressed: () {
+                            editing = key;
+                            Navigator.of(ctx).pop(key.id);
+                          },
+                          child: OsmiumText(appStrings.rename),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      OsmiumButton(
+                        controlSize: ControlSize.regular,
+                        secondary: true,
+                        onPressed: () => Navigator.of(ctx).pop(key.id),
+                        child: OsmiumText(appStrings.revoke),
+                      ),
+                    ],
                   ),
                 ),
             ],
           ),
         ),
       );
-      if (action == null || !mounted) return;
+      if (action == null || !mounted || service.session?.userId != account.userId) return;
+      final item = editing;
+      if (item != null) {
+        final nextName = await showOsmiumTextInput(
+          context,
+          title: appStrings.rename,
+          initial: item.name,
+          placeholder: appStrings.hardwareKeyLabel,
+          maxLength: 40,
+          validate: (value) => value.trim().isEmpty || value.trim().length > 40
+              ? appStrings.hardwareKeyNameLimit
+              : null,
+        );
+        if (!mounted || service.session?.userId != account.userId) return;
+        if (nextName != null && nextName.trim() != item.name) {
+          await service.renameHardwareKey(item.id, nextName);
+        }
+        continue;
+      }
       if (action.isNotEmpty) {
         if (await showOsmiumConfirm(
           context,
@@ -932,6 +980,26 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               ),
             ]),
           ),
+          if (app.accountService.supportsDeviceKeys) ...[
+            AccountRow(
+              indent: true,
+              title: context.l10n.hardwareKeyTitle,
+              trailing: _button(
+                context.l10n.hardwareKeyCreate,
+                when(!host && !locked && account.hasPassword,
+                    () => _run(() => createDesktopKey(context, app.accountService, app.identity))),
+              ),
+            ),
+            if (account.twoFaEnabled)
+              AccountRow(
+                indent: true,
+                title: context.l10n.factorPhoneTitle,
+                trailing: _button(
+                  context.l10n.factorPhoneManage,
+                  when(!host && !locked, () => _run(() => manageDesktopPhone(context, app.accountService))),
+                ),
+              ),
+          ],
           AccountRow(
             indent: true,
             title: context.l10n.loginKey,
@@ -1031,6 +1099,9 @@ class _AccountPageState extends ConsumerState<AccountPage> {
         else
           for (final (id, label) in [
             ('google', 'Google'),
+            ('github', 'GitHub'),
+            ('microsoft', 'Microsoft'),
+            ('apple', 'Apple'),
             ('qq', 'QQ'),
             ('wechat', context.l10n.wechatLabel),
           ])
@@ -1280,8 +1351,11 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     final tag = switch (r['event_type']) {
       'qr_login' => context.l10n.qr,
       'qr_login_external' => context.l10n.externalQr,
-      'oauth_google' => ' · Google',
-      'oauth_qq' => ' · QQ',
+      'oauth_google' => ' - Google',
+      'oauth_github' => ' - GitHub',
+      'oauth_microsoft' => ' - Microsoft',
+      'oauth_apple' => ' - Apple',
+      'oauth_qq' => ' - QQ',
       'oauth_wechat' => context.l10n.wechat,
       _ => '',
     };

@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private TaskbarFlashHelper? _taskbarFlasher;
     private bool _forceExit;
     private bool _isHiddenInTray;
+    internal bool PresentationPaused { get; private set; }
     private bool _isRemoteWindowLocked;
     private bool _remoteLockDisconnecting;
     private HostSessionActiveInfo? _remoteLockSessionInfo;
@@ -89,6 +90,7 @@ public sealed partial class MainWindow : Window
         App.Engine.Coordinator.ConfirmDriverActionAsync = ConfirmDriverActionOnUiAsync;
         App.Engine.Coordinator.ConfirmPortMappingAsync = ConfirmPortMappingOnUiAsync;
         App.Engine.Coordinator.ConfirmShellAsync = ConfirmShellOnUiAsync;
+        App.Engine.Coordinator.RequestAdminTerminalAsync = RequestAdminTerminalOnUiAsync;
         App.Engine.Coordinator.HostSessionStarted += info =>
             DispatcherQueue.TryEnqueue(() => OnHostSessionStarted(info));
         App.Engine.Coordinator.HostSessionEnded += _ => DispatcherQueue.TryEnqueue(OnHostSessionEnded);
@@ -112,6 +114,8 @@ public sealed partial class MainWindow : Window
         });
         Closed += (_, _) =>
         {
+            if (_appWindow != null) _appWindow.Changed -= MainWindow_AppWindowChanged;
+            SetPresentationPaused(true);
             ReleaseBackground();
             (LaunchSplashHost.Child as LaunchSplashControl)?.Dismiss();
             StopSidebarTransition();
@@ -189,6 +193,12 @@ public sealed partial class MainWindow : Window
         AppNameText.Text = Title = LocalizationService.GetString("App_Name");
         NavHeaderThisDevice.Content = LocalizationService.GetString("Nav_SectionThisDevice");
         NavHeaderRemote.Content = LocalizationService.GetString("Nav_SectionRemoteAssist");
+        NavFeedbackText.Text = LocalizationService.GetString("Feedback_Title");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NavFeedbackItem, NavFeedbackText.Text);
+        ToolTipService.SetToolTip(NavFeedbackItem, NavFeedbackText.Text);
+        NavSuggestionText.Text = LocalizationService.GetString("Feedback_Suggest");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(NavSuggestionItem, NavSuggestionText.Text);
+        ToolTipService.SetToolTip(NavSuggestionItem, NavSuggestionText.Text);
         NavMessageCenterText.Text = LocalizationService.GetString("MessageCenter_Title");
         UpdateMessageCenterBadge();
 
@@ -784,6 +794,30 @@ public sealed partial class MainWindow : Window
         _trayIcon?.SetVisible(show, BuildTrayTooltip());
     }
 
+    private void SetPresentationPaused(bool paused)
+    {
+        if (PresentationPaused == paused) return;
+        PresentationPaused = paused;
+        if (paused)
+        {
+            StopSidebarTransition();
+            _backgroundTransition?.Stop();
+            _backgroundTransition = null;
+            ShellBackgroundPrevious.Source = null;
+            ShellBackgroundImage.Source = null;
+        }
+        else if (LaunchSplashHost.Child == null && _background != null)
+        {
+            ShellBackgroundImage.Source = _background.Bitmap;
+            ShellBackgroundImage.Opacity = BackgroundOpacity();
+        }
+
+        if (ContentFrame.Content is AccountPage account) account.SetPresentationPaused(paused);
+        if (ContentFrame.Content is RemoteHomePage home) home.SetPresentationPaused(paused);
+        if (ContentFrame.Content is PeerDevicePage peer) peer.SetPresentationPaused(paused);
+        if (paused) WallpaperHelper.ReleaseCachedImages();
+    }
+
     public void HideToTray()
     {
         if (_forceExit || _isRemoteWindowLocked || _appWindow == null) return;
@@ -791,6 +825,7 @@ public sealed partial class MainWindow : Window
         _isHiddenInTray = true;
         EnsureTrayIcon();
         _trayIcon?.SetVisible(true, BuildTrayTooltip());
+        SetPresentationPaused(true);
         _appWindow.Hide();
     }
 
@@ -802,8 +837,9 @@ public sealed partial class MainWindow : Window
             op.Restore();
         }
 
-        _appWindow.Show();
         _isHiddenInTray = false;
+        SetPresentationPaused(false);
+        _appWindow.Show();
         BringWindowToForeground();
         SyncTrayIconVisibility();
         DispatcherQueue.TryEnqueue(() => PopupCornerHelper.AttachToTree(ContentFrame));

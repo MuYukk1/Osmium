@@ -8,6 +8,7 @@ import 'package:macos_glass/macos_glass.dart'
     show GlassMenuItem, GlassSpinner, showGlassMenu;
 import 'package:macos_ui/macos_ui.dart';
 
+import 'steam_controls.dart';
 import '../../core/strings.dart';
 import '../theme/osmium_typography.dart';
 import '../../core/constants/osmium_constants.dart';
@@ -168,6 +169,11 @@ class _QuickLaunchPageState extends ConsumerState<QuickLaunchPage> {
     final peer = app.findAccountDevice(entry.deviceId);
     setState(() => _launching = true);
     try {
+      if (steamId(entry.exePath) != null) {
+        final selected = await chooseSteamAction(context, app, entry);
+        if (!mounted || selected == null) return;
+        entry = selected;
+      }
       await ShellScope.of(context).openSession(
         SessionConnectRequest(
           targetDeviceId: entry.deviceId,
@@ -671,6 +677,7 @@ class _AddWizardState extends State<_AddWizard> {
   String? _error;
   String _host = '';
   String _hostName = '';
+  bool _windows = false;
   String _parent = '';
   List<_BrowseItem> _items = const [];
   bool _candidates = false;
@@ -747,6 +754,7 @@ class _AddWizardState extends State<_AddWizard> {
     setState(() {
       _host = DeviceIdentity.normalizeDeviceId(host.deviceId);
       _hostName = host.displayName;
+      _windows = host.osVersion.toLowerCase().contains('windows');
       _parent = '';
       _items = const [];
       _candidates = false;
@@ -955,6 +963,28 @@ class _AddWizardState extends State<_AddWizard> {
     );
   }
 
+  Future<void> _steam() async {
+    final client = steamControls(context, widget.app);
+    final game = await openSteamLibrary(
+      context,
+      client,
+      (id: _host, name: _hostName),
+      addedSteamIds(widget.app, _host),
+    );
+    if (!mounted || game == null || !client.active) return;
+    setState(() {
+      _error = null;
+      _selection = QuickLaunchValidateResult(
+        ok: true,
+        resolvedExePath: game.shortcut,
+        suggestedName: game.name,
+        iconData: game.icon,
+      );
+      _name.text = game.name.characters.take(_nameLimit).toString();
+      _step = 2;
+    });
+  }
+
   Widget _selectPathStep(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
@@ -971,6 +1001,14 @@ class _AddWizardState extends State<_AddWizard> {
                   style: _text(context, 13, weight: FontWeight.w600),
                 ),
               ),
+              if (_windows) ...[
+                OsmiumButton(
+                  secondary: true,
+                  onPressed: _steam,
+                  child: OsmiumText(context.l10n.steamLibrary),
+                ),
+                const SizedBox(width: 6),
+              ],
               OsmiumButton(
                 secondary: true,
                 onPressed: _busy ? null : () => _browse(''),

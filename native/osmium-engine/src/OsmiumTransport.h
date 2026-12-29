@@ -44,7 +44,7 @@ namespace osmium
     class OsmiumTransport
     {
     public:
-        explicit OsmiumTransport(bool enableIPv6Direct = false);
+        explicit OsmiumTransport(bool enableIPv6Direct = false, bool bypassLocalProxy = false);
         ~OsmiumTransport();
 
         OsmiumTransport(const OsmiumTransport&) = delete;
@@ -96,7 +96,7 @@ namespace osmium
 
 
         void ConfigureP2pUpgrade(
-            bool enabled,
+            int32_t mode,
             const char* stunHost,
             uint16_t stunPort,
             int32_t initialDelayMs = 38000,
@@ -117,6 +117,7 @@ namespace osmium
             std::vector<uint8_t>& outPlaintext,
             int timeoutMs, OsmiumTransport* handoff = nullptr);
 
+        void CancelDirectProbe() { m_ProbeCancelled.store(true, std::memory_order_release); }
         void Close();
 
         bool IsConnected() const
@@ -152,9 +153,9 @@ namespace osmium
             m_LastRttMs.store(rttMs, std::memory_order_relaxed);
             m_RttSampleSeq.fetch_add(1, std::memory_order_release);
         }
-        bool RecordPongRtt(uint64_t sentAtUs, uint64_t receivedAtUs, uint8_t flags = 0, uint16_t progress = 0);
+        bool RecordPongRtt(uint64_t sentAtUs, uint64_t receivedAtUs, uint8_t flags, uint16_t progress);
         void ConfigureMainlandP2p(int hint) { m_P2pQuality.Configure(hint); }
-        void RecordVideoPing(uint64_t sentUs, uint64_t videoMs);
+        void RecordVideoPing(uint64_t sentUs, uint32_t completedFrames);
         relaypath::P2pFailure MainlandP2pFailure() const;
 
         uint32_t GetLastRttMs() const { return m_LastRttMs.load(std::memory_order_relaxed); }
@@ -208,6 +209,7 @@ namespace osmium
         bool VerifyProbeDirectEncrypted(OsmiumTransport& probe, bool separateKey);
         bool ConfirmProbeOnRelay(uint16_t round, const uint8_t token[16]);
         bool WaitForAlternateDirect(OsmiumTransport& probe, int32_t fromRoute);
+        bool FinishUpgrade(OsmiumTransport& probe, int32_t fromRoute, uint16_t round, bool confirmOnCandidate);
         bool UsesPersistentRoutes() const;
         bool CanStartProbe(bool fromRelay) const
         {
@@ -242,7 +244,8 @@ namespace osmium
         bool DecryptFrame(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay);
         bool UnframePlaintext(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay);
         bool RecordReceivedSequence(uint64_t seq, bool viaRelay);
-        void SwitchMediaPath(int32_t route, bool resetPacketTotals = false);
+        void SwitchMediaPath(int32_t route, bool resetPacketTotals = false,
+                             relaypath::FirstDirectPacket* first = nullptr);
         void RefreshSessionKeyForRole();
         bool SendRawEncrypted(proto::AppPacketType pktType, const void* payload, size_t payloadLen,
                               bool forceRelay = false);
@@ -258,9 +261,14 @@ namespace osmium
         uint16_t m_LocalPort4 = 0;
         uint16_t m_LocalPort6 = 0;
         const bool m_EnableIPv6Direct;
+        bool m_BypassLocalProxy;
+        // Owned by the discovery/punch worker until it publishes the winning socket.
+        uint32_t m_ProbeInterface = 0;
+        bool m_ProbeInterfaceApplied = false;
         bool m_LanOnly = false;
         std::atomic<uint16_t> m_ActiveLocalPort{0};
         bool m_HasPublicV6 = false;
+        std::vector<in6_addr> m_AdvertisedV6;
         sockaddr_in m_StunKeepaliveAddr{};
         bool m_HasStunKeepaliveAddr = false;
         int32_t m_PunchAttemptCount = 0;
@@ -310,6 +318,7 @@ namespace osmium
         std::mutex m_SendMutex;
         std::mutex m_SocketSendMutex;
         std::mutex m_RecvCryptoMutex;
+        relaypath::FirstDirectPacket m_FirstDirect;
 
         std::atomic<uint64_t> m_SendSequence{1};
         uint8_t m_NoncePrefix[4]{};
@@ -333,6 +342,7 @@ namespace osmium
         std::atomic<uint32_t> m_RecentLossX100{0};
         std::atomic<uint64_t> m_RecentReceivedSamples{0};
         std::atomic<uint64_t> m_RecentLossSampleMs{0};
+        std::atomic<uint64_t> m_LastPacketLossMs{0};
         std::atomic<uint64_t> m_RecvPacketCount{0};
         std::atomic<uint64_t> m_LostPacketCount{0};
         std::atomic<uint64_t> m_UdpTxDatagrams{0};
@@ -381,6 +391,8 @@ namespace osmium
         std::atomic<uint64_t> m_DirectBadSince{0};
         bool m_QualityProbe = false;
         bool m_BackgroundProbe = false;
+        bool m_NoPunchReply = false;
+        relaypath::ProbeFeedback m_ProbeFeedback;
         std::atomic<bool> m_ProbeCancelled{false};
         std::atomic<uint64_t> m_DirectStandbyRxMs{0};
         std::atomic<uint16_t> m_RelayEpoch{0};
@@ -400,13 +412,14 @@ namespace osmium
         std::condition_variable m_UpgradeCv;
         relaypath::StandbyPolicy m_StandbyPolicy;
         bool m_UpgradeEnabled = false;
+        bool m_StandbyOnly = false;
         bool m_RelayPreferred = false;
         bool m_UpgradeStop = false;
         bool m_UpgradeDeclined = false;
         bool m_ResumeDirectRequested = false;
         bool m_ResumeProbeNow = false;
         std::atomic<bool> m_UpgradeLoopRunning{false};
-        relaypath::RelayCycleBudget m_RelayCycles;
+        relaypath::RelayRetry m_RelayRetry;
         uint16_t m_LastHostProbeRound = 0;
         bool m_HostUpgradeRunning = false;
         std::string m_UpgradeStunHost;

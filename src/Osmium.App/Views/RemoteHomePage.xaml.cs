@@ -1,12 +1,10 @@
-using System.Numerics;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
+using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
 using Osmium.Core.Services;
@@ -41,71 +39,60 @@ public sealed partial class RemoteHomePage : Page
             UpdateHeroWallpaper();
             UpdateHeroRoundedClip();
         };
-        LocalizationService.LanguageChanged += () => DispatcherQueue.TryEnqueue(ApplyLocalization);
-
         PopupCornerHelper.AttachMenuFlyout(DeviceHeaderFlyout, HostStatePill);
         PopupCornerHelper.AttachMenuFlyout(DockMoreFlyout, HeroCardClipGrid);
+    }
 
-        var engine = App.Engine;
+    private bool _subscribed;
+    private volatile bool _presenting;
+    private int _statsQueued;
 
-        engine.Signaling.StateChanged += (_, _) =>
-            DispatcherQueue.TryEnqueue(UpdateHostStatusPill);
+    private void OnLanguageChanged() => Dispatch(ApplyLocalization);
+    private void OnHostStatusChanged() => Dispatch(UpdateHostStatusPill);
+    private void OnExtendedDisplaysChanged() => Dispatch(UpdateExtendedDisplaysCard);
+    private void OnSignalingChanged(SignalingConnectionState _, string detail) => OnHostStatusChanged();
 
-        engine.Coordinator.HostSessionStarted += info =>
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _fallbackHostStartUtc = DateTimeOffset.UtcNow;
-                bool isSameAccount = IsSameAccountController(info);
-                string peerLabel = isSameAccount
-                    ? App.Engine.AccountService.ResolveAccountDeviceName(
-                        info.PeerDeviceId,
-                        !string.IsNullOrWhiteSpace(info.ControllerDeviceName)
-                            ? info.ControllerDeviceName
-                            : info.PeerName)
-                    : info.PeerName;
-                if (ActiveHostBanner.Visibility != Visibility.Visible)
-                {
-                    ActiveHostBanner.IsExpanded = false;
-                    ActiveHostBanner.Visibility = Visibility.Visible;
-                }
+    private void Dispatch(Action render)
+    {
+        if (!_presenting) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_presenting && IsLoaded) render();
+        });
+    }
 
-                ActiveHostBannerMessage.Text = $"{peerLabel} - {DeviceIdentity.FormatDeviceId(info.PeerDeviceId)}";
-                UpdateHostControllingHeadline();
-                UpdateHostStatusPill();
-            });
+    private void OnHostStarted(HostSessionActiveInfo info) => Dispatch(() =>
+    {
+        _fallbackHostStartUtc = DateTimeOffset.UtcNow;
+        string peerLabel = IsSameAccountController(info)
+            ? App.Engine.AccountService.ResolveAccountDeviceName(info.PeerDeviceId,
+                !string.IsNullOrWhiteSpace(info.ControllerDeviceName) ? info.ControllerDeviceName : info.PeerName)
+            : info.PeerName;
+        ActiveHostBannerMessage.Text = $"{peerLabel} - {DeviceIdentity.FormatDeviceId(info.PeerDeviceId)}";
+        UpdateHostStatusPill();
+    });
 
-        engine.Coordinator.HostStatsUpdated += stats =>
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (ActiveHostBanner.Visibility == Visibility.Visible)
-                {
-                    ActiveHostBannerMessage.Text =
-                        $"{stats.CaptureWidth}×{stats.CaptureHeight} @ {stats.Fps:F1} FPS - {stats.BitrateMbps:F2} Mbps - RTT {stats.RttMs} ms";
-                }
-            });
+    private void OnHostEnded(string _) => Dispatch(() =>
+    {
+        _fallbackHostStartUtc = null;
+        ActiveHostBannerMessage.Text = "";
+        UpdateHostStatusPill();
+    });
 
-        engine.Coordinator.HostSessionEnded += _ =>
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                _fallbackHostStartUtc = null;
-                ActiveHostBanner.Visibility = Visibility.Collapsed;
-                ActiveHostBanner.IsExpanded = false;
-                UpdateHostControllingHeadline();
-                UpdateHostStatusPill();
-            });
-
-        engine.Coordinator.HostSettingsLockChanged += () =>
-            DispatcherQueue.TryEnqueue(UpdateHostStatusPill);
-
-        engine.Coordinator.RemoteSessionStateChanged += () =>
-            DispatcherQueue.TryEnqueue(UpdateHostStatusPill);
-
-        engine.Coordinator.ExtendedDisplaysChanged += () =>
-            DispatcherQueue.TryEnqueue(UpdateExtendedDisplaysCard);
+    private void OnHostStats(OsmiumHostStats stats)
+    {
+        if (!_presenting || Interlocked.Exchange(ref _statsQueued, 1) != 0) return;
+        if (!DispatcherQueue.TryEnqueue(() =>
+        {
+            Interlocked.Exchange(ref _statsQueued, 0);
+            if (!_presenting || !IsLoaded || ActiveHostBanner.Visibility != Visibility.Visible) return;
+            ActiveHostBannerMessage.Text =
+                $"{stats.CaptureWidth}×{stats.CaptureHeight} @ {stats.Fps:F1} FPS - {stats.BitrateMbps:F2} Mbps - RTT {stats.RttMs} ms";
+        })) Interlocked.Exchange(ref _statsQueued, 0);
     }
 
     private void OnAccountStateChanged()
-        => DispatcherQueue.TryEnqueue(() =>
+        => Dispatch(() =>
         {
             UpdateDeviceHeader();
             UpdateHostControllingHeadline();
@@ -116,7 +103,7 @@ public sealed partial class RemoteHomePage : Page
         => OnAccountStateChanged();
 
     private void OnSystemServiceStatusChanged()
-        => DispatcherQueue.TryEnqueue(UpdateSystemServiceBar);
+        => Dispatch(UpdateSystemServiceBar);
 
     private void OnMainWindowActivated(object sender, WindowActivatedEventArgs args)
     {
@@ -128,6 +115,17 @@ public sealed partial class RemoteHomePage : Page
 
     private void RemoteHomePage_Loaded(object sender, RoutedEventArgs e)
     {
+        if (_subscribed) return;
+        _subscribed = true;
+        var engine = App.Engine;
+        LocalizationService.LanguageChanged += OnLanguageChanged;
+        engine.Signaling.StateChanged += OnSignalingChanged;
+        engine.Coordinator.HostSessionStarted += OnHostStarted;
+        engine.Coordinator.HostStatsUpdated += OnHostStats;
+        engine.Coordinator.HostSessionEnded += OnHostEnded;
+        engine.Coordinator.HostSettingsLockChanged += OnHostStatusChanged;
+        engine.Coordinator.RemoteSessionStateChanged += OnHostStatusChanged;
+        engine.Coordinator.ExtendedDisplaysChanged += OnExtendedDisplaysChanged;
         App.Engine.AccountService.SessionChanged -= OnAccountStateChanged;
         App.Engine.AccountService.SessionChanged += OnAccountStateChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnAccountDevicesChanged;
@@ -140,17 +138,47 @@ public sealed partial class RemoteHomePage : Page
             App.MainWindowInstance.Activated += OnMainWindowActivated;
         }
 
+        SetPresentationPaused(App.MainWindowInstance?.PresentationPaused == true);
+    }
+
+    internal void SetPresentationPaused(bool paused)
+    {
+        _presenting = !paused && _subscribed;
+        if (!_presenting)
+        {
+            ++_wallpaperVersion;
+            _hostDurationTimer.Stop();
+            _wallpaperFadeStoryboard?.Stop();
+            _wallpaperFadeStoryboard = null;
+            _overlayFadeStoryboard?.Stop();
+            _overlayFadeStoryboard = null;
+            _isControllingOverlayVisible = false;
+            HostControllingOverlay.Visibility = Visibility.Collapsed;
+            ActiveHostBanner.Visibility = Visibility.Collapsed;
+            ActiveHostBannerMessage.Text = "";
+            HeroWallpaperBackImage.Source = null;
+            HeroWallpaperImage.Source = null;
+            _heroShadow.Release();
+            return;
+        }
+        _fallbackHostStartUtc = App.Engine.Coordinator.HostSessionStartedAtUtc;
         UpdateHeroRoundedClip();
         ApplyLocalization();
-        UpdateDeviceHeader();
-        UpdateHostStatusPill();
-        UpdateDockActionLabels();
-        UpdateSystemServiceBar();
-        UpdateExtendedDisplaysCard();
     }
 
     private void RemoteHomePage_Unloaded(object sender, RoutedEventArgs e)
     {
+        _subscribed = false;
+        SetPresentationPaused(true);
+        var engine = App.Engine;
+        LocalizationService.LanguageChanged -= OnLanguageChanged;
+        engine.Signaling.StateChanged -= OnSignalingChanged;
+        engine.Coordinator.HostSessionStarted -= OnHostStarted;
+        engine.Coordinator.HostStatsUpdated -= OnHostStats;
+        engine.Coordinator.HostSessionEnded -= OnHostEnded;
+        engine.Coordinator.HostSettingsLockChanged -= OnHostStatusChanged;
+        engine.Coordinator.RemoteSessionStateChanged -= OnHostStatusChanged;
+        engine.Coordinator.ExtendedDisplaysChanged -= OnExtendedDisplaysChanged;
         App.Engine.AccountService.SessionChanged -= OnAccountStateChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnAccountDevicesChanged;
         SystemServiceHelper.StatusChanged -= OnSystemServiceStatusChanged;
@@ -159,7 +187,6 @@ public sealed partial class RemoteHomePage : Page
             App.MainWindowInstance.Activated -= OnMainWindowActivated;
         }
 
-        _hostDurationTimer.Stop();
     }
 
     private void HeroCardClipGrid_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -169,35 +196,13 @@ public sealed partial class RemoteHomePage : Page
 
     private void UpdateHeroRoundedClip()
     {
-        try
-        {
-            if (HeroCardClipGrid == null || HeroCardClipGrid.ActualWidth <= 0 || HeroCardClipGrid.ActualHeight <= 0)
-                return;
-
-            Visual visual = ElementCompositionPreview.GetElementVisual(HeroCardClipGrid);
-            Compositor compositor = visual.Compositor;
-
-            CompositionRoundedRectangleGeometry geometry = compositor.CreateRoundedRectangleGeometry();
-            geometry.CornerRadius = new Vector2(12f, 12f);
-            geometry.Size = new Vector2((float)HeroCardClipGrid.ActualWidth, (float)HeroCardClipGrid.ActualHeight);
-
-            visual.Clip = compositor.CreateGeometricClip(geometry);
-            ElementCompositionPreview.GetElementVisual(HeroWallpaperArea).Clip = compositor.CreateInsetClip(0, 0, 0, 0);
-            _heroShadow.Update(
-                HeroCardShadowHost,
-                HeroCardClipGrid.ActualWidth,
-                HeroCardClipGrid.ActualHeight,
-                12f,
-                ActualTheme == ElementTheme.Dark);
-        }
-        catch
-        {
-        }
+        if (_presenting)
+            _heroShadow.Update(HeroCardShadowHost, HeroCardClipGrid, HeroWallpaperArea, ActualTheme == ElementTheme.Dark);
     }
 
     private async void UpdateHeroWallpaper()
     {
-        if (HeroWallpaperImage == null || HeroWallpaperBackImage == null) return;
+        if (!_presenting || HeroWallpaperImage == null || HeroWallpaperBackImage == null) return;
 
         bool isDark = ActualTheme == ElementTheme.Dark;
         bool isOffline = App.Engine.Signaling.State != SignalingConnectionState.Connected;
@@ -266,8 +271,8 @@ public sealed partial class RemoteHomePage : Page
             firstFade.Completed += (_, _) =>
             {
                 if (!ReferenceEquals(_wallpaperFadeStoryboard, firstFade)) return;
-                HeroWallpaperBackImage.Source = targetSource;
-                HeroWallpaperBackImage.Opacity = 1.0;
+                HeroWallpaperBackImage.Source = null;
+                HeroWallpaperBackImage.Opacity = 0;
                 HeroWallpaperImage.Opacity = 1.0;
                 _wallpaperFadeStoryboard = null;
             };
@@ -307,8 +312,8 @@ public sealed partial class RemoteHomePage : Page
         storyboard.Completed += (_, _) =>
         {
             if (!ReferenceEquals(_wallpaperFadeStoryboard, storyboard)) return;
-            HeroWallpaperBackImage.Source = targetSource;
-            HeroWallpaperBackImage.Opacity = 1.0;
+            HeroWallpaperBackImage.Source = null;
+            HeroWallpaperBackImage.Opacity = 0;
             HeroWallpaperImage.Opacity = 1.0;
             _wallpaperFadeStoryboard = null;
         };

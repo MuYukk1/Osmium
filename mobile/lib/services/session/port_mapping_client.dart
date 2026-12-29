@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:osmium_network/terminal_wire.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -70,6 +71,7 @@ class PortMappingClient {
   bool _disposed = false;
 
   int _allocateId() => ++_nextId;
+  late final terminals = TerminalLink(channel.sendTerminalPacket, _allocateId);
 
   void listen() {
     _packets ??= channel.portPacketStream.listen(_onPacket);
@@ -238,6 +240,7 @@ class PortMappingClient {
 
   void _onPacket(Uint8List packet) {
     if (_disposed || packet.length < 5) return;
+    if (terminals.receive(packet) != null) return;
     final command = PortMappingCommand.fromWire(packet[0]);
     if (command == null) return;
     final id = ByteData.sublistView(packet).getUint32(1, Endian.little);
@@ -321,6 +324,7 @@ class PortMappingClient {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    terminals.dispose();
     unawaited(_packets?.cancel());
     _packets = null;
     for (final mapping in _mappings.values.toList()) {

@@ -7,6 +7,10 @@ on:
         description: Use an Intel runner when Apple silicon runners are busy
         type: boolean
         default: false
+      use_macos_26:
+        description: Use the macOS 26 Apple silicon runner instead of macOS 15
+        type: boolean
+        default: false
       upload_appstore:
         description: Upload signed App Store pkg to App Store Connect
         type: boolean
@@ -22,7 +26,7 @@ concurrency:
 jobs:
   package:
     name: Package macOS app
-    runs-on: ${{ inputs.use_intel_runner && 'macos-15-intel' || 'macos-15' }}
+    runs-on: ${{ inputs.use_macos_26 && 'macos-26' || inputs.use_intel_runner && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 45
     defaults:
       run:
@@ -156,7 +160,11 @@ jobs:
 
             if [ -d "$target_app/Contents/PlugIns" ]; then
               find "$target_app/Contents/PlugIns" -depth -type d \( -name "*.appex" -o -name "*.bundle" \) -print0 | while IFS= read -r -d '' p; do
-                codesign --force --options runtime --timestamp --sign "$identity" "$p"
+                if [ "$p" = "$appstore_app/Contents/PlugIns/ClipboardFileProvider.appex" ]; then
+                  codesign --force --options runtime --timestamp --entitlements macos/ClipboardFileProvider/ClipboardFileProvider.entitlements --sign "$identity" "$p"
+                else
+                  codesign --force --options runtime --timestamp --sign "$identity" "$p"
+                fi
               done
             fi
 
@@ -197,12 +205,25 @@ jobs:
           team_id=$(/usr/libexec/PlistBuddy -c "Print :Entitlements:com.apple.developer.team-identifier" "$RUNNER_TEMP/profile.plist" 2>/dev/null || printf '%s' "$APPLE_TEAM_ID")
 
           appstore_entitlements="$RUNNER_TEMP/appstore.entitlements"
+          bundle_id="${app_id#*.}"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id" "$appstore_app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :OsmiumAppleSignIn bool true" "$appstore_app/Contents/Info.plist"
+          clip_info="$appstore_app/Contents/PlugIns/ClipboardFileProvider.appex/Contents/Info.plist"
+          if [ -f "$clip_info" ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $bundle_id.ClipboardFileProvider" "$clip_info"
+          fi
+          if [ "$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.applesignin:0' "$RUNNER_TEMP/profile.plist")" != "Default" ]; then
+            echo "::error::The macOS profile must enable Sign in with Apple"
+            exit 1
+          fi
           if [ -f "macos/Runner/Release.entitlements" ]; then
             cp "macos/Runner/Release.entitlements" "$appstore_entitlements"
           else
             printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict/></plist>\n' > "$appstore_entitlements"
           fi
           /usr/libexec/PlistBuddy -c "Delete :com.apple.security.get-task-allow" "$appstore_entitlements" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :com.apple.developer.applesignin array" -c "Add :com.apple.developer.applesignin:0 string Default" "$appstore_entitlements"
+          /usr/libexec/PlistBuddy -c "Add :com.apple.security.network.client bool true" -c "Add :com.apple.security.network.server bool true" "$appstore_entitlements"
           /usr/libexec/PlistBuddy -c "Set :com.apple.security.app-sandbox true" "$appstore_entitlements" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :com.apple.security.app-sandbox bool true" "$appstore_entitlements"
           /usr/libexec/PlistBuddy -c "Set :com.apple.application-identifier $app_id" "$appstore_entitlements" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :com.apple.application-identifier string $app_id" "$appstore_entitlements"
           /usr/libexec/PlistBuddy -c "Set :com.apple.developer.team-identifier $team_id" "$appstore_entitlements" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :com.apple.developer.team-identifier string $team_id" "$appstore_entitlements"

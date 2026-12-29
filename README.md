@@ -69,3 +69,9 @@ Use `Ctrl+Shift+C` to copy and `Ctrl+Shift+V` to paste. The terminal sends `Ctrl
 ## Contributors
 
 <a href="https://github.com/OsmiumRemote/Osmium/graphs/contributors"><img src="https://contrib.rocks/image?repo=OsmiumRemote/Osmium" /></a>
+
+## Sponsors
+
+### [<img src="https://avatars.githubusercontent.com/u/34448643" alt="SignPath" width="48" /> Code signing provided by SignPath](https://signpath.org)
+
+Free code signing is provided by [SignPath.io](https://about.signpath.io), and the certificate is provided by [SignPath Foundation](https://signpath.org).

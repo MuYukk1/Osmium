@@ -6,6 +6,7 @@ CallNextHookEx
 CallWindowProcW
 ClientToScreen
 ClipCursor
+CommDlgExtendedError
 CreateBitmap
 CreateCursor
 CreateDIBSection

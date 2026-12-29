@@ -75,7 +75,10 @@ public sealed partial class FileTransferPage : Page
 
         _timer = DispatcherQueue.CreateTimer();
         _timer.Interval = TimeSpan.FromMilliseconds(300);
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += (_, _) =>
+        {
+            if (App.MainWindowInstance?.PresentationPaused != true) Refresh();
+        };
     }
 
     protected override void OnNavigatedTo(NavigationEventArgs e)

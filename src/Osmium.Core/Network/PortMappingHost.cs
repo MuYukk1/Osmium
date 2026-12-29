@@ -28,11 +28,12 @@ internal sealed partial class PortMappingHost : IDisposable
     private bool _closed;
 
     internal PortMappingHost(AuxTransferChannel channel, Func<string, int, CancellationToken, Task<bool>> approve,
-        Func<bool, CancellationToken, Task<bool>>? approveShell)
+        Func<bool, CancellationToken, Task<bool>>? approveShell, TerminalAccess? access = null)
     {
         _channel = channel;
         _approve = approve;
         _approveShell = approveShell;
+        _access = access;
         channel.PortPacketReceived = ReceiveAsync;
     }
 
@@ -42,6 +43,7 @@ internal sealed partial class PortMappingHost : IDisposable
         var command = (Command)packet[0];
         uint id = BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(1, 4));
         if (id == 0) return false;
+        if (HandleManaged(command, id, packet) is bool managed) return managed;
         if (ReceiveTerminal(command, id, packet) is bool terminalResult) return terminalResult;
 
         switch (command)
@@ -66,7 +68,7 @@ internal sealed partial class PortMappingHost : IDisposable
                 lock (_gate)
                 {
                     offer = _approveShell != null && !_closed && !_approvalVisible && _shellRule == null &&
-                        _terminal == null && !_rules.ContainsKey(id);
+                        _terminal == null && _attachment == null && !_rules.ContainsKey(id);
                     if (offer)
                     {
                         _pendingRule = id;

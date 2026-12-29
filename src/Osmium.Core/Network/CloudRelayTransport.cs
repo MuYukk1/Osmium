@@ -86,6 +86,7 @@ public sealed class CloudRelayTransport : IDisposable
     private Task? _routeTask;
 
     internal Action<RelayWait>? StartupProgress { get; init; }
+    internal Func<bool>? RecoveryRequired { get; init; }
     internal bool StartupTimedOut { get; private set; }
 
     private RelayConnectionInfo? _connectionInfo;
@@ -104,6 +105,10 @@ public sealed class CloudRelayTransport : IDisposable
     }
 
     private static HttpsRelayChannel CreateSocket() => new();
+
+    internal static bool HasVideoEndpoint(RelayFallbackEventArgs route) =>
+        route.Channel == "video" && !route.Unavailable && route.RelayToken.Length == 64 &&
+        route.RelayToken.All(char.IsAsciiHexDigit) && RelayEndpoint(route, 2) != null;
 
     private static Uri? RelayEndpoint(RelayFallbackEventArgs route, int localRole)
     {
@@ -160,6 +165,8 @@ public sealed class CloudRelayTransport : IDisposable
             try { sessionLifetime.Cancel(); } catch (ObjectDisposedException) { }
         }
         signaling.SessionEnded += OnSessionEnded;
+        bool CanStart() => !startup.IsCancellationRequested && canOpen?.Invoke() != false &&
+            RecoveryRequired?.Invoke() != false;
         PreparedRelay? prepared = null;
         try
         {
@@ -170,7 +177,7 @@ public sealed class CloudRelayTransport : IDisposable
             bool? preparedFlow = null;
             while (!sessionLifetime.IsCancellationRequested && !route.Unavailable && seen.Add(route.RouteId))
             {
-                if (!wasConnected && canOpen?.Invoke() == false) break;
+                if (!wasConnected && !CanStart()) break;
                 using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(sessionLifetime.Token);
                 var ticket = route.Channel == "audio" ? route.AudioRelayToken : route.RelayToken;
                 var next = NextRouteAsync(updates.Reader, seen, lifetime.Token);
@@ -181,7 +188,8 @@ public sealed class CloudRelayTransport : IDisposable
                         CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, startup);
                     var opening = ConnectPathAsync(uri, sessionToken, localRole, timeoutMs, initial?.Token ?? lifetime.Token,
                         lifetime.Token, signaling, route, ticket, preparedFlow, wasConnected ? null : canOpen,
-                        progress: wasConnected ? null : StartupProgress);
+                        progress: wasConnected ? null : StartupProgress,
+                        canVerify: wasConnected || RecoveryRequired == null ? null : CanStart);
                     if (await Task.WhenAny(opening, next) == opening && await opening)
                     {
                         wasConnected = true;
@@ -224,7 +232,7 @@ public sealed class CloudRelayTransport : IDisposable
 
                 lifetime.Cancel();
                 RelayFallbackEventArgs? queued = await next;
-                if (!wasConnected && canOpen?.Invoke() == false) break;
+                if (!wasConnected && !CanStart()) break;
                 if (wasConnected && (queued == null || queued.Unavailable) && !sessionLifetime.IsCancellationRequested)
                 {
                     queued = await RecoverRelayAsync(signaling, route, updates.Reader, seen, failureReason, sessionLifetime.Token);
@@ -235,9 +243,15 @@ public sealed class CloudRelayTransport : IDisposable
                     using var wait = CancellationTokenSource.CreateLinkedTokenSource(sessionLifetime.Token);
                     try
                     {
-                        queued = await signaling.WaitForRelayAllocationAsync(
+                        var pending = signaling.WaitForRelayAllocationAsync(
                             NextRouteAsync(updates.Reader, seen, wait.Token), route.SessionId, route.Channel,
                             wait.Token, StartupProgress);
+                        while (RecoveryRequired != null && !pending.IsCompleted && !wait.IsCancellationRequested)
+                        {
+                            if (!CanStart()) wait.Cancel();
+                            else await Task.WhenAny(pending, Task.Delay(100, wait.Token));
+                        }
+                        queued = await pending;
                     }
                     catch (TimeoutException)
                     {
@@ -349,7 +363,8 @@ public sealed class CloudRelayTransport : IDisposable
     private async Task<bool> ConnectPathAsync(Uri relayUri, byte[] sessionToken16, int localRole,
         int peerReadyTimeoutMs, CancellationToken ct, CancellationToken connectionLifetime,
         SignalingClient signaling, RelayFallbackEventArgs allocation, string ticket,
-        bool? preparedFlow = null, Func<bool>? canOpen = null, Action<RelayWait>? progress = null)
+        bool? preparedFlow = null, Func<bool>? canOpen = null, Action<RelayWait>? progress = null,
+        Func<bool>? canVerify = null)
     {
         if (progress != null) StartupTimedOut = false;
         try
@@ -364,7 +379,7 @@ public sealed class CloudRelayTransport : IDisposable
                 ArmTimeout(verification, 15_000, progress);
                 try
                 {
-                    if (!await AuthenticateNodeAsync(_ws, signaling, allocation, verification.Token)) return false;
+                    if (!await AuthenticateNodeAsync(_ws, signaling, allocation, verification.Token, canVerify)) return false;
                 }
                 catch (OperationCanceledException) when (progress != null && verification.IsCancellationRequested &&
                                                            !linked.IsCancellationRequested)
@@ -590,7 +605,7 @@ public sealed class CloudRelayTransport : IDisposable
     }
 
     private static async Task<bool> AuthenticateNodeAsync(HttpsRelayChannel socket, SignalingClient signaling, RelayFallbackEventArgs route,
-        CancellationToken ct)
+        CancellationToken ct, Func<bool>? canVerify = null)
     {
         var challenge = new byte[512];
         int length = 0;
@@ -605,7 +620,8 @@ public sealed class CloudRelayTransport : IDisposable
             if (root.GetProperty("type").GetString() != "relay_auth_challenge" ||
                 root.GetProperty("routeId").GetString() != route.RouteId) return false;
             var proof = root.GetProperty("proof").GetString();
-            return proof?.Length == 64 && await signaling.VerifyRelayProofAsync(route, proof, ct);
+            return proof?.Length == 64 && !ct.IsCancellationRequested && canVerify?.Invoke() != false &&
+                await signaling.VerifyRelayProofAsync(route, proof, ct);
         }
 
         return false;

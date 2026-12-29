@@ -29,4 +29,5 @@ app.*.map.json
 /doc/
 /agent.md
 
-/test/
+/test/*
+!/test/*_test.dart

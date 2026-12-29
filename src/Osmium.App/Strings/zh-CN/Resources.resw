@@ -140,6 +140,8 @@
   <data name="Host_AllowPrivacyScreen" xml:space="preserve"><value>允许远程开启隐私屏</value></data>
   <data name="Host_PrivacyScreenExitHint" xml:space="preserve"><value>本机按Ctrl+Alt+Shift+P退出隐私屏</value></data>
   <data name="Host_PrivacyWallpaper" xml:space="preserve"><value>隐私屏壁纸</value></data>
+  <data name="Host_PrivacyWallpaperHint" xml:space="preserve"><value>在远控窗口开启隐私屏后，被控电脑才会显示这张图片。</value></data>
+  <data name="ImagePicker_FileType" xml:space="preserve"><value>图片文件</value></data>
   <data name="Host_PrivacyWallpaperChoose" xml:space="preserve"><value>选择图片</value></data>
   <data name="Host_PrivacyWallpaperChange" xml:space="preserve"><value>更换图片</value></data>
   <data name="Host_PrivacyWallpaperReset" xml:space="preserve"><value>恢复黑屏</value></data>
@@ -208,6 +210,7 @@
   <data name="Set_NativeOptionFmt" xml:space="preserve"><value>{0} - 原生</value></data>
   <data name="Set_FpsFollowHost" xml:space="preserve"><value>跟随被控端刷新率</value></data>
   <data name="Session_TitlePacketLossFmt" xml:space="preserve"><value>{0:F2}% 丢包</value></data>
+  <data name="Session_DismissNetworkWarning" xml:space="preserve"><value>本次不再提示</value></data>
   <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>网络连接质量不佳，音视频可能卡顿，操作可能延迟</value></data>
   <data name="Session_BandwidthDropNotice" xml:space="preserve"><value>带宽可能不足，画面已丢帧。&#xA;建议在“控制中心 - 画质”中调低视频码率。</value></data>
   <data name="Session_AutomaticRelayFallback" xml:space="preserve"><value>会话中自动切换中转</value></data>
@@ -271,7 +274,7 @@
   <data name="Set_IPv6DirectDesc" xml:space="preserve"><value>双方都开启后，新连接才可使用IPv6直连。默认使用IPv4 P2P，局域网始终使用IPv4。</value></data>
   <data name="Set_ConservativeNatPunch" xml:space="preserve"><value>保守打洞模式</value></data>
   <data name="Set_ConservativeNatPunchDesc" xml:space="preserve"><value>路由器易断流或卡顿时开启，降低本端P2P探测并发</value></data>
-  <data name="Set_ConnWarn" xml:space="preserve"><value>显示网络波动警告</value></data>
+  <data name="Set_ConnWarn" xml:space="preserve"><value>显示网络质量警告</value></data>
   <data name="Set_ConfWarn" xml:space="preserve"><value>显示解码与配置警告</value></data>
   <data name="Set_AudioChannels" xml:space="preserve"><value>声道配置</value></data>
   <data name="Set_AudioStereo" xml:space="preserve"><value>立体声2.0</value></data>
@@ -959,6 +962,9 @@
   <data name="Set_FileTransferCacheEmpty" xml:space="preserve"><value>当前没有需要清理的文件传输缓存</value></data>
   <data name="Set_SecLocalLogs" xml:space="preserve"><value>本机日志</value></data>
   <data name="Set_LocalLogsTitle" xml:space="preserve"><value>本机运行日志</value></data>
+  <data name="Set_CrashReporting" xml:space="preserve"><value>发送错误和崩溃报告</value></data>
+  <data name="Set_CrashReportingDesc" xml:space="preserve"><value>登录后向管理员上报账户UID、登录方式、异常原文、调用栈和运行环境。关闭后清除待发送的报告。</value></data>
+  <data name="Set_CrashReportingFailed" xml:space="preserve"><value>无法保存上报设置，请检查本地数据目录的写入权限。</value></data>
   <data name="Set_LocalLogsDesc" xml:space="preserve"><value>记录客户端运行状态与崩溃诊断信息的本地日志文件</value></data>
   <data name="Set_LocalLogsDescFmt" xml:space="preserve"><value>共{0}个日志文件，当前占用{1}</value></data>
   <data name="Set_OpenLogDirBtn" xml:space="preserve"><value>打开目录</value></data>
@@ -1155,6 +1161,9 @@
   <data name="Acc_ErrPasswordResetCooldownFmt" xml:space="preserve"><value>密码每24小时最多重置一次，请在{0}后重试</value></data>
   <data name="Acc_OAuthSectionTitle" xml:space="preserve"><value>其他登录方式</value></data>
   <data name="Acc_OAuthGoogleBtn" xml:space="preserve"><value>Google</value></data>
+  <data name="Acc_OAuthGitHubBtn" xml:space="preserve"><value>GitHub</value></data>
+  <data name="Acc_OAuthAppleBtn" xml:space="preserve"><value>Apple</value></data>
+  <data name="Acc_OAuthMicrosoftBtn" xml:space="preserve"><value>Microsoft</value></data>
   <data name="Acc_OAuthQqBtn" xml:space="preserve"><value>QQ</value></data>
   <data name="Acc_OAuthWechatBtn" xml:space="preserve"><value>微信</value></data>
   <data name="Acc_OAuthDialogTitleFmt" xml:space="preserve"><value>使用{0}登录</value></data>
@@ -1282,12 +1291,12 @@
   <data name="QL_ErrLimitExceeded" xml:space="preserve"><value>已达到快速启动程序数量上限（最多100个）</value></data>
   <data name="QL_ErrGeneric" xml:space="preserve"><value>操作未能完成，请检查网络与目标计算机状态后重试</value></data>
   <data name="Acc_ModeLoginKey" xml:space="preserve"><value>使用登录密钥登录</value></data>
-  <data name="Acc_ModeLoginKeyDesc" xml:space="preserve"><value>输入已创建的登录密钥，无需密码与动态验证快速登录</value></data>
-  <data name="Acc_LoginKeyDialogDesc" xml:space="preserve"><value>请输入您在电脑端或手机端创建的登录密钥</value></data>
+  <data name="Acc_ModeLoginKeyDesc" xml:space="preserve"><value>用硬件密钥验证，或输入已有的登录密钥</value></data>
+  <data name="Acc_LoginKeyDialogDesc" xml:space="preserve"><value>选择硬件密钥调用系统验证，也可以输入已有的登录密钥。</value></data>
   <data name="Acc_LoginKeyInputLabel" xml:space="preserve"><value>登录密钥</value></data>
   <data name="Acc_LoginKeyInputPlaceholder" xml:space="preserve"><value>输入osmk_开头的登录密钥</value></data>
   <data name="Acc_RowTwoFa" xml:space="preserve"><value>两步验证（2FA）</value></data>
-  <data name="Acc_RowTwoFaDesc" xml:space="preserve"><value>使用邮箱密码登录时需额外校验6位动态验证码</value></data>
+  <data name="Acc_RowTwoFaDesc" xml:space="preserve"><value>登录时可使用验证器、邮箱验证码或已配对的手机确认</value></data>
   <data name="Acc_TwoFaEnabled" xml:space="preserve"><value>已开启</value></data>
   <data name="Acc_TwoFaDisabled" xml:space="preserve"><value>未开启</value></data>
   <data name="Acc_EnableTwoFaBtn" xml:space="preserve"><value>开启2FA</value></data>
@@ -1310,7 +1319,7 @@
   <data name="Acc_RemoveBtn" xml:space="preserve"><value>移除</value></data>
   <data name="Acc_Loading" xml:space="preserve"><value>正在加载…</value></data>
   <data name="Acc_RowLoginKeys" xml:space="preserve"><value>登录密钥</value></data>
-  <data name="Acc_RowLoginKeysDesc" xml:space="preserve"><value>创建高强度登录密钥，在各端免密快速登录账号</value></data>
+  <data name="Acc_RowLoginKeysDesc" xml:space="preserve"><value>添加硬件密钥，或管理各端的登录密钥</value></data>
   <data name="Acc_ManageLoginKeysBtn" xml:space="preserve"><value>管理密钥</value></data>
   <data name="Acc_CreateLoginKeyBtn" xml:space="preserve"><value>创建密钥</value></data>
   <data name="Acc_LoginKeysEmpty" xml:space="preserve"><value>暂无登录密钥，可点击下方按钮创建</value></data>
@@ -1703,9 +1712,9 @@
   <data name="Shell_CredentialsDescription" xml:space="preserve"><value>删除本机或云端保存的凭据</value></data>
   <data name="Shell_ManageCredentials" xml:space="preserve"><value>管理</value></data>
   <data name="About_VersionFmt" xml:space="preserve"><value>版本{0}</value></data>
-  <data name="Shell_MenuAction" xml:space="preserve"><value>Shell协助</value></data>
+  <data name="Shell_MenuAction" xml:space="preserve"><value>终端列表</value></data>
   <data name="Shell_ApprovalTitle" xml:space="preserve"><value>允许远程Shell协助？</value></data>
-  <data name="Shell_DirectApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求打开本机终端。允许后，对方可使用当前Windows用户的权限执行命令，关闭远控会话即结束终端。</value></data>
+  <data name="Shell_DirectApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求在本机以普通用户权限执行命令。允许后，对方可在本次远控中创建、接回和终止自己的终端。断开后进程将保留至闲置超时，重新接入时需再次确认。</value></data>
   <data name="PortMapping_ApprovalTitle" xml:space="preserve"><value>允许端口映射？</value></data>
   <data name="Shell_ApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求打开本机SSH终端。通过本机SSH身份验证后，对方可执行命令。</value></data>
   <data name="PortMapping_ApprovalMessageFmt" xml:space="preserve"><value>设备{0}请求通过本机访问{1}。</value></data>
@@ -1768,8 +1777,19 @@
   <data name="FastUpdate_InstallNow" xml:space="preserve"><value>立即更新</value></data>
   <data name="FastUpdate_Help" xml:space="preserve"><value>Osmium.Updater.exe [--launch] [--startup] [--quiet]&#10;恢复未完成的更新后启动Osmium。更新和安装由主程序调用。</value></data>
   <data name="Peer_RemoteUpdate" xml:space="preserve"><value>远程更新</value></data>
-  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>让{0}检查并安装最新可用版本？更新期间，该设备会暂时离线。</value></data>
-  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>目标设备已启动更新。</value></data>
+  <data name="Peer_RemoteUpdateCheck" xml:space="preserve"><value>检查软件更新</value></data>
+  <data name="Peer_RemoteUpdateInstall" xml:space="preserve"><value>下载并安装更新</value></data>
+  <data name="Peer_RemoteUpdateSending" xml:space="preserve"><value>正在向目标设备发送更新请求…</value></data>
+  <data name="Peer_RemoteUpdateVersion" xml:space="preserve"><value>{0}的当前版本为{1}。</value></data>
+  <data name="Peer_RemoteUpdateAvailable" xml:space="preserve"><value>{0}可从{1}更新到{2}。</value></data>
+  <data name="Peer_RemoteUpdateEstimate" xml:space="preserve"><value>旧版设备的检查结果来自服务器，安装前会由设备再次核实。</value></data>
+  <data name="Peer_RemoteUpdateUnknownArch" xml:space="preserve"><value>该设备未报告处理器架构，当前有多个版本可选。请在目标设备上检查更新。</value></data>
+  <data name="Peer_RemoteUpdateManual" xml:space="preserve"><value>该版本需要在目标设备上手动安装。</value></data>
+  <data name="Peer_RemoteUpdateChanged" xml:space="preserve"><value>可用版本已发生变化，请重新检查更新。</value></data>
+  <data name="Peer_RemoteUpdateDisconnect" xml:space="preserve"><value>确认后会先断开你与这台设备的远控连接。</value></data>
+  <data name="Peer_RemoteUpdateNotice" xml:space="preserve"><value>安装时设备会暂时离线，Windows可能要求在目标设备上确认权限。</value></data>
+  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>让{0}检查、下载并安装最新可用版本？</value></data>
+  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>目标设备已接受更新请求。下载并校验通过后将启动安装。</value></data>
   <data name="Peer_RemoteUpdateCurrent" xml:space="preserve"><value>目标设备已是最新可用版本。</value></data>
   <data name="Peer_RemoteUpdateBusy" xml:space="preserve"><value>目标设备正在使用中，请等设备空闲后重试。</value></data>
   <data name="Peer_RemoteUpdateUnavailable" xml:space="preserve"><value>目标设备已离线或暂不支持远程更新。</value></data>
@@ -1840,4 +1860,213 @@
   <data name="Acc_Recipients" xml:space="preserve"><value>第三方及接收方清单</value></data>
   <data name="Acc_AgreementsChanged" xml:space="preserve"><value>协议已更新，请重新阅读并确认。</value></data>
   <data name="Acc_AgreementsRetry" xml:space="preserve"><value>协议加载失败，重试</value></data>
+  <data name="Feedback_Title" xml:space="preserve"><value>问题反馈</value></data>
+  <data name="Feedback_Suggest" xml:space="preserve"><value>功能建议</value></data>
+  <data name="Feedback_New" xml:space="preserve"><value>填写反馈</value></data>
+  <data name="Feedback_Mine" xml:space="preserve"><value>我的反馈</value></data>
+  <data name="Feedback_Update" xml:space="preserve"><value>补充原帖</value></data>
+  <data name="Feedback_Upload" xml:space="preserve"><value>上传并继续</value></data>
+  <data name="Feedback_Latest" xml:space="preserve"><value>一键上传最近一次日志</value></data>
+  <data name="Feedback_Local" xml:space="preserve"><value>本地远控日志（最多6条，合计10MB）</value></data>
+  <data name="Feedback_Hint" xml:space="preserve"><value>选中会话的完整日志会一并上传，仅移除公网IP，保留内网IP。仅你和管理员可见，可在反馈页预览后附到新帖或原帖。</value></data>
+  <data name="Feedback_SizeExceeded" xml:space="preserve"><value>所选日志合计超过10MB，请减少选择后重试。</value></data>
+  <data name="Feedback_Legacy" xml:space="preserve"><value>早期日志，账户未核实</value></data>
+  <data name="Feedback_Host" xml:space="preserve"><value>被控端</value></data>
+  <data name="Feedback_Controller" xml:space="preserve"><value>主控端</value></data>
+  <data name="Feedback_Empty" xml:space="preserve"><value>本机还没有可用的远控日志，可直接填写反馈。</value></data>
+  <data name="Feedback_Manual" xml:space="preserve"><value>请在应用内反馈页使用Osmium账户登录。若要附上本地日志，需先在客户端登录官方服务。</value></data>
+  <data name="Feedback_OpenFailed" xml:space="preserve"><value>无法打开反馈页面，请重试。也可以在应用内手动登录，不附带日志。</value></data>
+  <data name="Feedback_Web" xml:space="preserve"><value>手动登录</value></data>
+  <data name="Feedback_ReadFailed" xml:space="preserve"><value>无法读取本地日志。你仍可以直接填写反馈。</value></data>
+  <data name="Feedback_RecordFmt" xml:space="preserve"><value>{0} - {1} - {2}</value></data>
+  <data name="About_CloudProviderLabel" xml:space="preserve"><value>云计算服务由：</value></data>
+  <data name="About_CloudProviderLambda" xml:space="preserve"><value>Λ Lambda</value></data>
+  <data name="About_CloudProviderAnd" xml:space="preserve"><value>和</value></data>
+  <data name="About_CloudProviderAliyun" xml:space="preserve"><value>Aliyun提供</value></data>
+  <data name="Acc_DeviceKeyLogin" xml:space="preserve"><value>使用硬件密钥</value></data>
+  <data name="Acc_DeviceKeyAdd" xml:space="preserve"><value>添加硬件密钥</value></data>
+  <data name="Acc_DeviceKeyAbout" xml:space="preserve"><value>通过Windows Hello或安全密钥验证。Osmium仅保存公钥。已开启两步验证时，登录仍需完成第二步。</value></data>
+  <data name="Acc_DeviceKeyLabel" xml:space="preserve"><value>硬件密钥</value></data>
+  <data name="Acc_DeviceKeyCancelled" xml:space="preserve"><value>已取消系统验证，或没有找到可用的密钥。</value></data>
+  <data name="Acc_DeviceKeyFailed" xml:space="preserve"><value>无法使用此密钥，请检查Windows Hello或安全密钥设置。</value></data>
+  <data name="Acc_PhoneRequest" xml:space="preserve"><value>使用手机确认</value></data>
+  <data name="Acc_PhoneInstructions" xml:space="preserve"><value>在已配对手机的Osmium中输入下方数字并确认登录。两分钟内有效。</value></data>
+  <data name="Acc_PhoneFallback" xml:space="preserve"><value>改用身份验证器</value></data>
+  <data name="Acc_PhoneDenied" xml:space="preserve"><value>手机已拒绝登录申请。</value></data>
+  <data name="Acc_PhoneExpired" xml:space="preserve"><value>手机确认已失效，请改用身份验证器。</value></data>
+  <data name="FastUpdate_DownloadInstaller" xml:space="preserve"><value>正在下载安装包</value></data>
+  <data name="FastUpdate_CheckInstaller" xml:space="preserve"><value>正在校验安装包</value></data>
+  <data name="FastUpdate_LaunchInstaller" xml:space="preserve"><value>正在启动安装程序</value></data>
+  <data name="FastUpdate_InstallerInvalid" xml:space="preserve"><value>安装包与发布信息不符，已停止更新。请重新下载或联系管理员。</value></data>
+  <data name="FastUpdate_InstallerPermission" xml:space="preserve"><value>未启动安装程序。请重试并在系统提示时确认。</value></data>
+  <data name="Acc_FactorEmailSend" xml:space="preserve"><value>发送邮箱验证码</value></data>
+  <data name="Acc_FactorEmailResend" xml:space="preserve"><value>重新发送邮箱验证码</value></data>
+  <data name="Acc_FactorEmailExisting" xml:space="preserve"><value>使用已收到的邮箱验证码</value></data>
+  <data name="Acc_FactorEmailSent" xml:space="preserve"><value>请输入发送至{0}的6位验证码。</value></data>
+  <data name="Set_SessionClipboard" xml:space="preserve"><value>允许远控共享剪贴板</value></data>
+  <data name="Set_SessionClipboardDesc" xml:space="preserve"><value>控制本机作为主控端和被控端时的剪贴板共享。关闭后停止同步文字、图片和文件粘贴，保留各设备偏好。独立文件传输不受影响。</value></data>
+  <data name="Session_ClipboardDisabledBySettings" xml:space="preserve"><value>剪贴板共享已在全局设置中关闭</value></data>
+  <data name="Set_SessionClipboardLocked" xml:space="preserve"><value>被控期间只能关闭共享。结束远控后可以重新开启。</value></data>
+  <data name="Steam_Library" xml:space="preserve"><value>Steam游戏库</value></data>
+  <data name="Steam_LibraryHint" xml:space="preserve"><value>查看Windows设备上已安装的Steam游戏和软件</value></data>
+  <data name="Steam_Search" xml:space="preserve"><value>搜索名称或Steam应用ID</value></data>
+  <data name="Steam_Refresh" xml:space="preserve"><value>重新扫描</value></data>
+  <data name="Steam_Installed" xml:space="preserve"><value>已安装</value></data>
+  <data name="Steam_Added" xml:space="preserve"><value>已添加</value></data>
+  <data name="Steam_Select" xml:space="preserve"><value>选择应用</value></data>
+  <data name="Steam_Add" xml:space="preserve"><value>添加到快捷启动</value></data>
+  <data name="Steam_Empty" xml:space="preserve"><value>没有找到符合条件的已安装应用。</value></data>
+  <data name="Steam_Partial" xml:space="preserve"><value>有部分库无法访问，已显示其余应用。</value></data>
+  <data name="Steam_Missing" xml:space="preserve"><value>未找到Steam，请先在目标电脑上安装。</value></data>
+  <data name="Steam_GameMissing" xml:space="preserve"><value>目标电脑上没有找到该应用，请重新扫描Steam库。</value></data>
+  <data name="Steam_OfflineHost" xml:space="preserve"><value>设备离线，暂时无法读取Steam库。</value></data>
+  <data name="Steam_NotSupported" xml:space="preserve"><value>请将目标Windows电脑上的Osmium更新至支持Steam库的版本。</value></data>
+  <data name="Steam_Unavailable" xml:space="preserve"><value>暂时无法读取Steam数据，请稍后重试。</value></data>
+  <data name="Steam_Disabled" xml:space="preserve"><value>请在目标Windows电脑上开启快捷启动，并确认登录了相同账户。</value></data>
+  <data name="Steam_Busy" xml:space="preserve"><value>Steam中已有程序运行或正在更新，请先在目标电脑上处理，再切换模式。</value></data>
+  <data name="Steam_Restart" xml:space="preserve"><value>无法安全切换Steam模式，请在目标电脑上正常退出Steam后重试。</value></data>
+  <data name="Steam_InvalidClient" xml:space="preserve"><value>未能验证Steam客户端的Valve签名，已取消启动。</value></data>
+  <data name="Steam_Title" xml:space="preserve"><value>Steam启动方式</value></data>
+  <data name="Steam_Global" xml:space="preserve"><value>全局启动方式</value></data>
+  <data name="Steam_Specific" xml:space="preserve"><value>此应用的启动方式</value></data>
+  <data name="Steam_Inherit" xml:space="preserve"><value>跟随全局设置</value></data>
+  <data name="Steam_Ask" xml:space="preserve"><value>每次询问</value></data>
+  <data name="Steam_Online" xml:space="preserve"><value>在线启动</value></data>
+  <data name="Steam_Offline" xml:space="preserve"><value>离线启动</value></data>
+  <data name="Steam_Remember" xml:space="preserve"><value>记住此应用的选择</value></data>
+  <data name="Steam_Note" xml:space="preserve"><value>切换模式可能需要重启Steam。离线启动需要提前登录并完成更新，部分应用仍需联网验证。</value></data>
+  <data name="Steam_PolicyHint" xml:space="preserve"><value>同一账户的所有设备共享。单个应用的设置优先于全局设置。</value></data>
+  <data name="Steam_Settings" xml:space="preserve"><value>Steam启动设置</value></data>
+  <data name="Steam_Overrides" xml:space="preserve"><value>单独设置的应用</value></data>
+  <data name="Steam_SaveFailed" xml:space="preserve"><value>无法同步Steam启动设置，请稍后重试。</value></data>
+  <data name="Steam_Choose" xml:space="preserve"><value>选择启动方式</value></data>
+  <data name="Steam_Confirm" xml:space="preserve"><value>确认</value></data>
+  <data name="Steam_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="Steam_Back" xml:space="preserve"><value>返回</value></data>
+  <data name="Steam_Next" xml:space="preserve"><value>下一页</value></data>
+  <data name="Steam_Previous" xml:space="preserve"><value>上一页</value></data>
+  <data name="Steam_Manage" xml:space="preserve"><value>管理</value></data>
+  <data name="Steam_Launch" xml:space="preserve"><value>启动</value></data>
+  <data name="Steam_Publisher" xml:space="preserve"><value>发行商</value></data>
+  <data name="Steam_Version" xml:space="preserve"><value>文件版本</value></data>
+  <data name="Steam_Build" xml:space="preserve"><value>Steam构建号</value></data>
+  <data name="Steam_Size" xml:space="preserve"><value>安装大小</value></data>
+  <data name="Steam_Id" xml:space="preserve"><value>应用ID</value></data>
+  <data name="Steam_About" xml:space="preserve"><value>简介</value></data>
+  <data name="Steam_Community" xml:space="preserve"><value>社区中心</value></data>
+  <data name="Steam_Workshop" xml:space="preserve"><value>创意工坊</value></data>
+  <data name="Steam_OpenWorkshop" xml:space="preserve"><value>在Steam中打开工坊</value></data>
+  <data name="Steam_NoWorkshop" xml:space="preserve"><value>此应用不支持Steam创意工坊</value></data>
+  <data name="Steam_NoDescription" xml:space="preserve"><value>暂时无法获取商店简介，仍可尝试启动。</value></data>
+  <data name="Steam_Unknown" xml:space="preserve"><value>暂无数据</value></data>
+  <data name="Steam_AuthHint" xml:space="preserve"><value>如需登录或选择启动项，请在目标电脑的Steam窗口中完成。</value></data>
+  <data name="Steam_Target" xml:space="preserve"><value>目标电脑</value></data>
+  <data name="Steam_NoHost" xml:space="preserve"><value>没有在线且已开启快捷启动的Windows电脑。</value></data>
+  <data name="Steam_Loading" xml:space="preserve"><value>正在读取Steam库</value></data>
+  <data name="Steam_OpenError" xml:space="preserve"><value>无法打开链接，请稍后重试。</value></data>
+  <data name="Steam_Details" xml:space="preserve"><value>查看详情</value></data>
+  <data name="Steam_AlreadyAdded" xml:space="preserve"><value>此应用已添加到这台电脑的快捷启动。</value></data>
+  <data name="Steam_Saved" xml:space="preserve"><value>已保存</value></data>
+  <data name="Steam_Account" xml:space="preserve"><value>登录或切换Steam账号</value></data>
+  <data name="Steam_Switch" xml:space="preserve"><value>选择账号并启动</value></data>
+  <data name="Steam_Guest" xml:space="preserve"><value>会先在目标电脑打开Steam账户选择器，需要时重启空闲的Steam。临时登录请只使用可信电脑，在Steam中选择添加账号，取消记住我，再用Steam手机应用扫码。结束前请在Steam里退出此账号，断开远控不会注销Steam。</value></data>
+  <data name="Ink_Mode" xml:space="preserve"><value>标注</value></data>
+  <data name="Ink_Pencil" xml:space="preserve"><value>铅笔</value></data>
+  <data name="Ink_Watercolor" xml:space="preserve"><value>水彩笔</value></data>
+  <data name="Ink_Crayon" xml:space="preserve"><value>蜡笔</value></data>
+  <data name="Ink_Arrow" xml:space="preserve"><value>箭头</value></data>
+  <data name="Ink_Rectangle" xml:space="preserve"><value>矩形</value></data>
+  <data name="Ink_Oval" xml:space="preserve"><value>椭圆</value></data>
+  <data name="Ink_Erase" xml:space="preserve"><value>橡皮擦</value></data>
+  <data name="Ink_Undo" xml:space="preserve"><value>撤销</value></data>
+  <data name="Ink_Redo" xml:space="preserve"><value>重做</value></data>
+  <data name="Ink_Color" xml:space="preserve"><value>颜色</value></data>
+  <data name="Ink_Width" xml:space="preserve"><value>粗细</value></data>
+  <data name="Ink_Clear" xml:space="preserve"><value>清空标注</value></data>
+  <data name="Ink_Close" xml:space="preserve"><value>结束标注</value></data>
+  <data name="Ink_Shared" xml:space="preserve"><value>被控端可见</value></data>
+  <data name="Ink_Private" xml:space="preserve"><value>仅自己可见</value></data>
+  <data name="Ink_Through" xml:space="preserve"><value>穿透操作</value></data>
+  <data name="Ink_Draw" xml:space="preserve"><value>继续绘制</value></data>
+  <data name="Ink_Move" xml:space="preserve"><value>移动工具栏</value></data>
+  <data name="Ink_Tools" xml:space="preserve"><value>画笔和形状</value></data>
+  <data name="Ink_LocalOnly" xml:space="preserve"><value>标注暂时只在本机显示</value></data>
+  <data name="Term_Title" xml:space="preserve"><value>终端</value></data>
+  <data name="Term_List" xml:space="preserve"><value>终端列表</value></data>
+  <data name="Term_Local" xml:space="preserve"><value>本机终端</value></data>
+  <data name="Term_New" xml:space="preserve"><value>新建终端</value></data>
+  <data name="Term_Refresh" xml:space="preserve"><value>刷新</value></data>
+  <data name="Term_Open" xml:space="preserve"><value>打开</value></data>
+  <data name="Term_Detach" xml:space="preserve"><value>保留并返回</value></data>
+  <data name="Term_Terminate" xml:space="preserve"><value>终止</value></data>
+  <data name="Term_EndConfirm" xml:space="preserve"><value>终止后，终端及其中运行的任务将立即结束，无法恢复。</value></data>
+  <data name="Term_Cancel" xml:space="preserve"><value>取消</value></data>
+  <data name="Term_OK" xml:space="preserve"><value>确定</value></data>
+  <data name="Term_Empty" xml:space="preserve"><value>暂无终端</value></data>
+  <data name="Term_Loading" xml:space="preserve"><value>正在获取终端列表</value></data>
+  <data name="Term_Default" xml:space="preserve"><value>默认终端</value></data>
+  <data name="Term_PowerShell" xml:space="preserve"><value>PowerShell</value></data>
+  <data name="Term_Cmd" xml:space="preserve"><value>命令提示符</value></data>
+  <data name="Term_Shell" xml:space="preserve"><value>系统Shell</value></data>
+  <data name="Term_Git" xml:space="preserve"><value>Git终端</value></data>
+  <data name="Term_GitBash" xml:space="preserve"><value>Git Bash</value></data>
+  <data name="Term_Attached" xml:space="preserve"><value>使用中</value></data>
+  <data name="Term_Idle" xml:space="preserve"><value>已保留</value></data>
+  <data name="Term_Unavailable" xml:space="preserve"><value>终端暂不可用，请确认已启用加密和输入控制。</value></data>
+  <data name="Term_Denied" xml:space="preserve"><value>被控端未允许这次终端操作。</value></data>
+  <data name="Term_Busy" xml:space="preserve"><value>终端正在使用或已达到数量上限。</value></data>
+  <data name="Term_Wait" xml:space="preserve"><value>等待被控端确认</value></data>
+  <data name="Term_Ended" xml:space="preserve"><value>当前终端已断开。</value></data>
+  <data name="Term_Timeout" xml:space="preserve"><value>等待确认超时，请重试。</value></data>
+  <data name="Term_Old" xml:space="preserve"><value>对方版本仅支持单次终端连接。关闭窗口将结束这个终端。</value></data>
+  <data name="Term_IdleTime" xml:space="preserve"><value>终端闲置时长</value></data>
+  <data name="Term_IdleInfo" xml:space="preserve"><value>断开后自动结束终端的等待时间。可设为1至10080分钟，默认1440分钟。</value></data>
+  <data name="Term_Minutes" xml:space="preserve"><value>分钟</value></data>
+  <data name="Term_Hours" xml:space="preserve"><value>小时</value></data>
+  <data name="Term_Seconds" xml:space="preserve"><value>秒</value></data>
+  <data name="Term_Retained" xml:space="preserve"><value>断开后自动结束的闲置时长</value></data>
+  <data name="Term_Elapsed" xml:space="preserve"><value>运行时长</value></data>
+  <data name="Term_Left" xml:space="preserve"><value>剩余</value></data>
+  <data name="Term_Manage" xml:space="preserve"><value>管理终端</value></data>
+  <data name="Term_Back" xml:space="preserve"><value>返回列表</value></data>
+  <data name="Term_Keys" xml:space="preserve"><value>快捷操作</value></data>
+  <data name="Term_Copy" xml:space="preserve"><value>复制选中内容</value></data>
+  <data name="Term_Paste" xml:space="preserve"><value>粘贴</value></data>
+  <data name="Term_PasteConfirm" xml:space="preserve"><value>剪贴板包含换行或控制字符，粘贴可能立即执行命令。是否继续？</value></data>
+  <data name="Term_Clear" xml:space="preserve"><value>清空屏幕</value></data>
+  <data name="Term_Interrupt" xml:space="preserve"><value>中断</value></data>
+  <data name="Term_Up" xml:space="preserve"><value>上一条命令</value></data>
+  <data name="Term_Down" xml:space="preserve"><value>下一条命令</value></data>
+  <data name="Term_Find" xml:space="preserve"><value>查找</value></data>
+  <data name="Term_ZoomIn" xml:space="preserve"><value>放大字体</value></data>
+  <data name="Term_ZoomOut" xml:space="preserve"><value>缩小字体</value></data>
+  <data name="Term_ResetFont" xml:space="preserve"><value>恢复字号</value></data>
+  <data name="Term_Keyboard" xml:space="preserve"><value>键盘</value></data>
+  <data name="Term_Expired" xml:space="preserve"><value>此终端已结束，请刷新列表。</value></data>
+  <data name="Term_DefaultInfo" xml:space="preserve"><value>优先使用PowerShell，不可用时使用cmd。</value></data>
+  <data name="Term_Quick" xml:space="preserve"><value>常用按键</value></data>
+  <data name="Term_Auth" xml:space="preserve"><value>仅允许在本次加密远控中创建、重新连接和终止终端。断开后进程将保留至闲置超时，重新接入时需再次确认。</value></data>
+  <data name="Term_LocalInfo" xml:space="preserve"><value>管理当前电脑保留的终端。主动终止会结束其中运行的任务。</value></data>
+  <data name="Term_More" xml:space="preserve"><value>更多操作</value></data>
+  <data name="Term_Ctrl" xml:space="preserve"><value>Ctrl</value></data>
+  <data name="Term_Alt" xml:space="preserve"><value>Alt</value></data>
+  <data name="Term_Tab" xml:space="preserve"><value>Tab</value></data>
+  <data name="Term_Esc" xml:space="preserve"><value>Esc</value></data>
+  <data name="Term_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="Term_End" xml:space="preserve"><value>End</value></data>
+  <data name="Term_Enter" xml:space="preserve"><value>回车</value></data>
+  <data name="Term_Switch" xml:space="preserve"><value>切换终端</value></data>
+  <data name="Term_TooLong" xml:space="preserve"><value>粘贴内容超过128KiB，请分段粘贴。</value></data>
+  <data name="Term_Session" xml:space="preserve"><value>终端会话</value></data>
+  <data name="Term_LocalOnly" xml:space="preserve"><value>仅在本机操作可管理被控终端。</value></data>
+  <data name="Term_Admin" xml:space="preserve"><value>申请管理员权限</value></data>
+  <data name="Term_AdminHost" xml:space="preserve"><value>在本机打开管理员终端</value></data>
+  <data name="Term_AdminPrompt" xml:space="preserve"><value>主控端请求在这台电脑上打开独立的系统管理员终端。请只在信任对方时允许。系统可能要求你在本机确认或输入密码。关闭管理员终端可结束这次授权。</value></data>
+  <data name="Term_AdminInfo" xml:space="preserve"><value>请在被控电脑的系统窗口完成授权。Osmium不会保存或代填系统密码。重新连接时，仅能继续使用仍然打开且授权有效的系统窗口。</value></data>
+  <data name="Term_AdminDenied" xml:space="preserve"><value>未获得系统授权或对方设备不支持此操作。</value></data>
+  <data name="Term_AdminRequested" xml:space="preserve"><value>已请求系统授权，请在系统终端中继续。</value></data>
+  <data name="Term_LeftKey" xml:space="preserve"><value>←</value></data>
+  <data name="Term_RightKey" xml:space="preserve"><value>→</value></data>
+  <data name="Term_UpKey" xml:space="preserve"><value>↑</value></data>
+  <data name="Term_DownKey" xml:space="preserve"><value>↓</value></data>
 </root>

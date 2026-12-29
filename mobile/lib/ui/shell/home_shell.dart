@@ -19,6 +19,7 @@ import 'package:osmium_mobile/services/signaling/signaling_client.dart';
 import 'package:osmium_mobile/services/update/mobile_update_service.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
+import 'package:osmium_mobile/ui/auth/phone_approvals.dart';
 import 'package:osmium_mobile/ui/auth/qr_login_confirm_page.dart';
 import 'package:osmium_mobile/ui/connect/connect_tab.dart';
 import 'package:osmium_mobile/ui/devices/devices_tab.dart';
@@ -62,6 +63,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
   StreamSubscription<Map<String, dynamic>>? _messagesSub;
   StreamSubscription<AccountSessionData?>? _messageAccountSub;
   StreamSubscription<void>? _reviewSub;
+  StreamSubscription<void>? _approvalSub;
+  late final _approvals = ref.read(phoneApprovalsProvider);
   late final _reviews = AvatarReviewMonitor(
     refresh: () async {
       if (mounted && _messageAccount.isLoggedIn) await _messageAccount.fetchAccountStatus();
@@ -123,6 +126,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     _stopVpnMonitoring();
     _messagesSub?.cancel();
     _reviewSub?.cancel();
+    _approvalSub?.cancel();
+    _approvals.detach();
     _reviews.dispose();
     _messageAccountSub?.cancel();
     _messageCenter.dispose();
@@ -161,7 +166,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     });
     _reviews.update(_messageAccount.session?.avatarReview ?? AvatarReview.none);
     _reviewSub = app.signaling.avatarReviewChanges.listen((_) => _reviews.request());
+    _approvalSub = app.signaling.phoneSignInRequests.listen((_) => unawaited(_approvals.check()));
     _messageAccountSub = _messageAccount.sessionStream.listen((session) {
+      if (mounted) _approvals.accountChanged();
       _reviews.update(session?.avatarReview ?? AvatarReview.none);
       if (mounted) _messageCenter.accountChanged();
     });
@@ -181,6 +188,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
         if (mounted) widget.onReady?.call();
       }
       if (!mounted) return;
+      _approvals.attach(context);
       unawaited(_checkForUpdate());
       unawaited(_messageCenter.refresh());
       final initialLink = await bridge.getInitialDeepLink();
@@ -414,6 +422,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _approvals.setForeground(state == AppLifecycleState.resumed);
     final app = ref.read(appControllerProvider);
     if (state == AppLifecycleState.resumed) {
       app.setAppLifecycleState(true);

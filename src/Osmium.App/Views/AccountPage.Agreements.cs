@@ -34,6 +34,8 @@ public sealed partial class AccountPage
     private void ResetAgreementConsent()
     {
         _agreementGeneration++;
+        AgreementsLoading.IsIndeterminate = false;
+        AgreementsLoading.Visibility = Visibility.Collapsed;
         _agreements = null;
         var account = App.Engine.AccountService;
         _agreementOrigin = account.GetServiceBaseUri();
@@ -49,11 +51,14 @@ public sealed partial class AccountPage
         AgreementsChangedText.Visibility = changed ? Visibility.Visible : Visibility.Collapsed;
         RetryAgreements.Visibility = Visibility.Collapsed;
         AgreementsLoading.Visibility = Visibility.Visible;
+        AgreementsLoading.IsIndeterminate = App.MainWindowInstance?.PresentationPaused != true;
         ApplyAuthAvailabilityUi();
         var account = App.Engine.AccountService;
         var manifest = await account.GetAgreementsAsync();
-        if (generation != _agreementGeneration || account.IsLoggedIn) return;
+        if (generation != _agreementGeneration) return;
+        AgreementsLoading.IsIndeterminate = false;
         AgreementsLoading.Visibility = Visibility.Collapsed;
+        if (account.IsLoggedIn) return;
         if (_agreementOrigin != account.GetServiceBaseUri()) manifest = null;
         _agreements = manifest;
         AgreementCheck.IsEnabled = manifest != null;

@@ -28,6 +28,7 @@ dependencies:
   shared_preferences: ^2.5.2
   shared_preferences_platform_interface: ^2.4.2
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.14.1
   file_picker: ^9.0.2
   path_provider: ^2.1.5
   wakelock_plus: ^1.2.10
@@ -49,6 +50,7 @@ flutter:
   assets:
     - assets/licenses/
     - assets/images/osmium_logo.png
+    - assets/images/aliyun.png
     - assets/images/osmium_launch_atlas.webp
     - assets/images/osmium_launch_frames.json
     - assets/images/windows_default_wallpaper.jpg

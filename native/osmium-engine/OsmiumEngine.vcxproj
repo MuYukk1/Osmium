@@ -214,6 +214,9 @@
     <ItemGroup>
         <ClInclude Include="include\OsmiumKcp.h"/>
         <ClInclude Include="include\OsmiumNative.h"/>
+        <ClInclude Include="include\OsmiumInk.h"/>
+        <ClInclude Include="include\LocalConsent.h"/>
+        <ClInclude Include="src\HostInk.h"/>
         <ClInclude Include="include\OsmiumProtocol.h"/>
         <ClInclude Include="src\AdvancedTuning.h"/>
         <ClInclude Include="src\ClientAudioPlayer.h"/>
@@ -265,6 +268,7 @@
         <ClCompile Include="src\WindowsCursor.cpp"/>
         <ClCompile Include="src\HostInputInjector.cpp"/>
         <ClCompile Include="src\HostPrivacyScreen.cpp"/>
+        <ClCompile Include="src\HostInk.cpp"/>
         <ClCompile Include="src\HostSmartMouse.cpp"/>
         <ClCompile Include="src\HostTouchInjector.cpp"/>
         <ClCompile Include="src\HostTextFocus.cpp"/>

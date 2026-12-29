@@ -1,11 +1,13 @@
 
 import 'dart:async';
+import 'package:osmium_network/remote_ink.dart';
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
+import 'package:osmium_network/feedback.dart';
 import 'package:osmium_network/https_channel.dart';
 import 'package:flutter/foundation.dart';
 import 'package:osmium_network/lan_channel.dart';
@@ -56,6 +58,7 @@ class SessionConnectRequest {
     this.accessCode = '',
     this.sameAccount = false,
     this.viewOnly = false,
+    this.openTerminal = false,
     this.extendedDisplay = false,
     this.fileTransferOnly = false,
     this.targetOsVersion = '',
@@ -72,6 +75,7 @@ class SessionConnectRequest {
   final String accessCode;
   final bool sameAccount;
   final bool viewOnly;
+  final bool openTerminal;
   final bool extendedDisplay;
   final bool fileTransferOnly;
   final String targetOsVersion;
@@ -249,6 +253,7 @@ class RemoteSessionController extends ChangeNotifier {
     required this.signaling,
     required OsmiumSettings initialSettings,
     this._host,
+    this.feedbackJournal,
     RemoteSessionProfile? profile,
     this.onProfileChanged,
     this.solveCaptcha,
@@ -271,6 +276,8 @@ class RemoteSessionController extends ChangeNotifier {
   final PlatformBridge platformBridge;
   final SignalingClient signaling;
   final HostSessionController? _host;
+  final FeedbackJournal? Function()? feedbackJournal;
+  FeedbackJournal? _feedback;
   VoidCallback? _releaseControllerSession;
 
   final ConnectCaptchaSolver? solveCaptcha;
@@ -550,6 +557,11 @@ class RemoteSessionController extends ChangeNotifier {
 
   Pointer<Void>? _transportHandle;
   Pointer<Void>? _sessionHandle;
+  late final inkBoard = InkBoard((bytes) {
+    final handle = _sessionHandle;
+    if (handle == null || _phase != SessionPhase.streaming) return false;
+    return engine.sendAuxData(handle, bytes);
+  });
   NativeKeyPair? _keyPair;
 
   CommunityRelayConnection? _videoCommunityRelay;
@@ -565,6 +577,7 @@ class RemoteSessionController extends ChangeNotifier {
   Timer? _statsTimer;
   Timer? _mainlandP2pTimer;
   bool _relaySwitchPending = false;
+  void Function()? _refreshRelayProbe;
   Timer? _firstFrameTimer;
 
   bool _mappingEncrypted=false;
@@ -596,12 +609,12 @@ class RemoteSessionController extends ChangeNotifier {
   SessionClipboard? _clipboard;
   SessionClipboard? get clipboard =>
       _hasReceivedFirstFrame && !_viewOnly && !_cancelling ? _clipboard : null;
-  bool get clipboardSharingPaused => !_settings.sharedClipboardEnabled;
+  bool get clipboardSharingPaused => !_settings.shareClipboard;
   // Focus only decides whether the local host should pause its own watcher.
   // Every enabled controller session can sync locally originated copies.
   bool get watchesLocalClipboard => canPushClipboard && isSessionFocused?.call() == true;
   bool get _canShareClipboard =>
-      _hasReceivedFirstFrame && !_viewOnly && !_cancelling &&
+      _hasReceivedFirstFrame && !_viewOnly && !_cancelling && _settings.shareClipboard &&
       (_lanChannel == null || _sessionEstablished) &&
       _host?.windowLocked != true && isClipboardLocked?.call() != true;
   bool get canPushClipboard => _canShareClipboard && _auxChannel?.canSendClipboard == true;
@@ -695,6 +708,7 @@ class RemoteSessionController extends ChangeNotifier {
     if (_disposed) return;
     if (next != SessionPhase.connectingRelay) _stopRelayCountdown();
     _phase = next;
+    if (next == SessionPhase.streaming) _feedback?.mark(5);
     _statusText = label;
     notifyListeners();
   }
@@ -742,9 +756,11 @@ class RemoteSessionController extends ChangeNotifier {
 
     if (_disposed || generation != _recovery.generation) return;
     final epoch = ++_connectEpoch;
+    _feedback?.finish();
+    _feedback = req.fileTransferOnly ? null : feedbackJournal?.call();
     _attemptNetwork = _recovery.revision;
     _recovery.watch(_networkChanged);
-    var relayOnly = !req.fileTransferOnly && (_settings.relayOnly || _recovery.relayPinned);
+    var relayOnly = !req.fileTransferOnly && _settings.relayOnly;
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
@@ -1391,7 +1407,7 @@ class RemoteSessionController extends ChangeNotifier {
         return true;
       }
 
-      engine.configureTransportP2pUpgrade(
+      void configureUpgrade() => engine.configureTransportP2pUpgrade(
         transport: _transportHandle!,
         enabled: !req.fileTransferOnly && !relayOnly,
         stunHost: relayOnly ? null : stunHost,
@@ -1399,6 +1415,8 @@ class RemoteSessionController extends ChangeNotifier {
         initialDelayMs: 1000,
         intervalMs: 15000,
       );
+      configureUpgrade();
+      _refreshRelayProbe = !req.fileTransferOnly && !relayOnly ? configureUpgrade : null;
 
       if (!req.fileTransferOnly) {
         preSurfaceFuture = platformBridge.createSurface(
@@ -1802,7 +1820,7 @@ class RemoteSessionController extends ChangeNotifier {
       if (!stillNeeded() || route.unavailable || route.routeId.isEmpty || route.relayToken.isEmpty) return;
       await _openVideoRelay(route, sessionToken, aborted, canOpen: stillNeeded);
     } catch (error) {
-      if (!aborted()) debugPrint('[OsmiumRelay] Live switch failed: ${error.runtimeType}');
+      if (!aborted() && stillNeeded()) debugPrint('[OsmiumRelay] Live switch failed: ${error.runtimeType}');
     } finally {
       if (subscription != null) unawaited(subscription.cancel());
       if (!aborted()) {
@@ -1826,24 +1844,19 @@ class RemoteSessionController extends ChangeNotifier {
     bool Function()? canOpen,
   }) async {
     _videoCommunityRelay?.close();
-    var opened = false;
     final connection = _videoCommunityRelay = CommunityRelayConnection(
       signaling,
-      (offer, cancelled, lost, commit) async {
-        final connected = await _connectCloudRelay(
-          sessionId: offer.sessionId,
-          relayPath: offer.relayPath,
-          relayToken: offer.relayToken,
-          sessionToken: sessionToken,
-          aborted: () => aborted() || cancelled(),
-          connectionLost: lost,
-          allocation: offer,
-          commit: commit,
-          canOpen: opened ? null : canOpen,
-        );
-        if (connected) opened = true;
-        return connected;
-      },
+      (offer, cancelled, lost, commit, beforeProof) => _connectCloudRelay(
+        sessionId: offer.sessionId,
+        relayPath: offer.relayPath,
+        relayToken: offer.relayToken,
+        sessionToken: sessionToken,
+        aborted: () => aborted() || cancelled(),
+        connectionLost: lost,
+        allocation: offer,
+        commit: commit,
+        beforeProof: beforeProof,
+      ),
       (defer) {
         _relayPumpTimer?.cancel();
         _relaySilenceTimer?.cancel();
@@ -1853,7 +1866,7 @@ class RemoteSessionController extends ChangeNotifier {
         closeRelaySocket(socket, defer);
       },
     );
-    final relayOk = await connection.start(route, progress: progress);
+    final relayOk = await connection.start(route, progress: progress, canOpen: canOpen);
     if (!relayOk && identical(_videoCommunityRelay, connection)) {
       _videoCommunityRelay = null;
       connection.close();
@@ -1871,7 +1884,7 @@ class RemoteSessionController extends ChangeNotifier {
     RelayFallbackEvent? allocation,
     CommitRelay? commit,
     RelayWaitSink? progress,
-    bool Function()? canOpen,
+    bool Function()? beforeProof,
   }) async {
     Uri? relayUri;
     HttpsChannel? opened;
@@ -1889,7 +1902,7 @@ class RemoteSessionController extends ChangeNotifier {
       final ws = allocation != null || progress == null
           ? await openHttpsRelay(targetUri, allocation?.node?.address, openSocket, headers)
           : await openRelaySocket(openSocket(), progress: progress);
-      if (aborted() || canOpen?.call() == false || _transportHandle == null) {
+      if (aborted() || _transportHandle == null) {
         await ws.close();
         return false;
       }
@@ -1901,8 +1914,8 @@ class RemoteSessionController extends ChangeNotifier {
       var socketBound = false;
       bool bindNative() {
         if (socketBound) return true;
-        if (aborted() || canOpen?.call() == false) return false;
-        if ((!_relayBound.contains(transportAddr) || canOpen != null || _isVideoOnRelay) &&
+        if (aborted()) return false;
+        if ((!_relayBound.contains(transportAddr) || beforeProof != null || _isVideoOnRelay) &&
             !engine.enableRelay(
               transport: transport,
               sessionToken16: sessionToken,
@@ -1918,6 +1931,7 @@ class RemoteSessionController extends ChangeNotifier {
 
       final inbound = await openRelayInbound(
         signaling, ws, allocation,
+        beforeProof: () => !aborted() && (beforeProof?.call() ?? true),
         commit: commit == null ? null : () => commit(
           () => !aborted() && ws.readyState == HttpsChannel.open && bindNative(),
         ),
@@ -2010,7 +2024,7 @@ class RemoteSessionController extends ChangeNotifier {
             deadlineMs: relayNowMs + peerTimeout.inMilliseconds);
       }
       final ready = await peerReady.future.timeout(peerTimeout, onTimeout: () {
-        if (canOpen != null || aborted() || !identical(_relayWs, ws)) {
+        if (beforeProof != null || aborted() || !identical(_relayWs, ws)) {
           peerReady.complete(false);
           return false;
         }
@@ -2071,7 +2085,7 @@ class RemoteSessionController extends ChangeNotifier {
         _relayWs = null;
         unawaited(opened.close());
       }
-      _logRelayFailure('connect', relayUri, sessionId, e);
+      if (!aborted()) _logRelayFailure('connect', relayUri, sessionId, e);
       return false;
     }
   }
@@ -2121,8 +2135,8 @@ class RemoteSessionController extends ChangeNotifier {
   void _publishAuxSettings() {
     if (_lanChannel != null && !_sessionEstablished) return;
     _auxChannel?.sendFeatureConfig(
-      sharedClipboard: !_viewOnly && _settings.sharedClipboardEnabled,
-      fileTransfer: !_viewOnly && _settings.fileTransferEnabled,
+      sharedClipboard: !_viewOnly && _settings.shareClipboard,
+      fileTransfer: !_viewOnly && _settings.shareClipboardFiles,
       direction: _settings.fileTransferDirection,
       clipboardInlineLimitBytes: _settings.clipboardInlineLimitBytes,
     );
@@ -2152,7 +2166,7 @@ class RemoteSessionController extends ChangeNotifier {
     _auxFilesSub = aux.filesReceivedStream.listen((paths) {
       if (_viewOnly ||
           _cancelling ||
-          !_settings.fileTransferEnabled ||
+          !_settings.shareClipboardFiles ||
           _settings.fileTransferDirection ==
               FileTransferDirection.controllerToHost) {
         return;
@@ -2232,6 +2246,7 @@ class RemoteSessionController extends ChangeNotifier {
                 _stopMic();
               }
               _hostStatus = next;
+              inkBoard.setDisplay(next.activeDisplayIndex);
               if (next.systemDisplay != null &&
                   next.systemDisplay != _systemDisplay) {
                 _systemDisplay = next.systemDisplay;
@@ -2380,6 +2395,8 @@ class RemoteSessionController extends ChangeNotifier {
     _statsTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
       if (_sessionHandle == null || _disposed) return;
       final next = engine.getStats(_sessionHandle);
+      _feedback?.sample(next.transportRoute, loss: next.packetLossPercent,
+          rttMs: next.rttMs, fps: next.fps, bitrateKbps: next.bitrateKbps);
       if (next.sessionActive && _recovery.needsRestart(
           _sessionHandle, next.transportRoute, _hasReceivedFirstFrame,
           switching: _relaySwitchPending)) {
@@ -2636,6 +2653,7 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   void _onFirstFrameRendered() {
+    if (!_hasReceivedFirstFrame) _feedback?.mark(19);
     _hasReceivedFirstFrame = true;
     _restoreAfterReconnect();
     if (_hostStatus.lockPinSupported) _pinAutofill?.update(_hostStatus);
@@ -2716,7 +2734,12 @@ class RemoteSessionController extends ChangeNotifier {
     Future<void>.delayed(const Duration(milliseconds: 850), () {
       if (_isStale(epoch) || revision != _recovery.revision) return;
       if (_phase == SessionPhase.streaming && _sessionHandle != null) {
-        if (SessionRecovery.silent(_sessionHandle)) _recoverStream();
+        if (SessionRecovery.silent(_sessionHandle)) {
+          _recoverStream();
+        } else if (_attemptNetwork != revision) {
+          _attemptNetwork = revision;
+          if (_isVideoOnRelay && !_relaySwitchPending) _refreshRelayProbe?.call();
+        }
       } else if (_attemptNetwork != revision && _request?.lanPeer == null &&
           (_phase == SessionPhase.negotiatingTransport || _phase == SessionPhase.connectingRelay)) {
         _retryNetwork();
@@ -2763,9 +2786,6 @@ class RemoteSessionController extends ChangeNotifier {
     final wait = _recovery.nextDelay(cooldownMs: cooldownMs, paired: paired);
     if (wait == null) return false;
     final generation = _recovery.generation;
-    if (!paired && !req.fileTransferOnly && engine.getTransportRoute(_transportHandle) == 4) {
-      _recovery.relayPinned = true;
-    }
     if (_sessionHandle != null) {
       engine.releaseHeldInput(_sessionHandle, includeKeys: true);
     }
@@ -2774,6 +2794,7 @@ class RemoteSessionController extends ChangeNotifier {
       if (!_disposed && reconnecting) notifyListeners();
     });
     _sendSessionEnd('NETWORK_PATH_LOST', failed: true);
+    _feedback?.mark(9);
     final release = _cleanupNative(notifySignaling: false);
     _hasReceivedFirstFrame = false;
     _stats = const SessionStatsSnapshot();
@@ -2819,6 +2840,7 @@ class RemoteSessionController extends ChangeNotifier {
     } else {
       _sendSessionEnd(reason, failed: true);
     }
+    _feedback?.mark(reason == 'Client connection timed out' ? 7 : 8);
     unawaited(_cleanupNative(notifySignaling: false));
     _clearControllerSession();
     final display = _formatRemoteEndReason(reason);
@@ -2832,6 +2854,7 @@ class RemoteSessionController extends ChangeNotifier {
     if (_disposed || _cancelling) return;
     if (transient && _request != null && _retryNetwork()) return;
     _recovery.reset();
+    _feedback?.mark(18);
     _sendSessionEnd(message, failed: true);
     unawaited(_cleanupNative(notifySignaling: false));
     _clearControllerSession();
@@ -2963,9 +2986,9 @@ class RemoteSessionController extends ChangeNotifier {
       );
     }
     final auxChanged =
-        _settings.sharedClipboardEnabled != next.sharedClipboardEnabled ||
+        _settings.shareClipboard != next.shareClipboard ||
         _settings.clipboardInlineLimitBytes != next.clipboardInlineLimitBytes ||
-        _settings.fileTransferEnabled != next.fileTransferEnabled ||
+        _settings.shareClipboardFiles != next.shareClipboardFiles ||
         _settings.fileTransferDirection != next.fileTransferDirection;
     final multiControllerChanged =
         _settings.multiController != next.multiController;
@@ -3497,6 +3520,8 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> _cleanupNative({required bool notifySignaling}) {
+    _feedback?.finish();
+    _feedback = null;
     _stopRelayCountdown();
     if (notifySignaling) _sendSessionEnd('CLIENT_CLOSED', failed: false);
     return _cleanupFuture ??= _releaseNative().whenComplete(() {
@@ -3570,6 +3595,7 @@ class RemoteSessionController extends ChangeNotifier {
     }
 
     if (_sessionHandle != null) {
+      inkBoard.stop();
       engine.stopSession(_sessionHandle);
       _sessionHandle = null;
     }
@@ -3580,6 +3606,7 @@ class RemoteSessionController extends ChangeNotifier {
     _relayWs = null;
 
     final transport = _transportHandle;
+    _refreshRelayProbe = null;
     _transportHandle = null;
     if (transport != null) {
       // An Isolate.run FFI call may still hold this transport. Defer the
@@ -3606,6 +3633,7 @@ class RemoteSessionController extends ChangeNotifier {
 
   @override
   void dispose() {
+    inkBoard.dispose();
     _disposed = true;
     disconnect(notifySignaling: true, resetState: false);
     super.dispose();

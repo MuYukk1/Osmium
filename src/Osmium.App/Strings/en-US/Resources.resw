@@ -140,6 +140,8 @@
   <data name="Host_AllowPrivacyScreen" xml:space="preserve"><value>Allow Remote Privacy Screen</value></data>
   <data name="Host_PrivacyScreenExitHint" xml:space="preserve"><value>Press Ctrl+Alt+Shift+P on this PC to exit the privacy screen</value></data>
   <data name="Host_PrivacyWallpaper" xml:space="preserve"><value>Privacy Screen Wallpaper</value></data>
+  <data name="Host_PrivacyWallpaperHint" xml:space="preserve"><value>The host shows this image when you turn on the privacy screen in the remote session.</value></data>
+  <data name="ImagePicker_FileType" xml:space="preserve"><value>Image files</value></data>
   <data name="Host_PrivacyWallpaperChoose" xml:space="preserve"><value>Choose Image</value></data>
   <data name="Host_PrivacyWallpaperChange" xml:space="preserve"><value>Change Image</value></data>
   <data name="Host_PrivacyWallpaperReset" xml:space="preserve"><value>Reset to Black</value></data>
@@ -208,6 +210,7 @@
   <data name="Set_NativeOptionFmt" xml:space="preserve"><value>{0} - Native</value></data>
   <data name="Set_FpsFollowHost" xml:space="preserve"><value>Follow host refresh rate</value></data>
   <data name="Session_TitlePacketLossFmt" xml:space="preserve"><value>{0:F2}% loss</value></data>
+  <data name="Session_DismissNetworkWarning" xml:space="preserve"><value>Dismiss for this session</value></data>
   <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>Poor network connection. Audio and video may stutter, and input may be delayed.</value></data>
   <data name="Session_BandwidthDropNotice" xml:space="preserve"><value>Frames dropped. Bandwidth may be limited.&#xA;Try lowering Video Bitrate in Control Center - Quality.</value></data>
   <data name="Session_AutomaticRelayFallback" xml:space="preserve"><value>Switch to relay during a session</value></data>
@@ -271,7 +274,7 @@
   <data name="Set_IPv6DirectDesc" xml:space="preserve"><value>Both devices must enable this for new connections to use IPv6. Direct connections use IPv4 by default. LAN connections always use IPv4.</value></data>
   <data name="Set_ConservativeNatPunch" xml:space="preserve"><value>Conservative NAT Punch</value></data>
   <data name="Set_ConservativeNatPunchDesc" xml:space="preserve"><value>Lower local P2P probe concurrency if your router drops packets or stalls</value></data>
-  <data name="Set_ConnWarn" xml:space="preserve"><value>Show Connection Warnings</value></data>
+  <data name="Set_ConnWarn" xml:space="preserve"><value>Show network quality warnings</value></data>
   <data name="Set_ConfWarn" xml:space="preserve"><value>Show Configuration Warnings</value></data>
   <data name="Set_AudioChannels" xml:space="preserve"><value>Audio Channels</value></data>
   <data name="Set_AudioStereo" xml:space="preserve"><value>Stereo 2.0</value></data>
@@ -959,6 +962,9 @@
   <data name="Set_FileTransferCacheEmpty" xml:space="preserve"><value>No temporary file transfer cache to clear</value></data>
   <data name="Set_SecLocalLogs" xml:space="preserve"><value>Local Logs</value></data>
   <data name="Set_LocalLogsTitle" xml:space="preserve"><value>Local diagnostic logs</value></data>
+  <data name="Set_CrashReporting" xml:space="preserve"><value>Send error and crash reports</value></data>
+  <data name="Set_CrashReportingDesc" xml:space="preserve"><value>While signed in, share your account UID, sign-in method, exception message, stack trace and environment with administrators. Turning this off clears pending reports.</value></data>
+  <data name="Set_CrashReportingFailed" xml:space="preserve"><value>Could not save the reporting preference. Check write access to your local data folder.</value></data>
   <data name="Set_LocalLogsDesc" xml:space="preserve"><value>Local diagnostic and crash log files saved on this computer</value></data>
   <data name="Set_LocalLogsDescFmt" xml:space="preserve"><value>{0} log file(s), currently using {1}</value></data>
   <data name="Set_OpenLogDirBtn" xml:space="preserve"><value>Open Folder</value></data>
@@ -1155,6 +1161,9 @@
   <data name="Acc_ErrPasswordResetCooldownFmt" xml:space="preserve"><value>Password can only be reset once every 24 hours; please try again in {0}</value></data>
   <data name="Acc_OAuthSectionTitle" xml:space="preserve"><value>Or continue with</value></data>
   <data name="Acc_OAuthGoogleBtn" xml:space="preserve"><value>Google</value></data>
+  <data name="Acc_OAuthGitHubBtn" xml:space="preserve"><value>GitHub</value></data>
+  <data name="Acc_OAuthAppleBtn" xml:space="preserve"><value>Apple</value></data>
+  <data name="Acc_OAuthMicrosoftBtn" xml:space="preserve"><value>Microsoft</value></data>
   <data name="Acc_OAuthQqBtn" xml:space="preserve"><value>QQ</value></data>
   <data name="Acc_OAuthWechatBtn" xml:space="preserve"><value>WeChat</value></data>
   <data name="Acc_OAuthDialogTitleFmt" xml:space="preserve"><value>Sign in with {0}</value></data>
@@ -1282,12 +1291,12 @@
   <data name="QL_ErrLimitExceeded" xml:space="preserve"><value>Maximum Quick Launch app limit reached (100 apps).</value></data>
   <data name="QL_ErrGeneric" xml:space="preserve"><value>Operation failed. Please check the network and target computer status.</value></data>
   <data name="Acc_ModeLoginKey" xml:space="preserve"><value>Sign in with Login Key</value></data>
-  <data name="Acc_ModeLoginKeyDesc" xml:space="preserve"><value>Use a generated login key to sign in quickly without password or 2FA</value></data>
-  <data name="Acc_LoginKeyDialogDesc" xml:space="preserve"><value>Enter a login key created on your desktop or mobile Osmium app.</value></data>
+  <data name="Acc_ModeLoginKeyDesc" xml:space="preserve"><value>Use a passkey or enter an existing login key</value></data>
+  <data name="Acc_LoginKeyDialogDesc" xml:space="preserve"><value>Use a passkey with system verification or enter your existing login key.</value></data>
   <data name="Acc_LoginKeyInputLabel" xml:space="preserve"><value>Login Key</value></data>
   <data name="Acc_LoginKeyInputPlaceholder" xml:space="preserve"><value>Enter login key starting with osmk_</value></data>
   <data name="Acc_RowTwoFa" xml:space="preserve"><value>Two-Factor Authentication (2FA)</value></data>
-  <data name="Acc_RowTwoFaDesc" xml:space="preserve"><value>Require a 6-digit authenticator code when signing in with email and password</value></data>
+  <data name="Acc_RowTwoFaDesc" xml:space="preserve"><value>Confirm sign-in with your authenticator, email or a paired phone</value></data>
   <data name="Acc_TwoFaEnabled" xml:space="preserve"><value>Enabled</value></data>
   <data name="Acc_TwoFaDisabled" xml:space="preserve"><value>Disabled</value></data>
   <data name="Acc_EnableTwoFaBtn" xml:space="preserve"><value>Enable 2FA</value></data>
@@ -1310,7 +1319,7 @@
   <data name="Acc_RemoveBtn" xml:space="preserve"><value>Remove</value></data>
   <data name="Acc_Loading" xml:space="preserve"><value>Loading...</value></data>
   <data name="Acc_RowLoginKeys" xml:space="preserve"><value>Login Keys</value></data>
-  <data name="Acc_RowLoginKeysDesc" xml:space="preserve"><value>Create high-entropy keys for quick passwordless sign-in across devices</value></data>
+  <data name="Acc_RowLoginKeysDesc" xml:space="preserve"><value>Add a passkey or manage login keys across your devices</value></data>
   <data name="Acc_ManageLoginKeysBtn" xml:space="preserve"><value>Manage Keys</value></data>
   <data name="Acc_CreateLoginKeyBtn" xml:space="preserve"><value>Create Key</value></data>
   <data name="Acc_LoginKeysEmpty" xml:space="preserve"><value>No login keys yet. Click below to create one.</value></data>
@@ -1703,9 +1712,9 @@
   <data name="Shell_CredentialsDescription" xml:space="preserve"><value>Delete saved credentials from this device or the cloud</value></data>
   <data name="Shell_ManageCredentials" xml:space="preserve"><value>Manage</value></data>
   <data name="About_VersionFmt" xml:space="preserve"><value>Version {0}</value></data>
-  <data name="Shell_MenuAction" xml:space="preserve"><value>Shell assistance</value></data>
+  <data name="Shell_MenuAction" xml:space="preserve"><value>Terminals</value></data>
   <data name="Shell_ApprovalTitle" xml:space="preserve"><value>Allow remote shell assistance?</value></data>
-  <data name="Shell_DirectApprovalMessageFmt" xml:space="preserve"><value>Device {0} is requesting a local terminal. If allowed, it can run commands with the current Windows user’s permissions. Ending the remote session closes the terminal.</value></data>
+  <data name="Shell_DirectApprovalMessageFmt" xml:space="preserve"><value>Device {0} requests command execution as the current standard user. Approval allows it to create, reattach and stop its terminals in this session. Processes may continue until the idle timeout after disconnection. Reconnecting requires approval.</value></data>
   <data name="PortMapping_ApprovalTitle" xml:space="preserve"><value>Allow port mapping?</value></data>
   <data name="Shell_ApprovalMessageFmt" xml:space="preserve"><value>{0} requests a shell on this computer. This grants command access after local SSH authentication.</value></data>
   <data name="PortMapping_ApprovalMessageFmt" xml:space="preserve"><value>{0} is requesting access to {1} through this computer.</value></data>
@@ -1768,8 +1777,19 @@
   <data name="FastUpdate_InstallNow" xml:space="preserve"><value>Update now</value></data>
   <data name="FastUpdate_Help" xml:space="preserve"><value>Osmium.Updater.exe [--launch] [--startup] [--quiet]&#10;Recover an interrupted update and start Osmium. The main app starts updates and installation.</value></data>
   <data name="Peer_RemoteUpdate" xml:space="preserve"><value>Update remotely</value></data>
-  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>Check for and install the latest available version on {0}? The device will go offline during the update.</value></data>
-  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>The device has started updating.</value></data>
+  <data name="Peer_RemoteUpdateCheck" xml:space="preserve"><value>Check for software updates</value></data>
+  <data name="Peer_RemoteUpdateInstall" xml:space="preserve"><value>Download and install update</value></data>
+  <data name="Peer_RemoteUpdateSending" xml:space="preserve"><value>Sending the update request to the device…</value></data>
+  <data name="Peer_RemoteUpdateVersion" xml:space="preserve"><value>{0} is running version {1}.</value></data>
+  <data name="Peer_RemoteUpdateAvailable" xml:space="preserve"><value>{0} can be updated from {1} to {2}.</value></data>
+  <data name="Peer_RemoteUpdateEstimate" xml:space="preserve"><value>The server checked this older client’s version. The device will check again before installation.</value></data>
+  <data name="Peer_RemoteUpdateUnknownArch" xml:space="preserve"><value>The device did not report its architecture and the available versions differ. Check for updates on that device.</value></data>
+  <data name="Peer_RemoteUpdateManual" xml:space="preserve"><value>This release must be installed manually on the target device.</value></data>
+  <data name="Peer_RemoteUpdateChanged" xml:space="preserve"><value>The available version has changed. Check for updates again.</value></data>
+  <data name="Peer_RemoteUpdateDisconnect" xml:space="preserve"><value>Continuing will disconnect your current remote session with this device.</value></data>
+  <data name="Peer_RemoteUpdateNotice" xml:space="preserve"><value>The device will go offline briefly. Windows may require approval on the target device.</value></data>
+  <data name="Peer_RemoteUpdateConfirm" xml:space="preserve"><value>Check for, download, and install the latest available version on {0}?</value></data>
+  <data name="Peer_RemoteUpdateStarted" xml:space="preserve"><value>The device accepted the update. Installation will start after download and verification.</value></data>
   <data name="Peer_RemoteUpdateCurrent" xml:space="preserve"><value>The device is already running the latest available version.</value></data>
   <data name="Peer_RemoteUpdateBusy" xml:space="preserve"><value>The device is busy. Try again when it is idle.</value></data>
   <data name="Peer_RemoteUpdateUnavailable" xml:space="preserve"><value>The device is offline or does not support remote updates.</value></data>
@@ -1840,4 +1860,213 @@
   <data name="Acc_Recipients" xml:space="preserve"><value>Third parties and recipients</value></data>
   <data name="Acc_AgreementsChanged" xml:space="preserve"><value>The documents have changed. Review and confirm them again.</value></data>
   <data name="Acc_AgreementsRetry" xml:space="preserve"><value>Unable to load agreements. Retry</value></data>
+  <data name="Feedback_Title" xml:space="preserve"><value>Feedback</value></data>
+  <data name="Feedback_Suggest" xml:space="preserve"><value>Suggestions</value></data>
+  <data name="Feedback_New" xml:space="preserve"><value>New report</value></data>
+  <data name="Feedback_Mine" xml:space="preserve"><value>My reports</value></data>
+  <data name="Feedback_Update" xml:space="preserve"><value>Add to report</value></data>
+  <data name="Feedback_Upload" xml:space="preserve"><value>Upload and continue</value></data>
+  <data name="Feedback_Latest" xml:space="preserve"><value>Upload latest session</value></data>
+  <data name="Feedback_Local" xml:space="preserve"><value>Local session logs (up to 6, 10 MB total)</value></data>
+  <data name="Feedback_Hint" xml:space="preserve"><value>Selected logs are uploaded in full with public IP addresses removed. Local addresses are preserved. Only you and administrators can view the logs. Preview them before attaching them to a new or existing report.</value></data>
+  <data name="Feedback_SizeExceeded" xml:space="preserve"><value>Selected logs exceed 10 MB. Choose fewer or smaller logs and try again.</value></data>
+  <data name="Feedback_Legacy" xml:space="preserve"><value>Older log, account unverified</value></data>
+  <data name="Feedback_Host" xml:space="preserve"><value>Host</value></data>
+  <data name="Feedback_Controller" xml:space="preserve"><value>Controller</value></data>
+  <data name="Feedback_Empty" xml:space="preserve"><value>No local session logs yet. You can still submit a report.</value></data>
+  <data name="Feedback_Manual" xml:space="preserve"><value>Sign in to Osmium inside the feedback page in this app. To attach local logs, sign in to the official service in the app first.</value></data>
+  <data name="Feedback_OpenFailed" xml:space="preserve"><value>Could not open feedback. Try again or sign in manually inside the app without logs.</value></data>
+  <data name="Feedback_Web" xml:space="preserve"><value>Sign in manually</value></data>
+  <data name="Feedback_ReadFailed" xml:space="preserve"><value>Couldn't read local logs. You can still submit feedback.</value></data>
+  <data name="Feedback_RecordFmt" xml:space="preserve"><value>{0} - {1} - {2}</value></data>
+  <data name="About_CloudProviderLabel" xml:space="preserve"><value>Cloud services by</value></data>
+  <data name="About_CloudProviderLambda" xml:space="preserve"><value>Λ Lambda</value></data>
+  <data name="About_CloudProviderAnd" xml:space="preserve"><value>and</value></data>
+  <data name="About_CloudProviderAliyun" xml:space="preserve"><value>Aliyun</value></data>
+  <data name="Acc_DeviceKeyLogin" xml:space="preserve"><value>Use a passkey</value></data>
+  <data name="Acc_DeviceKeyAdd" xml:space="preserve"><value>Add passkey</value></data>
+  <data name="Acc_DeviceKeyAbout" xml:space="preserve"><value>Use Windows Hello or a security key. Osmium stores the public key. Accounts with two-step verification still require the second step.</value></data>
+  <data name="Acc_DeviceKeyLabel" xml:space="preserve"><value>Passkey</value></data>
+  <data name="Acc_DeviceKeyCancelled" xml:space="preserve"><value>System verification was cancelled or no matching key was found.</value></data>
+  <data name="Acc_DeviceKeyFailed" xml:space="preserve"><value>Unable to use this key. Check Windows Hello or your security key.</value></data>
+  <data name="Acc_PhoneRequest" xml:space="preserve"><value>Confirm on phone</value></data>
+  <data name="Acc_PhoneInstructions" xml:space="preserve"><value>Enter this number in Osmium on your paired phone and approve the sign-in within two minutes.</value></data>
+  <data name="Acc_PhoneFallback" xml:space="preserve"><value>Use authenticator instead</value></data>
+  <data name="Acc_PhoneDenied" xml:space="preserve"><value>Your phone declined the sign-in.</value></data>
+  <data name="Acc_PhoneExpired" xml:space="preserve"><value>Confirmation expired. Use your authenticator instead.</value></data>
+  <data name="FastUpdate_DownloadInstaller" xml:space="preserve"><value>Downloading the installer</value></data>
+  <data name="FastUpdate_CheckInstaller" xml:space="preserve"><value>Verifying the installer</value></data>
+  <data name="FastUpdate_LaunchInstaller" xml:space="preserve"><value>Starting the installer</value></data>
+  <data name="FastUpdate_InstallerInvalid" xml:space="preserve"><value>The installer does not match the published release. Download it again or contact the administrator.</value></data>
+  <data name="FastUpdate_InstallerPermission" xml:space="preserve"><value>The installer was not started. Try again and approve the system prompt.</value></data>
+  <data name="Acc_FactorEmailSend" xml:space="preserve"><value>Send an email code</value></data>
+  <data name="Acc_FactorEmailResend" xml:space="preserve"><value>Resend email code</value></data>
+  <data name="Acc_FactorEmailExisting" xml:space="preserve"><value>Use the code sent by email</value></data>
+  <data name="Acc_FactorEmailSent" xml:space="preserve"><value>Enter the 6-digit code sent to {0}.</value></data>
+  <data name="Set_SessionClipboard" xml:space="preserve"><value>Allow clipboard sharing in remote sessions</value></data>
+  <data name="Set_SessionClipboardDesc" xml:space="preserve"><value>Allow clipboard sharing when controlling another device or being controlled. Turning this off stops text, image and file sharing via the clipboard without changing device preferences or standalone file transfer.</value></data>
+  <data name="Session_ClipboardDisabledBySettings" xml:space="preserve"><value>Clipboard sharing is disabled in settings</value></data>
+  <data name="Set_SessionClipboardLocked" xml:space="preserve"><value>While this device is being controlled, sharing can only be turned off. You can turn it back on after the session.</value></data>
+  <data name="Steam_Library" xml:space="preserve"><value>Steam library</value></data>
+  <data name="Steam_LibraryHint" xml:space="preserve"><value>Browse Steam games and software installed on your Windows PC</value></data>
+  <data name="Steam_Search" xml:space="preserve"><value>Search by name or Steam AppID</value></data>
+  <data name="Steam_Refresh" xml:space="preserve"><value>Rescan</value></data>
+  <data name="Steam_Installed" xml:space="preserve"><value>Installed</value></data>
+  <data name="Steam_Added" xml:space="preserve"><value>Added</value></data>
+  <data name="Steam_Select" xml:space="preserve"><value>Choose an app</value></data>
+  <data name="Steam_Add" xml:space="preserve"><value>Add to Quick Launch</value></data>
+  <data name="Steam_Empty" xml:space="preserve"><value>No installed apps match your search.</value></data>
+  <data name="Steam_Partial" xml:space="preserve"><value>Some libraries are unavailable. Other apps are shown.</value></data>
+  <data name="Steam_Missing" xml:space="preserve"><value>Steam was not found on this PC.</value></data>
+  <data name="Steam_GameMissing" xml:space="preserve"><value>This app was not found on the target PC. Rescan the Steam library.</value></data>
+  <data name="Steam_OfflineHost" xml:space="preserve"><value>The PC is offline. Its Steam library is unavailable.</value></data>
+  <data name="Steam_NotSupported" xml:space="preserve"><value>Update Osmium on the target Windows PC to a version with Steam library support.</value></data>
+  <data name="Steam_Unavailable" xml:space="preserve"><value>Steam information is temporarily unavailable. Try again later.</value></data>
+  <data name="Steam_Disabled" xml:space="preserve"><value>Enable Quick Launch on the Windows PC and sign in with the same account.</value></data>
+  <data name="Steam_Busy" xml:space="preserve"><value>An app or update is active in Steam. Finish it on the target PC before switching modes.</value></data>
+  <data name="Steam_Restart" xml:space="preserve"><value>Steam could not switch modes safely. Exit Steam normally on the target PC and try again.</value></data>
+  <data name="Steam_InvalidClient" xml:space="preserve"><value>The Steam client could not be verified as signed by Valve. Launch cancelled.</value></data>
+  <data name="Steam_Title" xml:space="preserve"><value>Steam launch mode</value></data>
+  <data name="Steam_Global" xml:space="preserve"><value>Default for all Steam apps</value></data>
+  <data name="Steam_Specific" xml:space="preserve"><value>Launch mode for this app</value></data>
+  <data name="Steam_Inherit" xml:space="preserve"><value>Use global setting</value></data>
+  <data name="Steam_Ask" xml:space="preserve"><value>Always ask</value></data>
+  <data name="Steam_Online" xml:space="preserve"><value>Launch online</value></data>
+  <data name="Steam_Offline" xml:space="preserve"><value>Launch offline</value></data>
+  <data name="Steam_Remember" xml:space="preserve"><value>Remember for this app</value></data>
+  <data name="Steam_Note" xml:space="preserve"><value>Switching modes may restart Steam. Offline mode requires a previous sign-in and completed updates. Some apps still require online verification.</value></data>
+  <data name="Steam_PolicyHint" xml:space="preserve"><value>Shared across devices on this account. Per-app choices override the global setting.</value></data>
+  <data name="Steam_Settings" xml:space="preserve"><value>Steam launch settings</value></data>
+  <data name="Steam_Overrides" xml:space="preserve"><value>App overrides</value></data>
+  <data name="Steam_SaveFailed" xml:space="preserve"><value>Could not sync Steam preferences. Try again later.</value></data>
+  <data name="Steam_Choose" xml:space="preserve"><value>Choose how to launch</value></data>
+  <data name="Steam_Confirm" xml:space="preserve"><value>Confirm</value></data>
+  <data name="Steam_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Steam_Back" xml:space="preserve"><value>Back</value></data>
+  <data name="Steam_Next" xml:space="preserve"><value>Next</value></data>
+  <data name="Steam_Previous" xml:space="preserve"><value>Previous</value></data>
+  <data name="Steam_Manage" xml:space="preserve"><value>Manage</value></data>
+  <data name="Steam_Launch" xml:space="preserve"><value>Launch</value></data>
+  <data name="Steam_Publisher" xml:space="preserve"><value>Publisher</value></data>
+  <data name="Steam_Version" xml:space="preserve"><value>File version</value></data>
+  <data name="Steam_Build" xml:space="preserve"><value>Steam build ID</value></data>
+  <data name="Steam_Size" xml:space="preserve"><value>Installed size</value></data>
+  <data name="Steam_Id" xml:space="preserve"><value>AppID</value></data>
+  <data name="Steam_About" xml:space="preserve"><value>About</value></data>
+  <data name="Steam_Community" xml:space="preserve"><value>Community hub</value></data>
+  <data name="Steam_Workshop" xml:space="preserve"><value>Workshop</value></data>
+  <data name="Steam_OpenWorkshop" xml:space="preserve"><value>Open Workshop in Steam</value></data>
+  <data name="Steam_NoWorkshop" xml:space="preserve"><value>This app does not support Steam Workshop</value></data>
+  <data name="Steam_NoDescription" xml:space="preserve"><value>Store information is unavailable. You can still launch this app.</value></data>
+  <data name="Steam_Unknown" xml:space="preserve"><value>Unavailable</value></data>
+  <data name="Steam_AuthHint" xml:space="preserve"><value>Complete any sign-in or launch options in Steam on the target PC.</value></data>
+  <data name="Steam_Target" xml:space="preserve"><value>Target PC</value></data>
+  <data name="Steam_NoHost" xml:space="preserve"><value>No online Windows PC has Quick Launch enabled.</value></data>
+  <data name="Steam_Loading" xml:space="preserve"><value>Loading Steam library</value></data>
+  <data name="Steam_OpenError" xml:space="preserve"><value>Could not open the link. Try again later.</value></data>
+  <data name="Steam_Details" xml:space="preserve"><value>View details</value></data>
+  <data name="Steam_AlreadyAdded" xml:space="preserve"><value>This app is already in Quick Launch for this PC.</value></data>
+  <data name="Steam_Saved" xml:space="preserve"><value>Saved</value></data>
+  <data name="Steam_Account" xml:space="preserve"><value>Sign in or switch Steam account</value></data>
+  <data name="Steam_Switch" xml:space="preserve"><value>Choose account and launch</value></data>
+  <data name="Steam_Guest" xml:space="preserve"><value>This opens the Steam account chooser on the target PC and may restart an idle Steam client. Only use a trusted PC. For a temporary login, add an account, turn off Remember me and scan the QR code with Steam Mobile. Sign out in Steam before leaving. Disconnecting does not sign you out.</value></data>
+  <data name="Ink_Mode" xml:space="preserve"><value>Annotate</value></data>
+  <data name="Ink_Pencil" xml:space="preserve"><value>Pencil</value></data>
+  <data name="Ink_Watercolor" xml:space="preserve"><value>Watercolor</value></data>
+  <data name="Ink_Crayon" xml:space="preserve"><value>Crayon</value></data>
+  <data name="Ink_Arrow" xml:space="preserve"><value>Arrow</value></data>
+  <data name="Ink_Rectangle" xml:space="preserve"><value>Rectangle</value></data>
+  <data name="Ink_Oval" xml:space="preserve"><value>Ellipse</value></data>
+  <data name="Ink_Erase" xml:space="preserve"><value>Erase stroke</value></data>
+  <data name="Ink_Undo" xml:space="preserve"><value>Undo</value></data>
+  <data name="Ink_Redo" xml:space="preserve"><value>Redo</value></data>
+  <data name="Ink_Color" xml:space="preserve"><value>Color</value></data>
+  <data name="Ink_Width" xml:space="preserve"><value>Width</value></data>
+  <data name="Ink_Clear" xml:space="preserve"><value>Clear annotations</value></data>
+  <data name="Ink_Close" xml:space="preserve"><value>End annotation</value></data>
+  <data name="Ink_Shared" xml:space="preserve"><value>Visible on host</value></data>
+  <data name="Ink_Private" xml:space="preserve"><value>Only visible to me</value></data>
+  <data name="Ink_Through" xml:space="preserve"><value>Interact through annotations</value></data>
+  <data name="Ink_Draw" xml:space="preserve"><value>Resume drawing</value></data>
+  <data name="Ink_Move" xml:space="preserve"><value>Move toolbar</value></data>
+  <data name="Ink_Tools" xml:space="preserve"><value>Pens and shapes</value></data>
+  <data name="Ink_LocalOnly" xml:space="preserve"><value>Annotations are temporarily local only</value></data>
+  <data name="Term_Title" xml:space="preserve"><value>Terminal</value></data>
+  <data name="Term_List" xml:space="preserve"><value>Terminals</value></data>
+  <data name="Term_Local" xml:space="preserve"><value>Local terminals</value></data>
+  <data name="Term_New" xml:space="preserve"><value>New terminal</value></data>
+  <data name="Term_Refresh" xml:space="preserve"><value>Refresh</value></data>
+  <data name="Term_Open" xml:space="preserve"><value>Open</value></data>
+  <data name="Term_Detach" xml:space="preserve"><value>Detach</value></data>
+  <data name="Term_Terminate" xml:space="preserve"><value>Terminate</value></data>
+  <data name="Term_EndConfirm" xml:space="preserve"><value>This closes the terminal and ends its running tasks. This cannot be undone.</value></data>
+  <data name="Term_Cancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="Term_OK" xml:space="preserve"><value>OK</value></data>
+  <data name="Term_Empty" xml:space="preserve"><value>No terminals yet</value></data>
+  <data name="Term_Loading" xml:space="preserve"><value>Loading terminals</value></data>
+  <data name="Term_Default" xml:space="preserve"><value>Default shell</value></data>
+  <data name="Term_PowerShell" xml:space="preserve"><value>PowerShell</value></data>
+  <data name="Term_Cmd" xml:space="preserve"><value>Command Prompt</value></data>
+  <data name="Term_Shell" xml:space="preserve"><value>System shell</value></data>
+  <data name="Term_Git" xml:space="preserve"><value>Git terminal</value></data>
+  <data name="Term_GitBash" xml:space="preserve"><value>Git Bash</value></data>
+  <data name="Term_Attached" xml:space="preserve"><value>Attached</value></data>
+  <data name="Term_Idle" xml:space="preserve"><value>Detached</value></data>
+  <data name="Term_Unavailable" xml:space="preserve"><value>Terminal unavailable. Check encryption and input permissions.</value></data>
+  <data name="Term_Denied" xml:space="preserve"><value>The remote computer declined terminal access.</value></data>
+  <data name="Term_Busy" xml:space="preserve"><value>The terminal is busy or the session limit was reached.</value></data>
+  <data name="Term_Wait" xml:space="preserve"><value>Waiting for approval</value></data>
+  <data name="Term_Ended" xml:space="preserve"><value>Terminal disconnected.</value></data>
+  <data name="Term_Timeout" xml:space="preserve"><value>Approval timed out. Try again.</value></data>
+  <data name="Term_Old" xml:space="preserve"><value>This version supports a single terminal only. Closing the window ends that terminal.</value></data>
+  <data name="Term_IdleTime" xml:space="preserve"><value>Terminal idle timeout</value></data>
+  <data name="Term_IdleInfo" xml:space="preserve"><value>End detached terminals after 1 to 10080 minutes. The default is 1440 minutes.</value></data>
+  <data name="Term_Minutes" xml:space="preserve"><value> min</value></data>
+  <data name="Term_Hours" xml:space="preserve"><value> h</value></data>
+  <data name="Term_Seconds" xml:space="preserve"><value> s</value></data>
+  <data name="Term_Retained" xml:space="preserve"><value>Idle timeout after detaching</value></data>
+  <data name="Term_Elapsed" xml:space="preserve"><value>Running time</value></data>
+  <data name="Term_Left" xml:space="preserve"><value>Remaining</value></data>
+  <data name="Term_Manage" xml:space="preserve"><value>Manage terminals</value></data>
+  <data name="Term_Back" xml:space="preserve"><value>Back to list</value></data>
+  <data name="Term_Keys" xml:space="preserve"><value>Shortcuts</value></data>
+  <data name="Term_Copy" xml:space="preserve"><value>Copy selection</value></data>
+  <data name="Term_Paste" xml:space="preserve"><value>Paste</value></data>
+  <data name="Term_PasteConfirm" xml:space="preserve"><value>The clipboard contains line breaks or control characters. Pasting could run commands immediately. Continue?</value></data>
+  <data name="Term_Clear" xml:space="preserve"><value>Clear screen</value></data>
+  <data name="Term_Interrupt" xml:space="preserve"><value>Interrupt</value></data>
+  <data name="Term_Up" xml:space="preserve"><value>Previous command</value></data>
+  <data name="Term_Down" xml:space="preserve"><value>Next command</value></data>
+  <data name="Term_Find" xml:space="preserve"><value>Find</value></data>
+  <data name="Term_ZoomIn" xml:space="preserve"><value>Larger font</value></data>
+  <data name="Term_ZoomOut" xml:space="preserve"><value>Smaller font</value></data>
+  <data name="Term_ResetFont" xml:space="preserve"><value>Reset font size</value></data>
+  <data name="Term_Keyboard" xml:space="preserve"><value>Keyboard</value></data>
+  <data name="Term_Expired" xml:space="preserve"><value>This terminal has ended. Refresh the list.</value></data>
+  <data name="Term_DefaultInfo" xml:space="preserve"><value>Prefer PowerShell and fall back to cmd.</value></data>
+  <data name="Term_Quick" xml:space="preserve"><value>Quick keys</value></data>
+  <data name="Term_Auth" xml:space="preserve"><value>Allow creating, resuming and stopping terminals during this encrypted session. Detached processes remain until the idle timeout. A new connection requires fresh approval.</value></data>
+  <data name="Term_LocalInfo" xml:space="preserve"><value>Manage terminals kept on this computer. Terminating a session ends its running tasks.</value></data>
+  <data name="Term_More" xml:space="preserve"><value>More actions</value></data>
+  <data name="Term_Ctrl" xml:space="preserve"><value>Ctrl</value></data>
+  <data name="Term_Alt" xml:space="preserve"><value>Alt</value></data>
+  <data name="Term_Tab" xml:space="preserve"><value>Tab</value></data>
+  <data name="Term_Esc" xml:space="preserve"><value>Esc</value></data>
+  <data name="Term_Home" xml:space="preserve"><value>Home</value></data>
+  <data name="Term_End" xml:space="preserve"><value>End</value></data>
+  <data name="Term_Enter" xml:space="preserve"><value>Enter</value></data>
+  <data name="Term_Switch" xml:space="preserve"><value>Switch terminal</value></data>
+  <data name="Term_TooLong" xml:space="preserve"><value>Paste is limited to 128 KiB. Split this text into smaller parts.</value></data>
+  <data name="Term_Session" xml:space="preserve"><value>Session</value></data>
+  <data name="Term_LocalOnly" xml:space="preserve"><value>Host terminals can only be managed locally.</value></data>
+  <data name="Term_Admin" xml:space="preserve"><value>Request administrator access</value></data>
+  <data name="Term_AdminHost" xml:space="preserve"><value>Open an administrator terminal here</value></data>
+  <data name="Term_AdminPrompt" xml:space="preserve"><value>The controller requests an administrator terminal on this computer. Allow only if you trust the user. The system may ask you to confirm or enter a password locally. Close the administrator terminal to end this access.</value></data>
+  <data name="Term_AdminInfo" xml:space="preserve"><value>Authorize in the system window on the remote computer. Osmium never stores or fills in your system password. After reconnecting, you can continue in the same system window while it remains open and authorized.</value></data>
+  <data name="Term_AdminDenied" xml:space="preserve"><value>Authorization was denied or unavailable on this computer.</value></data>
+  <data name="Term_AdminRequested" xml:space="preserve"><value>System authorization requested. Continue in the system terminal.</value></data>
+  <data name="Term_LeftKey" xml:space="preserve"><value>←</value></data>
+  <data name="Term_RightKey" xml:space="preserve"><value>→</value></data>
+  <data name="Term_UpKey" xml:space="preserve"><value>↑</value></data>
+  <data name="Term_DownKey" xml:space="preserve"><value>↓</value></data>
 </root>

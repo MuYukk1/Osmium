@@ -371,6 +371,28 @@ class OsmiumEngine {
     }
   }
 
+  Map<String, int> readPunchTiming(Pointer<Void> transport) {
+    final read = _bindings?.readPunchTiming;
+    if (read == null || transport == nullptr) return const {};
+    const capacity = 1024;
+    final buffer = calloc<Uint8>(capacity);
+    try {
+      final size = read(transport, buffer.cast<Utf8>(), capacity);
+      if (size <= 0 || size >= capacity) return const {};
+      final fields = jsonDecode(buffer.cast<Utf8>().toDartString(length: size));
+      if (fields is! Map<String, dynamic>) return const {};
+      return {
+        for (final entry in fields.entries)
+          if (entry.value is int) entry.key: entry.value as int,
+      };
+    } on FormatException {
+      // Missing or malformed optional diagnostics must not affect the session.
+      return const {};
+    } finally {
+      calloc.free(buffer);
+    }
+  }
+
   bool enableRelay({
     required Pointer<Void> transport,
     required Uint8List sessionToken16,

@@ -53,6 +53,8 @@ public sealed partial class MainWindow : Window
     private void MainWindow_AppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
         if (_forceExit) return;
+        SetPresentationPaused(!sender.IsVisible ||
+            sender.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized });
         if (_isRemoteWindowLocked)
         {
             if (sender.Presenter is OverlappedPresenter lockOp && lockOp.State == OverlappedPresenterState.Minimized)
@@ -234,8 +236,52 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private Task<bool> ConfirmShellOnUiAsync(string peer, bool direct, CancellationToken cancellation) =>
-        ConfirmPortMappingOnUiAsync(peer, "127.0.0.1", 22, cancellation, shell: true, directShell: direct);
+    private async Task<bool> ConfirmShellOnUiAsync(string peer, bool direct, CancellationToken cancellation)
+    {
+        Osmium.Core.Interop.NativeMethods.Osmium_LocalConsent(1);
+        try
+        {
+            return await ConfirmPortMappingOnUiAsync(peer, "127.0.0.1", 22, cancellation, shell: true, directShell: direct);
+        }
+        finally { Osmium.Core.Interop.NativeMethods.Osmium_LocalConsent(0); }
+    }
+
+    private Task<bool> RequestAdminTerminalOnUiAsync(CancellationToken cancellation)
+    {
+        var response = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!DispatcherQueue.TryEnqueue(async () =>
+        {
+            bool entered = false;
+            try
+            {
+                if (cancellation.IsCancellationRequested || !App.Engine.Coordinator.IsHostStreaming) return;
+                Osmium.Core.Interop.NativeMethods.Osmium_LocalConsent(1);
+                entered = true;
+                if (_isHiddenInTray) RestoreFromTray();
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = Content.XamlRoot,
+                    RequestedTheme = RootShellGrid.RequestedTheme,
+                    Title = LocalizationService.GetString("Term_AdminHost"),
+                    Content = LocalizationService.GetString("Term_AdminPrompt"),
+                    PrimaryButtonText = LocalizationService.GetString("Term_AdminHost"),
+                    CloseButtonText = LocalizationService.GetString("Dialog_Deny"),
+                    DefaultButton = ContentDialogButton.Close
+                };
+                using var registration = cancellation.Register(() => DispatcherQueue.TryEnqueue(() => dialog.Hide()));
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
+                    cancellation.IsCancellationRequested || !App.Engine.Coordinator.IsHostStreaming) return;
+                response.TrySetResult(ShellAssistanceWindow.OpenSystemTerminal());
+            }
+            catch { }
+            finally
+            {
+                if (entered) Osmium.Core.Interop.NativeMethods.Osmium_LocalConsent(0);
+                response.TrySetResult(false);
+            }
+        })) response.TrySetResult(false);
+        return response.Task;
+    }
 
     private Task<bool> ConfirmPortMappingOnUiAsync(string peer, string address, int port, CancellationToken cancellation) =>
         ConfirmPortMappingOnUiAsync(peer, address, port, cancellation, shell: false);

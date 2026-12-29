@@ -42,6 +42,10 @@ public sealed partial class AccountService
 
     private static bool RequiresAgreements(string path) => path is
         "/api/auth/login" or "/api/auth/login/key" or "/api/auth/login/2fa/verify" or
+        "/api/auth/login/2fa/email/send-code" or
+        "/api/auth/login/passkey/options" or "/api/auth/login/passkey/verify" or
+        "/api/auth/login/2fa/phone/options" or "/api/auth/login/2fa/phone/request" or
+        "/api/auth/login/2fa/phone/status" or "/api/auth/login/2fa/phone/cancel" or
         "/api/auth/recovery-login/send-code" or "/api/auth/recovery-login/confirm" or
         "/api/auth/qr/create" or "/api/auth/oauth/start" or
         "/api/auth/register/send-code" or "/api/auth/register/confirm";

@@ -46,7 +46,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev libjsoncpp-dev \
+            clang cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libsecret-1-dev libjsoncpp-dev \
             libavcodec-dev libavutil-dev libswscale-dev libpulse-dev \
             libx11-xcb-dev libxrandr-dev libxfixes-dev libxtst-dev \
             libpipewire-0.3-dev libei-dev xvfb xauth
@@ -96,5 +96,82 @@ jobs:
         with:
           name: Osmium-linux-${{ matrix.arch }}
           path: ${{ runner.temp }}/osmium-artifacts/
+          if-no-files-found: error
+          compression-level: 0
+
+  jammy:
+    name: Ubuntu 22.04 DEB (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - name: Install Ubuntu 22.04 build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git curl file unzip xz-utils zip python3 dpkg-dev build-essential \
+            clang llvm cmake ninja-build pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libsecret-1-dev libjsoncpp-dev libavcodec-dev libavutil-dev libswscale-dev \
+            libpulse-dev libx11-xcb-dev libxcb-shm0-dev libxrandr-dev libxfixes-dev \
+            libxtst-dev libxkbcommon-dev liblzma-dev libglu1-mesa
+          pkg-config --atleast-version=2.40 webkit2gtk-4.1
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust for the HTTP/3 runtime
+        run: |
+          arch=$(uname -m)
+          case "$arch" in
+            x86_64) sha=4acc9acc76d5079515b46346a485974457b5a79893cfb01112423c89aeb5aa10 ;;
+            aarch64) sha=9732d6c5e2a098d3521fca8145d826ae0aaa067ef2385ead08e6feac88fa5792 ;;
+            *) exit 1 ;;
+          esac
+          installer="$RUNNER_TEMP/rustup-init"
+          curl --fail --silent --show-error --retry 3 "https://static.rust-lang.org/rustup/archive/1.29.0/$arch-unknown-linux-gnu/rustup-init" -o "$installer"
+          echo "$sha  $installer" | sha256sum --check -
+          chmod +x "$installer"
+          "$installer" -y --no-modify-path --profile minimal --default-toolchain 1.94.1
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build against Jammy libraries
+        run: |
+          git clone --depth 1 --branch 3.47.9 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
+          flutter precache --linux
+          bash linux/flutter.sh pub get --enforce-lockfile
+          bash linux/flutter.sh build linux --release --no-pub
+
+      - name: Resolve and verify package dependencies on Ubuntu 22.04
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          bundle="linux/build/flutter-project/build/linux/$ARCH/release/bundle"
+          out="$RUNNER_TEMP/osmium-jammy"
+          deb=$(bash linux/package-deb.sh "$bundle" "$out")
+          dpkg-deb --field "$deb" Package Version Architecture Depends
+          apt-get --simulate --no-install-recommends install "$deb"
+          (cd "$out" && sha256sum *.deb > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Osmium-linux-ubuntu22.04-${{ matrix.arch }}
+          path: ${{ runner.temp }}/osmium-jammy/
           if-no-files-found: error
           compression-level: 0

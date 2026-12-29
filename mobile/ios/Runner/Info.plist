@@ -41,6 +41,8 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSFaceIDUsageDescription</key>
+	<string>使用面容ID确认创建或使用此设备的Osmium硬件密钥。</string>
 	<key>NSCameraUsageDescription</key>
 	<string>扫描 Osmium 登录或连接二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>

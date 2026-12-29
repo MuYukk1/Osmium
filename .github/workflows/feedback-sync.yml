@@ -1,0 +1,43 @@
+name: Feedback sync
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - .github/scripts/feedback-sync.mjs
+      - .github/workflows/feedback-sync.yml
+  workflow_dispatch:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  issues:
+    types: [edited, closed, reopened, deleted, transferred, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited, deleted]
+
+permissions: {}
+
+jobs:
+  sync:
+    if: github.repository == 'OsmiumRemote/Osmium' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: feedback-sync-${{ github.event.issue.number || 'queue' }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/heads/master
+          persist-credentials: false
+          sparse-checkout: .github/scripts/feedback-sync.mjs
+          sparse-checkout-cone-mode: false
+      - name: Synchronize linked discussions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FEEDBACK_DELETE_TOKEN: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') && secrets.FEEDBACK_DELETE_TOKEN || '' }}
+        run: node .github/scripts/feedback-sync.mjs

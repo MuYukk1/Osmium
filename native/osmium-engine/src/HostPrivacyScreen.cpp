@@ -18,6 +18,50 @@ namespace osmium
         constexpr int kExitHotkey = 1;
         constexpr UINT_PTR kCoverTimer = 1;
 
+        class PrivacyCursor
+        {
+            using Lifecycle = BOOL(WINAPI*)();
+            using SetVisible = BOOL(WINAPI*)(BOOL);
+
+        public:
+            PrivacyCursor() = default;
+            PrivacyCursor(const PrivacyCursor&) = delete;
+            PrivacyCursor& operator=(const PrivacyCursor&) = delete;
+
+            bool Hide()
+            {
+                m_Module = LoadLibraryExW(L"Magnification.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+                if (!m_Module) return false;
+                auto initialize = reinterpret_cast<Lifecycle>(GetProcAddress(m_Module, "MagInitialize"));
+                auto uninitialize = reinterpret_cast<Lifecycle>(GetProcAddress(m_Module, "MagUninitialize"));
+                auto show = reinterpret_cast<SetVisible>(GetProcAddress(m_Module, "MagShowSystemCursor"));
+                if (!initialize || !uninitialize || !show || !initialize()) return false;
+                m_Uninitialize = uninitialize;
+                if (!show(FALSE)) return false;
+                m_Show = show;
+                return true;
+            }
+
+            void Restore()
+            {
+                if (!m_Show) return;
+                if (m_Show(TRUE)) m_Show = nullptr;
+                else OSM_LOG_WARN("Privacy screen could not restore the system cursor");
+            }
+
+            ~PrivacyCursor()
+            {
+                Restore();
+                if (m_Uninitialize) m_Uninitialize();
+                if (m_Module) FreeLibrary(m_Module);
+            }
+
+        private:
+            HMODULE m_Module = nullptr;
+            Lifecycle m_Uninitialize = nullptr;
+            SetVisible m_Show = nullptr;
+        };
+
         bool IsDefaultDesktop(HDESK desktop)
         {
             wchar_t name[64]{};
@@ -39,6 +83,7 @@ namespace osmium
         {
             Gdiplus::Image* wallpaper = nullptr;
             const std::atomic<bool>* sessionEnded = nullptr;
+            bool refreshing = false;
         };
 
         struct WallpaperPaint
@@ -68,6 +113,20 @@ namespace osmium
             return TRUE;
         }
 
+        bool RaiseAbovePopups(HWND window)
+        {
+            for (HWND prev = GetWindow(window, GW_HWNDPREV); prev; prev = GetWindow(prev, GW_HWNDPREV))
+            {
+                if (!IsWindowVisible(prev)) continue;
+                RECT bounds{}, other{}, overlap{};
+                if (GetWindowRect(window, &bounds) && GetWindowRect(prev, &other) &&
+                    IntersectRect(&overlap, &bounds, &other))
+                    return SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0,
+                                        SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE) != FALSE;
+            }
+            return true;
+        }
+
         bool CoverDesktop(HWND window, bool show)
         {
             RECT bounds{};
@@ -76,28 +135,75 @@ namespace osmium
             const int w = GetSystemMetrics(SM_CXVIRTUALSCREEN), h = GetSystemMetrics(SM_CYVIRTUALSCREEN);
             if (w <= 0 || h <= 0) return false;
             const bool moved = bounds.left != x || bounds.top != y || bounds.right != x + w || bounds.bottom != y + h;
-            bool needsRaise = false;
-            if (!show && !moved)
-            {
-                for (HWND prev = GetWindow(window, GW_HWNDPREV); prev; prev = GetWindow(prev, GW_HWNDPREV))
-                {
-                    RECT other{}, overlap{};
-                    if (IsWindowVisible(prev) && GetWindowRect(prev, &other) &&
-                        IntersectRect(&overlap, &bounds, &other))
-                    {
-                        needsRaise = true;
-                        break;
-                    }
-                }
-            }
-            if ((show || moved || needsRaise) &&
-                !SetWindowPos(window, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE | (show ? SWP_SHOWWINDOW : 0)))
-            {
-                return false;
-            }
+            if (!show && !moved) return RaiseAbovePopups(window);
+            if (!SetWindowPos(window, HWND_TOPMOST, x, y, w, h,
+                              SWP_NOACTIVATE | SWP_NOOWNERZORDER | (show ? SWP_SHOWWINDOW : 0))) return false;
             if (moved) InvalidateRect(window, nullptr, FALSE);
             return true;
         }
+
+        void RefreshCover(HWND window, bool checkBounds)
+        {
+            auto* state = reinterpret_cast<WindowState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
+            if (!state || state->refreshing) return;
+            state->refreshing = true;
+            const bool ended = state->sessionEnded && state->sessionEnded->load();
+            if (ended || !(checkBounds ? CoverDesktop(window, false) : RaiseAbovePopups(window))) DestroyWindow(window);
+            state->refreshing = false;
+        }
+
+        class CoverEvents
+        {
+        public:
+            explicit CoverEvents(HWND window)
+            {
+                if (!window) return;
+                s_Cover = window;
+                for (auto& entry : m_Hooks)
+                    entry.hook = SetWinEventHook(entry.event, entry.event, nullptr, OnCoverChange, 0, 0,
+                                                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNTHREAD);
+            }
+
+            CoverEvents(const CoverEvents&) = delete;
+            CoverEvents& operator=(const CoverEvents&) = delete;
+
+            bool Ready() const
+            {
+                for (const auto& entry : m_Hooks)
+                    if (!entry.hook) return false;
+                return true;
+            }
+
+            ~CoverEvents()
+            {
+                s_Cover = nullptr;
+                for (const auto& entry : m_Hooks)
+                    if (entry.hook) UnhookWinEvent(entry.hook);
+            }
+
+        private:
+            static void CALLBACK OnCoverChange(HWINEVENTHOOK, DWORD event, HWND window, LONG object, LONG child,
+                                               DWORD, DWORD)
+            {
+                if (!s_Cover || window == s_Cover) return;
+                if (event == EVENT_OBJECT_REORDER && window && window != GetDesktopWindow()) return;
+                if (event == EVENT_OBJECT_SHOW && (!window || object != OBJID_WINDOW || child != CHILDID_SELF ||
+                                                   GetAncestor(window, GA_ROOT) != window))
+                    return;
+                RefreshCover(s_Cover, false);
+            }
+
+            inline static thread_local HWND s_Cover = nullptr;
+
+            struct EventHook
+            {
+                DWORD event;
+                HWINEVENTHOOK hook = nullptr;
+            };
+            EventHook m_Hooks[4]{
+                {EVENT_SYSTEM_MENUPOPUPSTART}, {EVENT_OBJECT_SHOW}, {EVENT_SYSTEM_FOREGROUND}, {EVENT_OBJECT_REORDER}
+            };
+        };
 
         LRESULT CALLBACK PrivacyWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
         {
@@ -132,12 +238,8 @@ namespace osmium
                 InvalidateRect(window, nullptr, FALSE);
                 return 0;
             case WM_TIMER:
-                {
-                    auto* data = reinterpret_cast<WindowState*>(GetWindowLongPtrW(window, GWLP_USERDATA));
-                    if ((data && data->sessionEnded && data->sessionEnded->load()) || !CoverDesktop(window, false))
-                        DestroyWindow(window);
-                    return 0;
-                }
+                if (wParam == kCoverTimer) RefreshCover(window, true);
+                return 0;
             case WM_HOTKEY:
                 if (wParam == kExitHotkey) DestroyWindow(window);
                 return 0;
@@ -225,11 +327,13 @@ namespace osmium
                 WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
                 kWindowClass, L"Osmium", WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance, &state);
             DWORD affinity = 0;
-            const bool configured = window && SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA) &&
+            CoverEvents events(window);
+            PrivacyCursor cursor;
+            const bool configured = window && events.Ready() && SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA) &&
                 SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) &&
                 GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE &&
                 RegisterHotKey(window, kExitHotkey, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'P') &&
-                SetTimer(window, kCoverTimer, 250, nullptr);
+                SetTimer(window, kCoverTimer, 80, nullptr) && cursor.Hide();
             if (configured) m_Active.store(true);
             if (configured && CoverDesktop(window, true))
             {
@@ -245,6 +349,7 @@ namespace osmium
                 ready.set_value(0);
             }
             if (IsWindow(window)) DestroyWindow(window);
+            cursor.Restore();
             m_Active.store(false);
             UnregisterClassW(kWindowClass, instance);
         });

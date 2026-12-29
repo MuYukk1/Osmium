@@ -282,7 +282,7 @@ public sealed record RemoteSessionWindowSize(int Width, int Height)
     public bool IsMaximized { get; init; } = true;
 }
 
-public sealed class OsmiumSettings
+public sealed class OsmiumSettings : IJsonOnDeserializing
 {
     public List<PortMappingRule> PortMappingRules { get; set; } = [];
     public int ParallelFileTransfers { get; set; } = 3;
@@ -488,6 +488,8 @@ public sealed class OsmiumSettings
         get;
         set;
     } = true;
+
+    public int TerminalIdleMinutes { get; set; } = 1440;
 
     public bool HostAllowInputControl
     {
@@ -921,11 +923,25 @@ public sealed class OsmiumSettings
         set;
     } = false;
 
+    private volatile bool _allowSessionClipboard = true;
+
+    public bool AllowSessionClipboard
+    {
+        get => _allowSessionClipboard;
+        set => _allowSessionClipboard = value;
+    }
+
+    void IJsonOnDeserializing.OnDeserializing()
+    {
+        EnableSharedClipboard = false;
+        EnableFileTransfer = false;
+    }
+
     public bool EnableSharedClipboard
     {
         get;
         set;
-    } = false;
+    } = true;
 
     public bool SharedClipboardSyncImages
     {
@@ -943,7 +959,7 @@ public sealed class OsmiumSettings
     {
         get;
         set;
-    } = false;
+    } = true;
 
     public FileTransferDirection FileTransferDirection
     {

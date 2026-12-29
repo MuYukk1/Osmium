@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:io' show FileSystemException, Platform;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoPageRoute;
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator, CupertinoIcons, CupertinoPageRoute;
 import 'package:flutter/widgets.dart';
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:osmium_message_center/osmium_message_center.dart';
+import 'package:osmium_network/feedback_webview.dart';
 import 'package:osmium_network/lan_network.dart' show LanPeer;
 
 import '../../core/strings.dart';
@@ -23,6 +24,8 @@ import '../../services/session/remote_session_controller.dart';
 import '../../services/signaling/signaling_client.dart';
 import '../../state/app_controller.dart';
 import '../account/account_page.dart';
+import '../account/feedback_sheet.dart';
+import '../account/feedback_webview_page.dart';
 import '../connect/connect_page.dart';
 import '../devices/peer_device_page.dart';
 import '../devices/local_device_page.dart';
@@ -163,6 +166,7 @@ class _MacShellState extends ConsumerState<MacShell>
     _account.solveReadCaptcha = _solveReadCaptcha;
     _host.confirmPortMapping = _confirmPortMapping;
     _host.confirmShell = _confirmShell;
+    _host.confirmSystemTerminal = _confirmSystemTerminal;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       await app.initialize();
@@ -196,6 +200,7 @@ class _MacShellState extends ConsumerState<MacShell>
       _host.confirmPortMapping = null;
     }
     if (_host.confirmShell == _confirmShell) _host.confirmShell = null;
+    if (_host.confirmSystemTerminal == _confirmSystemTerminal) _host.confirmSystemTerminal = null;
     super.dispose();
   }
 
@@ -372,16 +377,32 @@ class _MacShellState extends ConsumerState<MacShell>
     );
   }
 
-  Future<bool> _confirmShell(IncomingConnectEvent request) async {
+  Future<bool> _confirmSystemTerminal(IncomingConnectEvent request, Future<void> closed) async {
+    final dismiss = closed.timeout(const Duration(seconds: 55), onTimeout: () {});
     await ref.read(platformBridgeProvider).showMainWindow();
-    if (!mounted) return false;
+    if (!mounted || _host.controllerRequest != request) return false;
+    return showOsmiumConfirm(
+      context,
+      dismissOn: dismiss,
+      title: appStrings.termAdminHost,
+      message: appStrings.termAdminPrompt,
+      confirmLabel: appStrings.termAdminHost,
+      cancelLabel: appStrings.deny,
+    );
+  }
+
+  Future<bool> _confirmShell(IncomingConnectEvent request, Future<void> closed) async {
+    final dismiss = closed.timeout(const Duration(seconds: 55), onTimeout: () {});
+    await ref.read(platformBridgeProvider).showMainWindow();
+    if (!mounted || _host.controllerRequest != request) return false;
     final device = request.clientName.isNotEmpty
         ? request.clientName
         : DeviceIdentity.formatDeviceId(request.clientId);
     return showOsmiumConfirm(
       context,
+      dismissOn: dismiss,
       title: appStrings.allowRemoteShellAssistance,
-      message: appStrings.terminalAccessPrompt(device),
+      message: '${appStrings.terminalAccessPrompt(device)}\n\n${appStrings.termAuth}',
       confirmLabel: appStrings.allow,
       cancelLabel: appStrings.deny,
     );
@@ -1026,6 +1047,28 @@ class _SidebarFooter extends ConsumerWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        SidebarTile(
+          icon: CupertinoIcons.bubble_left_bubble_right,
+          label: context.l10n.feedbackTitle,
+          selected: false,
+          onTap: () => showFeedbackSheet(context),
+        ),
+        FeedbackSuggestionAction(
+          account: ref.watch(accountServiceProvider),
+          present: openFeedbackWebView,
+          onFailure: () => showOsmiumAlert(
+            context,
+            title: context.l10n.feedbackSuggest,
+            message: context.l10n.feedbackOpenFailed,
+          ),
+          builder: (busy, open) => SidebarTile(
+            icon: CupertinoIcons.lightbulb,
+            label: context.l10n.feedbackSuggest,
+            selected: false,
+            trailing: busy ? const CupertinoActivityIndicator() : null,
+            onTap: open,
+          ),
+        ),
         ListenableBuilder(
           listenable: messageCenter,
           builder: (context, _) => SidebarTile(

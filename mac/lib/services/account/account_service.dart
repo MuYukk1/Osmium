@@ -4,6 +4,12 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:osmium_legal/osmium_legal.dart';
 import 'package:osmium_message_center/osmium_message_center.dart';
+import 'package:osmium_network/apple_authorization.dart';
+import 'package:osmium_network/crash_reports.dart';
+import 'package:osmium_network/feedback.dart';
+import 'package:osmium_network/hardware_keys.dart';
+import 'package:osmium_network/steam_library.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:dio/io.dart';
 
 import '../../core/strings.dart';
@@ -15,7 +21,9 @@ import '../storage/secure_storage_service.dart';
 import '../storage/shell_credential_store.dart';
 import '../../core/models/touch_layout_models.dart';
 
-class AccountService {
+part 'account_factors.dart';
+
+class AccountService implements FeedbackAccount, CrashAccount, SteamAccess {
   AccountService(
     this._secureStorage, {
     Dio? dio,
@@ -68,6 +76,7 @@ class AccountService {
     _apiBaseUrl = trimmed;
     _dio.options.baseUrl = trimmed;
     agreements.changeServer();
+    CrashReports.changed(this);
   }
 
   AccountSessionData? _session;
@@ -78,13 +87,114 @@ class AccountService {
   String get currentLtoken =>
       (_session != null && _session!.isLtokenValid) ? _session!.ltoken : '';
 
+  @override
+  String? get feedbackUserId {
+    final user = _session;
+    if (!isLoggedIn || user == null || user.locked || user.userId.isEmpty ||
+        _apiBaseUrl != OsmiumConstants.defaultApiBaseUrl) {
+      return null;
+    }
+    return user.userId;
+  }
+
+  @override
+  String? get steamUserId => isLoggedIn && session?.locked == false ? session?.userId : null;
+
+  @override
+  Future<Map<String, dynamic>> steamCall(
+    Map<String, dynamic> data, {
+    bool add = false,
+  }) async {
+    final uid = steamUserId;
+    if (uid == null) throw const FormatException('STEAM_DISABLED');
+    final response = await _sendAuthed(
+      'POST',
+      add ? '/api/account/quick-launch/apps' : '/api/account/quick-launch/steam',
+      expectedUserId: uid,
+      body: data,
+    );
+    if (uid != steamUserId) throw const FormatException('STEAM_DISABLED');
+    if (response.data case {'ok': true, 'data': final Map<String, dynamic> payload}) {
+      return payload;
+    }
+    final code = response.data is Map ? response.data['code'] : null;
+    throw FormatException(switch (code) {
+      4006 => 'STEAM_DEVICE_OFFLINE',
+      4018 => 'STEAM_DISABLED',
+      4021 => 'STEAM_UNSUPPORTED',
+      _ => add && response.statusCode == 409 ? 'STEAM_ALREADY_ADDED' : 'STEAM_UNAVAILABLE',
+    });
+  }
+
+  @override
+  Future<String?> issueCrashTicket(String owner, String digest) async {
+    final uid = feedbackUserId;
+    if (uid == null) return null;
+    final response = await _sendAuthed(
+      'POST',
+      '/api/account/crash-ticket',
+      expectedUserId: uid,
+      body: {
+        'platform': _oauthPlatform,
+        'owner': owner,
+        'digest': digest,
+      },
+    );
+    if (response.statusCode != 200 || uid != feedbackUserId) return null;
+    if (response.data case {'ok': true, 'data': {'ticket': String ticket}}) {
+      return ticket;
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> issueFeedbackTicket(
+    String owner, List<FeedbackRecord> logs, Map<String, Object> manifest,
+  ) async {
+    if (feedbackUserId != owner || logs.length > 6 ||
+        logs.any((item) => !item.belongsTo(owner))) {
+      return null;
+    }
+    final response = await _sendAuthed(
+      'POST',
+      '/api/account/feedback-ticket',
+      expectedUserId: owner,
+      body: {
+        'platform': _oauthPlatform,
+        'logs': logs.map((record) => record.toJson()).toList(),
+        'transfer': manifest,
+      },
+    );
+    if (response.statusCode != 200 || feedbackUserId != owner) return null;
+    final data = response.data;
+    if (data case {'ok': true, 'data': {'ticket': String ticket}}) return ticket;
+    return null;
+  }
+
+  static Future<Directory> _feedbackDirectory() async {
+    final root = await getApplicationSupportDirectory();
+    return Directory('${root.path}/session-logs');
+  }
+
+  FeedbackJournal? openFeedbackJournal({required bool host}) {
+    final user = feedbackUserId;
+    return user == null ? null : FeedbackJournal(user, _feedbackDirectory, host: host);
+  }
+
+  Future<List<FeedbackRecord>> feedbackRecords(String owner) async {
+    if (feedbackUserId != owner) return [];
+    return FeedbackRecord.load(await _feedbackDirectory(), owner);
+  }
+
   final _sessionController = StreamController<AccountSessionData?>.broadcast();
+  @override
   Stream<AccountSessionData?> get sessionStream => _sessionController.stream;
 
   /// Restores the saved sign-in without touching the network; the caller
   /// refreshes it with [rotateLtoken] in the background.
   Future<AccountSessionData?> initialize() async {
     _session ??= await _secureStorage.loadAccountSession();
+    CrashReports.changed(this);
     _sessionController.add(_session);
     return _session;
   }
@@ -485,9 +595,10 @@ class AccountService {
 
   Future<AccountApiResult<OAuthProvidersData>> fetchOAuthProviders() async {
     try {
+      final nativeApple = await AppleAuthorization.available();
       final resp = await _dio.get<dynamic>(
         '/api/auth/oauth/providers',
-        queryParameters: {'platform': _oauthPlatform},
+        queryParameters: {'platform': _oauthPlatform, if (nativeApple) 'apple_native': '1'},
       );
       final parsed = _parseEnvelope<OAuthProvidersData>(
         resp,
@@ -520,10 +631,12 @@ class AccountService {
     required DeviceIdentity identity,
   }) async {
     try {
+      final nativeApple = provider == 'apple' && await AppleAuthorization.available();
       final resp = await _dio.post<dynamic>(
         '/api/auth/oauth/start',
         data: {
           'provider': provider.trim().toLowerCase(),
+          if (nativeApple) 'apple_native': true,
           'platform': _oauthPlatform,
           'device_id': identity.deviceId,
           'device_name': identity.deviceName,
@@ -555,6 +668,32 @@ class AccountService {
         message: appStrings.networkException(e),
       );
     }
+  }
+
+  Future<AppleAuthorizationResult> authorizeNativeApple(
+    OAuthStartData session, {
+    required bool Function() stillActive,
+  }) {
+    if (!session.usesNativeApple) {
+      return Future.value(AppleAuthorizationResult.failed);
+    }
+    return AppleAuthorization.authorize(
+      state: session.state,
+      nonce: session.appleNonce,
+      submit: (grant) async {
+        if (!stillActive()) return false;
+        final response = await _dio.post<dynamic>(
+          '/api/auth/oauth/apple/native',
+          data: grant,
+          options: Options(
+            followRedirects: false,
+            headers: {'X-OAuth-Secret': session.pollSecret},
+          ),
+        );
+        final body = response.data;
+        return response.statusCode == 200 && body is Map && body['ok'] == true;
+      },
+    );
   }
 
   Future<AccountApiResult<OAuthStatusData>> pollOAuthStatus({
@@ -636,9 +775,11 @@ class AccountService {
       );
     }
     try {
+      final nativeApple = await AppleAuthorization.available();
+      final nativeFlag = nativeApple ? 1 : 0;
       final resp = await _sendAuthed(
         'GET',
-        '/api/account/oauth/bindings?platform=$_oauthPlatform',
+        '/api/account/oauth/bindings?platform=$_oauthPlatform&apple_native=$nativeFlag',
       );
       final parsed = _parseEnvelope<OAuthBindingsData>(
         resp,
@@ -677,11 +818,13 @@ class AccountService {
       );
     }
     try {
+      final nativeApple = provider == 'apple' && await AppleAuthorization.available();
       final resp = await _sendAuthed(
         'POST',
         '/api/account/oauth/bind/start',
         body: {
           'provider': provider.trim().toLowerCase(),
+          if (nativeApple) 'apple_native': true,
           'platform': _oauthPlatform,
         },
       );
@@ -885,6 +1028,7 @@ class AccountService {
     await ensureAuthenticated();
     final userId = _session?.userId;
     final baseUrl = _apiBaseUrl;
+    final factor = path.startsWith('/api/account/passkeys/') || path.startsWith('/api/account/2fa/');
     Future<Response<dynamic>> sendOnce() {
       if (expectedUserId != null &&
           (_session?.userId != expectedUserId || _apiBaseUrl != expectedBaseUrl)) {
@@ -895,13 +1039,17 @@ class AccountService {
         data: body,
         options: Options(
           method: method,
+          followRedirects: factor || path == '/api/account/feedback-ticket' ||
+                  path == '/api/account/crash-ticket' || path.startsWith('/api/account/quick-launch/')
+              ? false
+              : null,
           headers: {...?extraHeaders, 'X-LToken': currentLtoken},
         ),
       );
     }
 
     var resp = await sendOnce();
-    if ((resp.statusCode == 401 || resp.statusCode == 403) && isLoggedIn) {
+    if (!factor && (resp.statusCode == 401 || resp.statusCode == 403) && isLoggedIn) {
       final rotated = await rotateLtoken();
       if (rotated.ok) {
         resp = await sendOnce();
@@ -2181,11 +2329,17 @@ class AccountService {
   Future<AccountApiResult<AccountSessionData>> verifyTwoFaLogin({
     required String twoFaToken,
     required String code,
+    bool email = false,
   }) async {
     try {
       final resp = await _dio.post<dynamic>(
         '/api/auth/login/2fa/verify',
-        data: {'two_fa_token': twoFaToken.trim(), 'code': code.trim()},
+        data: {
+          'two_fa_token': twoFaToken.trim(),
+          'code': code.trim(),
+          if (email) 'factor': 'email',
+        },
+        options: Options(followRedirects: false),
       );
       final parsed = _parseEnvelope<AccountSessionData>(
         resp,
@@ -2230,12 +2384,13 @@ class AccountService {
           'os_version': OsmiumConstants.osVersion,
           'device_secret': identity.deviceSecret,
         },
+        options: Options(followRedirects: false),
       );
       final parsed = _parseEnvelope<AccountSessionData>(
         resp,
         AccountSessionData.fromLoginPayload,
       );
-      if (parsed.needsCaptcha) return parsed;
+      if (parsed.needsCaptcha || parsed.requiresTwoFa) return parsed;
       if (!parsed.ok) {
         return AccountApiResult(
           ok: false,
@@ -2395,6 +2550,11 @@ class AccountService {
         body: {'id': id.trim()},
       );
       final parsed = _parseEnvelope<Map<String, dynamic>>(resp, (m) => m);
+      if (supportsDeviceKeys && parsed.ok && !parsed.needsCaptcha) {
+        try {
+          await HardwareKeys.forget(id.trim());
+        } catch (_) {}
+      }
       if (!parsed.ok) {
         return AccountApiResult(
           ok: false,
@@ -2461,12 +2621,14 @@ class AccountService {
 
   Future<void> _setSession(AccountSessionData sess) async {
     _session = sess;
+    CrashReports.changed(this);
     await _secureStorage.saveAccountSession(sess);
     _sessionController.add(_session);
   }
 
   Future<void> clearSession() async {
     _session = null;
+    CrashReports.changed(this);
     _sessionController.add(null);
     await _secureStorage.clearAccountSession();
   }
@@ -2949,6 +3111,7 @@ class AccountService {
   }
 
   void dispose() {
+    CrashReports.detach(this);
     agreements.dispose();
     _sessionController.close();
     _dio.close();

@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -11,10 +12,66 @@ class PosixTerminal {
   Pointer<Void> _handle;
   final _PosixTerminalApi _api;
 
-  static PosixTerminal? open() {
+  static Future<bool> confirmLocally(Future<bool> Function() action) async {
+    try {
+      _PosixTerminalApi.instance.consent(1);
+      try {
+        return await action();
+      } finally {
+        _PosixTerminalApi.instance.consent(0);
+      }
+    } on ArgumentError {
+      return false;
+    }
+  }
+
+  static Future<bool> openSystemTerminal() async {
+    try {
+      if (Platform.isMacOS) {
+        final result = await Process.run('/usr/bin/osascript', [
+          '-e',
+          'tell application "Terminal" to activate',
+          '-e',
+          'tell application "Terminal" to do script "/usr/bin/sudo -k -i"',
+        ]);
+        return result.exitCode == 0;
+      }
+      if (!Platform.isLinux || !File('/usr/bin/sudo').existsSync()) {
+        return false;
+      }
+      for (final program in [
+        '/usr/bin/x-terminal-emulator',
+        '/usr/bin/gnome-terminal',
+        '/usr/bin/konsole',
+        '/usr/bin/xterm',
+      ]) {
+        if (!File(program).existsSync()) continue;
+        await Process.start(program, [
+          program.endsWith('gnome-terminal') ? '--' : '-e',
+          '/usr/bin/sudo',
+          '-k',
+          '-i',
+        ], mode: ProcessStartMode.detached);
+        return true;
+      }
+    } on ProcessException {
+      return false;
+    }
+    return false;
+  }
+
+  static bool get hasGit {
+    try {
+      return _PosixTerminalApi.instance.gitAvailable() != 0;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
+  static PosixTerminal? open({bool git = false}) {
     try {
       final api = _PosixTerminalApi.instance;
-      final handle = api.open();
+      final handle = git ? api.openGit() : api.open();
       return handle == nullptr ? null : PosixTerminal._(handle, api);
     } on ArgumentError {
       return null;
@@ -80,6 +137,18 @@ class _PosixTerminalApi {
   late final open = _lib
       .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
         'OsmiumPosix_OpenTerminal',
+      );
+  late final openGit = _lib
+      .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
+        'OsmiumPosix_OpenGitTerminal',
+      );
+  late final consent = _lib
+      .lookupFunction<Void Function(Int32), void Function(int)>(
+        'OsmiumPosix_LocalConsent',
+      );
+  late final gitAvailable = _lib
+      .lookupFunction<Int32 Function(), int Function()>(
+        'OsmiumPosix_GitAvailable',
       );
   late final read = _lib
       .lookupFunction<

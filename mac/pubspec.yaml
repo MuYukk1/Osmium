@@ -46,6 +46,7 @@ flutter:
 
   assets:
     - assets/images/osmium_logo.png
+    - assets/images/aliyun.png
     - assets/shell/
 
   fonts:

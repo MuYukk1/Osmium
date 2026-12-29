@@ -362,6 +362,8 @@ public sealed class HostSessionStatusDto
 
 public sealed class RemoteSessionLaunchArgs
 {
+    public FeedbackSessionLog? FeedbackLog { get; init; }
+
     public required IntPtr Transport
     {
         get;
@@ -566,6 +568,8 @@ public sealed partial class P2PCoordinator : IDisposable
     private readonly SettingsService _settings;
     private readonly SignalingClient _signaling;
     private readonly AccountService _account;
+    private readonly HostTerminalPool _terminals;
+
     private readonly LoggingService _log;
 
     private readonly object _hostLock = new();
@@ -628,6 +632,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
     public Func<string, string, int, CancellationToken, Task<bool>>? ConfirmPortMappingAsync { get; set; }
     public Func<string, bool, CancellationToken, Task<bool>>? ConfirmShellAsync { get; set; }
+    public Func<CancellationToken, Task<bool>>? RequestAdminTerminalAsync { get; set; }
 
     public Func<RemoteSessionLaunchArgs, Task>? LaunchRemoteSessionAsync
     {
@@ -834,6 +839,9 @@ public sealed partial class P2PCoordinator : IDisposable
         _account = account;
         _log = log;
 
+        _terminals = new HostTerminalPool(() => _settings.Settings.TerminalIdleMinutes,
+            login => login == _account.LoginGeneration && !_account.IsLocked && EffectiveAllowInputControl && !_settings.IsServiceHostMode);
+        _settings.SessionClipboardPolicyChanged += RefreshHostClipboardPolicy;
         _signaling.CanHostInput = () => EffectiveAllowInputControl;
         _signaling.IncomingConnect += OnIncomingConnect;
         _signaling.SessionEnded += OnSignalingSessionEnded;
@@ -969,6 +977,16 @@ public sealed partial class P2PCoordinator : IDisposable
         _settings.SaveSettings();
     }
 
+    private void ConfigureDirectStandby(IntPtr transport)
+    {
+        // Disabling relay upgrades must not disable IPv6 to IPv4 failover.
+        const int standbyOnly = 2;
+        var (host, port) = GetStunEndpoint();
+        NativeMethods.Osmium_ConfigureTransportP2pUpgrade(transport,
+            GetEffectiveRelayAutoUpgrade(false) ? 1 : standbyOnly, host, port,
+            GetEffectiveRelayUpgradeInitialDelayMs(), GetEffectiveRelayUpgradeIntervalMs());
+    }
+
     private int GetEffectiveRelayUpgradeInitialDelayMs()
     {
         var s = _settings.Settings;
@@ -998,7 +1016,7 @@ public sealed partial class P2PCoordinator : IDisposable
     {
         var candidates = new StringBuilder(4096);
         int created = NativeMethods.Osmium_CreateSessionTransport(stunHost, stunPort, interfaceOnly,
-            enableIPv6Direct, out IntPtr handle, candidates, candidates.Capacity);
+            enableIPv6Direct, LocalProxyPolicy.Bypass, out IntPtr handle, candidates, candidates.Capacity);
         return created != 0 && handle != IntPtr.Zero
             ? (handle, candidates.ToString())
             : (IntPtr.Zero, "[]");
@@ -1296,8 +1314,7 @@ public sealed partial class P2PCoordinator : IDisposable
         string sessionId = Convert.ToHexString(sessionToken);
         var connectionMode = _settings.Settings.ConnectionMode;
         bool relayOnly = !fileTransferOnly && (connectionMode == RemoteConnectionMode.RelayOnly ||
-            (recovering && uiSink?.Recovery?.RelayPinned == true && connectionMode == RemoteConnectionMode.Auto &&
-             _settings.Settings.AutomaticRelayFallback));
+            (recovering && uiSink?.Recovery?.RelayPinned == true && connectionMode == RemoteConnectionMode.Auto));
         // "Direct only" must not punch through NAT, and neither punch-only nor direct-only may
         // silently fall back to the cloud relay.
         bool punchEnabled = fileTransferOnly || connectionMode != RemoteConnectionMode.DirectOnly;
@@ -1355,6 +1372,7 @@ public sealed partial class P2PCoordinator : IDisposable
             firstClientSession = _clientSessions.Count == 1;
         }
 
+        using var feedbackLog = fileTransferOnly ? null : _account.BeginFeedbackLog(host: false);
         if (firstClientSession)
         {
             // Announce that we are a controller, but keep the "accepting remote control" flag as
@@ -2110,9 +2128,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 if (transportRoute is 2 or 3 && !relayOnly && punchEnabled)
                 {
-                    var (recoveryStunHost, recoveryStunPort) = GetStunEndpoint();
-                    NativeMethods.Osmium_ConfigureTransportP2pUpgrade(transport, 1, recoveryStunHost,
-                        recoveryStunPort, GetEffectiveRelayUpgradeInitialDelayMs(), GetEffectiveRelayUpgradeIntervalMs());
+                    ConfigureDirectStandby(transport);
                 }
                 if (!relayOnly && transportRoute != 1 && (transportRoute != 4 || automaticVideoRecovery))
                 {
@@ -2146,6 +2162,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                     var launchArgs = new RemoteSessionLaunchArgs
                     {
+                        FeedbackLog = feedbackLog,
                         Transport = transport,
                         SessionId = sessionId,
                         TargetDeviceId = normalizedTarget,
@@ -2234,6 +2251,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 // while its native function pointers were still in use.
                 OsmiumClientStartedDelegate startedDelegate = (w, h, codec, dec) =>
                 {
+                    feedbackLog?.Connected();
                     _log.Info($"Client stream started: {w}x{h} {codec} via {dec}");
                     _ = ConfirmClientSessionAsync(sessionId);
                     ReportStreamStarted();
@@ -2246,6 +2264,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         if (lossX100 >= 0)
                             _signaling.ReportRelayLoss(sessionId, lossX100 / 100.0);
                     }
+                    feedbackLog?.Sample(in stats);
                     ClientStatsUpdated?.Invoke(stats);
                 };
                 OsmiumClientEndedDelegate endedDelegate = (code, msg) =>

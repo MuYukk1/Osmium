@@ -6,7 +6,7 @@ using System.Text.Json;
 
 namespace Osmium.Update;
 
-public enum UpdateStage { Downloading, Verifying, Repairing, Installing, Waiting }
+public enum UpdateStage { Downloading, Verifying, Repairing, Installing, Waiting, DownloadInstaller, CheckInstaller, LaunchInstaller }
 
 public readonly record struct UpdateProgress(UpdateStage Stage, long Current, long Total);
 

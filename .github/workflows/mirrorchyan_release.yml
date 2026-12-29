@@ -1,0 +1,56 @@
+name: mirrorchyan_release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        default: ''
+        required: false
+  release:
+    types: [published]
+
+jobs:
+  mirrorchyan:
+    if: ${{ github.repository_owner == 'OsmiumRemote' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: win
+            arch: x64
+            filename: 'Osmium_Setup_v+([0-9.])-*.exe'
+          - os: win
+            arch: arm64
+            filename: 'Osmium_Setup_v*_arm64-*.exe'
+          - os: linux
+            arch: x64
+            filename: 'osmium-remote_*_amd64.deb'
+          - os: linux
+            arch: arm64
+            filename: 'osmium-remote_*_arm64.deb'
+          - os: macos
+            arch: ''
+            filename: 'Osmium-macOS-*.dmg'
+          - os: android
+            arch: ''
+            filename: 'Osmium-Mobile-*.apk'
+          - os: ios
+            arch: arm64
+            filename: '*.ipa'
+
+    steps:
+      - uses: MirrorChyan/uploading-action@v1
+        with:
+          filetype: latest-release
+          filename: ${{ matrix.filename }}
+          mirrorchyan_rid: Osmium
+          tag: ${{ inputs.tag }}
+
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+
+          owner: OsmiumRemote
+          repo: Osmium
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          upload_token: ${{ secrets.MirrorChyanUploadToken }}

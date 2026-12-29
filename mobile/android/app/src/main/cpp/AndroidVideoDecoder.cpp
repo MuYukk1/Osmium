@@ -6,6 +6,7 @@
 #include <media/NdkMediaFormat.h>
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "OsmiumVideoDec", __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "OsmiumVideoDec", __VA_ARGS__)
@@ -13,6 +14,20 @@
 
 namespace osmium::mobile
 {
+    namespace
+    {
+        // Auto mode learns only a MIME hint in this process, never a surface,
+        // codec instance, resolution, or peer-specific information.
+        std::atomic<uint8_t> lastRenderedCodec{0};
+
+        bool IsSupportedCodec(int id)
+        {
+            return id == static_cast<int>(proto::VideoCodecId::H264) ||
+                   id == static_cast<int>(proto::VideoCodecId::HEVC) ||
+                   id == static_cast<int>(proto::VideoCodecId::AV1);
+        }
+    }
+
     AndroidVideoDecoder::~AndroidVideoDecoder()
     {
         Release();
@@ -76,6 +91,11 @@ namespace osmium::mobile
 
     void AndroidVideoDecoder::DestroyCodecLocked()
     {
+        if (m_Precreated)
+        {
+            AMediaCodec_delete(m_Precreated);
+            m_Precreated = nullptr;
+        }
         if (m_Codec)
         {
             AMediaCodec_stop(m_Codec);
@@ -139,13 +159,54 @@ namespace osmium::mobile
         m_RequestedFps.store(std::clamp(fps, 10, video::kMaxStreamFps), std::memory_order_relaxed);
     }
 
+    AMediaCodec* AndroidVideoDecoder::CreateCodec(uint8_t codecId)
+    {
+        m_StartupTiming = {};
+        m_StartupTiming.createMs = MobileTransport::NowMillis();
+        auto* codec = AMediaCodec_createDecoderByType(CodecMimeFromId(codecId));
+        if (codec) m_StartupTiming.createdMs = MobileTransport::NowMillis();
+        return codec;
+    }
+
+    void AndroidVideoDecoder::PrecreateCodec(int preference)
+    {
+        const int hint = preference == 0 ? lastRenderedCodec.load(std::memory_order_relaxed) : preference;
+        if (!IsSupportedCodec(hint) || !HasSurface()) return;
+        // Allocation does not need a window. Let surface replacement proceed
+        // while the vendor codec service is starting.
+        auto* codec = CreateCodec(static_cast<uint8_t>(hint));
+        if (!codec) return;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_Window || m_Codec || m_Precreated)
+        {
+            AMediaCodec_delete(codec);
+            return;
+        }
+        m_Precreated = codec;
+        m_PrecreatedId = static_cast<uint8_t>(hint);
+    }
+
+    void AndroidVideoDecoder::PrepareKeyframe(const proto::VideoChunkHeader& header)
+    {
+        // Only a well-formed multi-chunk SDR keyframe can provide this hint.
+        // Leave color negotiation and all input submission to complete frames.
+        if (!header.frameId || header.isKeyFrame != 1 || header.totalChunks < 2 ||
+            header.chunkIndex >= header.totalChunks || header.colorFlags != 0 ||
+            !IsSupportedCodec(header.codecId) || !header.width || !header.height ||
+            header.width > video::kMaxStreamWidth || header.height > video::kMaxStreamHeight) return;
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (m_Codec || !m_Window || m_SurfaceStale.load(std::memory_order_acquire)) return;
+        EnsureConfiguredLocked(header.codecId, header.width, header.height, header.colorFlags, 0, true, true);
+    }
+
     bool AndroidVideoDecoder::EnsureConfiguredLocked(
         uint8_t codecId,
         uint16_t width,
         uint16_t height,
         uint8_t colorFlags,
         size_t minInputBytes,
-        bool isKeyFrame)
+        bool isKeyFrame,
+        bool preparing)
     {
         if (!m_Window || width == 0 || height == 0) return false;
 
@@ -162,7 +223,8 @@ namespace osmium::mobile
 
         m_WaitForKeyFrame.store(true, std::memory_order_relaxed);
         if (!isKeyFrame) return false;
-        DestroyCodecLocked();
+        // A different negotiated codec discards the speculative allocation.
+        if (!m_Precreated || m_PrecreatedId != codecId) DestroyCodecLocked();
         if (!isYuv444) m_Yuv444Rebuilds = 0;
 
         const char* mime = CodecMimeFromId(codecId);
@@ -177,7 +239,7 @@ namespace osmium::mobile
 
         auto tryConfigure = [&](int profile) -> bool
         {
-            m_Codec = AMediaCodec_createDecoderByType(mime);
+            m_Codec = m_Precreated ? std::exchange(m_Precreated, nullptr) : CreateCodec(codecId);
             if (!m_Codec)
             {
                 LOGE("Failed to create AMediaCodec for %s", mime);
@@ -185,6 +247,12 @@ namespace osmium::mobile
             }
 
             AMediaFormat* fmt = AMediaFormat_new();
+            if (!fmt)
+            {
+                AMediaCodec_delete(m_Codec);
+                m_Codec = nullptr;
+                return false;
+            }
             AMediaFormat_setString(fmt, AMEDIAFORMAT_KEY_MIME, mime);
             AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, width);
             AMediaFormat_setInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, height);
@@ -242,6 +310,9 @@ namespace osmium::mobile
                 usedProfile = profile;
                 break;
             }
+            // Speculation must never flag a stale surface or a decode failure.
+            // Retry normally with all profiles on the first complete keyframe.
+            if (preparing) return false;
             LOGW("AMediaCodec configure/start failed for %s (profile=%d); trying fallback", mime, profile);
         }
 
@@ -254,6 +325,7 @@ namespace osmium::mobile
             return false;
         }
 
+        m_StartupTiming.readyMs = MobileTransport::NowMillis();
         m_CodecId.store(codecId, std::memory_order_relaxed);
         m_Width.store(width, std::memory_order_relaxed);
         m_Height.store(height, std::memory_order_relaxed);
@@ -283,6 +355,8 @@ namespace osmium::mobile
                 if (relSt == AMEDIA_OK)
                 {
                     ++rendered;
+                    if (!m_OutputStarted)
+                        lastRenderedCodec.store(m_CodecId.load(std::memory_order_relaxed), std::memory_order_relaxed);
                     m_OutputStarted = true;
                     m_FirstInputUs = 0;
                     m_InputTimeouts = 0;
@@ -490,6 +564,7 @@ namespace osmium::mobile
             return rendered;
         }
         if (!m_FirstInputUs) m_FirstInputUs = MobileTransport::NowMicros();
+        if (!m_StartupTiming.firstInputMs) m_StartupTiming.firstInputMs = m_FirstInputUs / 1000ULL;
         m_InputTimeouts = 0;
         if (frame.isKeyFrame) m_WaitForKeyFrame.store(false, std::memory_order_relaxed);
         m_InFlightFrames.fetch_add(1, std::memory_order_relaxed);

@@ -24,6 +24,20 @@ namespace osmium::mobile
         void SetRequestedFps(int fps);
         void Release();
 
+        // The decode thread can overlap codec allocation with network startup,
+        // then configure for the actual stream while the keyframe assembles.
+        void PrecreateCodec(int preference);
+        void PrepareKeyframe(const proto::VideoChunkHeader& header);
+        struct StartupTiming
+        {
+            uint64_t createMs = 0;
+            uint64_t createdMs = 0;
+            uint64_t readyMs = 0;
+            uint64_t firstInputMs = 0;
+        };
+        // Written and read only on the session's decode thread.
+        StartupTiming GetStartupTiming() const { return m_StartupTiming; }
+
         // Returns the number of decoded frames submitted to the output surface.
         uint32_t DecodeAndRender(const AssembledVideoFrame& frame, uint32_t& outDecodeTimeUs,
                                  bool hasBacklog = false, uint64_t* outRenderedCaptureUs = nullptr,
@@ -46,8 +60,9 @@ namespace osmium::mobile
         void ResyncAtNextKeyFrame() { m_WaitForKeyFrame.store(true, std::memory_order_relaxed); }
 
     private:
+        AMediaCodec* CreateCodec(uint8_t codecId);
         bool EnsureConfiguredLocked(uint8_t codecId, uint16_t width, uint16_t height, uint8_t colorFlags,
-                                    size_t minInputBytes, bool isKeyFrame);
+                                    size_t minInputBytes, bool isKeyFrame, bool preparing = false);
         void DestroyCodecLocked();
         void ResetPendingLocked();
         void ReportYuv444DecodeFailureLocked();
@@ -57,6 +72,9 @@ namespace osmium::mobile
 
         std::mutex m_Mutex;
         ANativeWindow* m_Window = nullptr;
+        AMediaCodec* m_Precreated = nullptr; // unconfigured, never stopped or flushed
+        uint8_t m_PrecreatedId = 0;
+        StartupTiming m_StartupTiming;
         AMediaCodec* m_Codec = nullptr;
         std::atomic<bool> m_WaitForKeyFrame{true};
         std::atomic<bool> m_HasSurface{false};

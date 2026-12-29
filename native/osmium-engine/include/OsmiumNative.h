@@ -241,6 +241,8 @@ typedef void (*OsmiumHostEndedCallback)(int32_t reasonCode, const char* reasonMe
 typedef int32_t (*OsmiumHostDriverConfirmCallback)(int32_t actionType);
 typedef void (*OsmiumAuxDataCallback)(const uint8_t* data, int32_t length);
 typedef int32_t (*OsmiumRelaySendCallback)(const uint8_t* data, int32_t length, int32_t isDroppable);
+typedef int32_t (*OsmiumHostVideoFrameCallback)(const uint8_t* data, int32_t length, int32_t codecId,
+    int32_t isKeyFrame, int32_t width, int32_t height, int32_t colorFlags, uint64_t captureTimeUs);
 
 typedef struct OsmiumClientCallbacks
 {
@@ -259,6 +261,7 @@ typedef struct OsmiumHostCallbacks
     OsmiumLogCallback onLog;
     OsmiumHostDriverConfirmCallback onConfirmDriverAction;
     OsmiumAuxDataCallback onAuxData;
+    OsmiumHostVideoFrameCallback onVideoFrame;
 } OsmiumHostCallbacks;
 
 typedef struct OsmiumAdvancedTuning
@@ -323,6 +326,10 @@ OSMIUM_API int32_t Osmium_CreateSessionTransport(
     const char* stunHost, uint16_t stunPort, int32_t interfaceOnly, int32_t enableIPv6Direct,
     void** outTransport, char* outLocalCandidatesJson, int32_t jsonBufLen);
 
+OSMIUM_API int32_t Osmium_CreateSessionTransportWithPolicy(
+    const char* stunHost, uint16_t stunPort, int32_t interfaceOnly, int32_t enableIPv6Direct,
+    int32_t bypassLocalProxy, void** outTransport, char* outLocalCandidatesJson, int32_t jsonBufLen);
+
 OSMIUM_API int32_t Osmium_CreateTransport(
     const char* stunHost,
     uint16_t stunPort,
@@ -350,6 +357,7 @@ OSMIUM_API void Osmium_SetNetworkPreferences(
 OSMIUM_API void Osmium_SetDataDirectory(const char* dataDirectoryUtf8);
 
 
+// enabled: 0 = off, 1 = all paths, 2 = direct standby only.
 OSMIUM_API void Osmium_ConfigureTransportP2pUpgrade(
     void* transport, int32_t enabled, const char* stunHost, uint16_t stunPort,
     int32_t initialDelayMs, int32_t intervalMs);
@@ -367,6 +375,8 @@ OSMIUM_API void Osmium_ConfigureMainlandP2p(void* transport, int32_t hint);
 OSMIUM_API void Osmium_SetTransportPunchHint(
     void* transport, int32_t punchDelayMs, int32_t samePublicNetwork);
 
+// Stop initial direct negotiation. The owner must join ConnectPeerP2P before rebinding or destroying.
+OSMIUM_API void Osmium_CancelDirectProbe(void* transport);
 OSMIUM_API void Osmium_CloseTransport(void* transport);
 OSMIUM_API void Osmium_DestroyTransport(void* transport);
 
@@ -446,6 +456,7 @@ OSMIUM_API void Osmium_HostAllowPrivacyScreen(void* hostHandle, const wchar_t* w
 OSMIUM_API void Osmium_HostSetVirtualKeyboardPermission(void* hostHandle, int32_t allowed);
 typedef int32_t (*OsmiumHidMaestroCallback)(void* session, int32_t operation, int32_t first, int32_t second);
 OSMIUM_API void Osmium_HostConfigureInputDrivers(void* hostHandle, OsmiumHidMaestroCallback callback);
+OSMIUM_API void Osmium_LocalConsent(int32_t begin);
 OSMIUM_API int32_t Osmium_HostSendAuxData(void* hostHandle, const uint8_t* data, int32_t length);
 
 OSMIUM_API int32_t Osmium_StartClientEmbedded(

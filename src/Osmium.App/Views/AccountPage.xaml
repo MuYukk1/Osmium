@@ -57,7 +57,7 @@
                                 <HyperlinkButton x:Name="CrossBorderLink" Tag="cross-border" FontSize="12" Padding="4" Click="AgreementLink_Click" />
                                 <HyperlinkButton x:Name="RecipientsLink" Tag="recipients" FontSize="12" Padding="4" Click="AgreementLink_Click" />
                             </StackPanel>
-                            <ProgressBar x:Name="AgreementsLoading" IsIndeterminate="True" Visibility="Collapsed" />
+                            <ProgressBar x:Name="AgreementsLoading" IsIndeterminate="False" Visibility="Collapsed" />
                             <TextBlock x:Name="AgreementsChangedText" Visibility="Collapsed" TextWrapping="Wrap" />
                             <Button x:Name="RetryAgreements" Visibility="Collapsed" Click="RetryAgreements_Click" />
                         </StackPanel>
@@ -297,8 +297,9 @@
                                        FontSize="12"
                                        FontWeight="Medium"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                            <Grid x:Name="OAuthButtonsGrid" ColumnSpacing="10">
+                            <Grid x:Name="OAuthButtonsGrid" ColumnSpacing="10" RowSpacing="10">
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
@@ -326,8 +327,59 @@
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
                                 </Button>
-                                <Button x:Name="BtnOAuthQq"
+                                <Button x:Name="BtnOAuthGitHub"
                                         Grid.Column="1"
+                                        HorizontalAlignment="Stretch"
+                                        Height="40"
+                                        CornerRadius="6"
+                                        Click="BtnOAuthGitHub_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Fill="{ThemeResource TextFillColorPrimaryBrush}" Data="M12 0.297 C5.37 0.297 0 5.67 0 12.297 C0 17.6 3.438 22.097 8.205 23.682 C8.805 23.795 9.025 23.424 9.025 23.105 C9.025 22.82 9.015 22.065 9.01 21.065 C5.672 21.789 4.968 19.455 4.968 19.455 C4.422 18.07 3.633 17.7 3.633 17.7 C2.546 16.956 3.717 16.971 3.717 16.971 C4.922 17.055 5.555 18.207 5.555 18.207 C6.625 20.042 8.364 19.512 9.05 19.205 C9.158 18.429 9.467 17.9 9.81 17.6 C7.145 17.3 4.344 16.268 4.344 11.67 C4.344 10.36 4.809 9.29 5.579 8.45 C5.444 8.147 5.039 6.927 5.684 5.274 C5.684 5.274 6.689 4.952 8.984 6.504 C9.944 6.237 10.964 6.105 11.984 6.099 C13.004 6.105 14.024 6.237 14.984 6.504 C17.264 4.952 18.269 5.274 18.269 5.274 C18.914 6.927 18.509 8.147 18.389 8.45 C19.154 9.29 19.619 10.36 19.619 11.67 C19.619 16.28 16.814 17.295 14.144 17.59 C14.564 17.95 14.954 18.686 14.954 19.81 C14.954 21.416 14.939 22.706 14.939 23.096 C14.939 23.411 15.149 23.786 15.764 23.666 C20.565 22.092 24 17.592 24 12.297 C24 5.67 18.627 0.297 12 0.297 Z" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock x:Name="OAuthGitHubBtnText" FontSize="13" FontWeight="Medium"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="BtnOAuthApple"
+                                        Grid.Column="2"
+                                        HorizontalAlignment="Stretch"
+                                        Height="40"
+                                        CornerRadius="6"
+                                        Click="BtnOAuthApple_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Fill="{ThemeResource TextFillColorPrimaryBrush}" Data="M17 0C17 2.7 14.8 5 12 5.1C11.7 2.6 14.5 0.1 17 0Z M21.6 17.6C21.1 19.6 18.8 24 16.5 24C15.2 24 14.2 23.2 12.6 23.2C11 23.2 9.7 24 8.6 24C6 24 2.5 18.6 2.5 12.8C2.5 8.6 5.3 5.6 8.6 5.6C10 5.6 11.6 6.5 12.6 6.5C13.6 6.5 15.2 5.4 17 5.5C18.8 5.6 20.4 6.3 21.4 7.9C17.4 10.1 17.7 15.7 21.6 17.6Z" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock x:Name="OAuthAppleBtnText" FontSize="13" FontWeight="Medium"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="BtnOAuthMicrosoft"
+                                        Grid.Column="2"
+                                        HorizontalAlignment="Stretch"
+                                        Height="40"
+                                        CornerRadius="6"
+                                        Click="BtnOAuthMicrosoft_Click">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <Viewbox Width="18" Height="18" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Fill="#F25022" Data="M0 0H11V11H0Z" />
+                                                <Path Fill="#7FBA00" Data="M13 0H24V11H13Z" />
+                                                <Path Fill="#00A4EF" Data="M0 13H11V24H0Z" />
+                                                <Path Fill="#FFB900" Data="M13 13H24V24H13Z" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock x:Name="OAuthMicrosoftBtnText" FontSize="13" FontWeight="Medium"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="BtnOAuthQq"
+                                        Grid.Column="2"
                                         HorizontalAlignment="Stretch"
                                         Height="40"
                                         CornerRadius="6"
@@ -344,7 +396,7 @@
                                     </StackPanel>
                                 </Button>
                                 <Button x:Name="BtnOAuthWechat"
-                                        Grid.Column="2"
+                                        Grid.Column="3"
                                         HorizontalAlignment="Stretch"
                                         Height="40"
                                         CornerRadius="6"
@@ -1052,6 +1104,105 @@
                                             MinWidth="72"
                                             VerticalAlignment="Center"
                                             Click="BtnBindGoogle_Click" />
+                                </Grid>
+
+                                <Border x:Name="DividerBindGitHub"
+                                        Style="{StaticResource OsmiumHorizontalDividerStyle}"
+                                        Visibility="Collapsed" />
+
+                                <Grid x:Name="RowBindGitHub"
+                                      Padding="18,12"
+                                      ColumnSpacing="14"
+                                      Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Viewbox Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Fill="{ThemeResource TextFillColorPrimaryBrush}" Data="M12 0.297 C5.37 0.297 0 5.67 0 12.297 C0 17.6 3.438 22.097 8.205 23.682 C8.805 23.795 9.025 23.424 9.025 23.105 C9.025 22.82 9.015 22.065 9.01 21.065 C5.672 21.789 4.968 19.455 4.968 19.455 C4.422 18.07 3.633 17.7 3.633 17.7 C2.546 16.956 3.717 16.971 3.717 16.971 C4.922 17.055 5.555 18.207 5.555 18.207 C6.625 20.042 8.364 19.512 9.05 19.205 C9.158 18.429 9.467 17.9 9.81 17.6 C7.145 17.3 4.344 16.268 4.344 11.67 C4.344 10.36 4.809 9.29 5.579 8.45 C5.444 8.147 5.039 6.927 5.684 5.274 C5.684 5.274 6.689 4.952 8.984 6.504 C9.944 6.237 10.964 6.105 11.984 6.099 C13.004 6.105 14.024 6.237 14.984 6.504 C17.264 4.952 18.269 5.274 18.269 5.274 C18.914 6.927 18.509 8.147 18.389 8.45 C19.154 9.29 19.619 10.36 19.619 11.67 C19.619 16.28 16.814 17.295 14.144 17.59 C14.564 17.95 14.954 18.686 14.954 19.81 C14.954 21.416 14.939 22.706 14.939 23.096 C14.939 23.411 15.149 23.786 15.764 23.666 C20.565 22.092 24 17.592 24 12.297 C24 5.67 18.627 0.297 12 0.297 Z" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="BindGitHubTitleText" FontSize="14" FontWeight="Medium" />
+                                        <TextBlock x:Name="BindGitHubStatusText"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button x:Name="BtnBindGitHub"
+                                            Grid.Column="2"
+                                            CornerRadius="6"
+                                            MinWidth="72"
+                                            VerticalAlignment="Center"
+                                            Click="BtnBindGitHub_Click" />
+                                </Grid>
+
+                                <Border x:Name="DividerBindApple"
+                                        Style="{StaticResource OsmiumHorizontalDividerStyle}"
+                                        Visibility="Collapsed" />
+
+                                <Grid x:Name="RowBindApple"
+                                      Padding="18,12"
+                                      ColumnSpacing="14"
+                                      Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Viewbox Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Fill="{ThemeResource TextFillColorPrimaryBrush}" Data="M17 0C17 2.7 14.8 5 12 5.1C11.7 2.6 14.5 0.1 17 0Z M21.6 17.6C21.1 19.6 18.8 24 16.5 24C15.2 24 14.2 23.2 12.6 23.2C11 23.2 9.7 24 8.6 24C6 24 2.5 18.6 2.5 12.8C2.5 8.6 5.3 5.6 8.6 5.6C10 5.6 11.6 6.5 12.6 6.5C13.6 6.5 15.2 5.4 17 5.5C18.8 5.6 20.4 6.3 21.4 7.9C17.4 10.1 17.7 15.7 21.6 17.6Z" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="BindAppleTitleText" FontSize="14" FontWeight="Medium" />
+                                        <TextBlock x:Name="BindAppleStatusText"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button x:Name="BtnBindApple"
+                                            Grid.Column="2"
+                                            CornerRadius="6"
+                                            MinWidth="72"
+                                            VerticalAlignment="Center"
+                                            Click="BtnBindApple_Click" />
+                                </Grid>
+
+                                <Border x:Name="DividerBindMicrosoft"
+                                        Style="{StaticResource OsmiumHorizontalDividerStyle}"
+                                        Visibility="Collapsed" />
+
+                                <Grid x:Name="RowBindMicrosoft"
+                                      Padding="18,12"
+                                      ColumnSpacing="14"
+                                      Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Viewbox Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Fill="#F25022" Data="M0 0H11V11H0Z" />
+                                            <Path Fill="#7FBA00" Data="M13 0H24V11H13Z" />
+                                            <Path Fill="#00A4EF" Data="M0 13H11V24H0Z" />
+                                            <Path Fill="#FFB900" Data="M13 13H24V24H13Z" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock x:Name="BindMicrosoftTitleText" FontSize="14" FontWeight="Medium" />
+                                        <TextBlock x:Name="BindMicrosoftStatusText"
+                                                   FontSize="12"
+                                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                    <Button x:Name="BtnBindMicrosoft"
+                                            Grid.Column="2"
+                                            CornerRadius="6"
+                                            MinWidth="72"
+                                            VerticalAlignment="Center"
+                                            Click="BtnBindMicrosoft_Click" />
                                 </Grid>
 
                                 <Border x:Name="DividerBindQq"

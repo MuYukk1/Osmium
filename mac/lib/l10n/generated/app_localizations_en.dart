@@ -10,6 +10,684 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get allowSessionClipboard => 'Allow clipboard sharing in remote sessions';
+
+  @override
+  String get sessionClipboardScope => 'Shares text, images and files through the clipboard in either role. Turning this off preserves device preferences and does not affect standalone file transfer.';
+
+  @override
+  String get sessionClipboardLocked => 'While this device is being controlled, sharing can only be turned off. You can turn it back on after the session.';
+
+  @override
+  String get factorPhoneSetupOnMobile => 'Pair a phone in Account and security in the mobile app.';
+
+  @override
+  String get factorPhoneManage => 'Manage phone approval';
+
+  @override
+  String get factorEmailSend => 'Send an email code';
+
+  @override
+  String get factorEmailCode => 'Email code';
+
+  @override
+  String get factorEmailSent => 'Enter the 6-digit code sent to';
+
+  @override
+  String get factorEmailRetry => 'Resend email code';
+
+  @override
+  String get factorEmailWrong => 'The email code is incorrect or has expired.';
+
+  @override
+  String get factorEmailExisting => 'Use the code sent by email';
+
+  @override
+  String get hardwareKeyLinuxHint => 'Connect one FIDO2 key. Enter its PIN if required, then touch it. Leave blank for on-key biometric verification.';
+
+  @override
+  String get hardwareKeyLinuxPin => 'Security key PIN (optional)';
+
+  @override
+  String get hardwareKeyLinuxFailed => 'Check that libfido2 is installed and one FIDO2 key supporting user verification is connected.';
+
+  @override
+  String get factorPhoneSend => 'Request phone approval';
+
+  @override
+  String get factorPhoneInstructions => 'Open Osmium on your paired phone, check the device, enter these digits and approve.';
+
+  @override
+  String get factorPhoneWaiting => 'Waiting for approval on your phone';
+
+  @override
+  String get hardwareKeyTitle => 'Hardware key';
+
+  @override
+  String get hardwareKeyCreate => 'Add a hardware key';
+
+  @override
+  String get hardwareKeySignIn => 'Sign in with a hardware key';
+
+  @override
+  String get hardwareKeyPick => 'Choose a hardware key';
+
+  @override
+  String get hardwareKeyLabel => 'Key name';
+
+  @override
+  String get hardwareKeyCreateHelp => 'Verify your password, then follow the system prompt. The private key stays in the secure hardware.';
+
+  @override
+  String get hardwareKeyNoLocal => 'No hardware key is saved here. Sign in another way and add one in Account and security.';
+
+  @override
+  String get hardwareKeyFailed => 'Hardware verification did not finish. Check hardware support and the system screen lock, or sign in another way.';
+
+  @override
+  String get hardwareKeyAdded => 'Hardware key added for quick sign-in.';
+
+  @override
+  String get hardwareKeyNameLimit => 'Enter a key name of up to 40 characters.';
+
+  @override
+  String get termAdmin => 'Request administrator access';
+
+  @override
+  String get termAdminHost => 'Open an administrator terminal here';
+
+  @override
+  String get termAdminPrompt => 'The controller requests an administrator terminal on this computer. Allow only if you trust the user. The system may ask you to confirm or enter a password locally. Close the administrator terminal to end this access.';
+
+  @override
+  String get termAdminInfo => 'Authorize in the system window on the remote computer. Osmium never stores or fills in your system password. After reconnecting, you can continue in the same system window while it remains open and authorized.';
+
+  @override
+  String get termAdminDenied => 'Authorization was denied or unavailable on this computer.';
+
+  @override
+  String get termAdminRequested => 'System authorization requested. Continue in the system terminal.';
+
+  @override
+  String get termLeftKey => '←';
+
+  @override
+  String get termRightKey => '→';
+
+  @override
+  String get termUpKey => '↑';
+
+  @override
+  String get termDownKey => '↓';
+
+  @override
+  String get termTitle => 'Terminal';
+
+  @override
+  String get termList => 'Terminals';
+
+  @override
+  String get termLocal => 'Local terminals';
+
+  @override
+  String get termNew => 'New terminal';
+
+  @override
+  String get termRefresh => 'Refresh';
+
+  @override
+  String get termOpen => 'Open';
+
+  @override
+  String get termDetach => 'Detach';
+
+  @override
+  String get termTerminate => 'Terminate';
+
+  @override
+  String get termEndConfirm => 'This closes the terminal and ends its running tasks. This cannot be undone.';
+
+  @override
+  String get termCancel => 'Cancel';
+
+  @override
+  String get termOK => 'OK';
+
+  @override
+  String get termEmpty => 'No terminals yet';
+
+  @override
+  String get termLoading => 'Loading terminals';
+
+  @override
+  String get termDefault => 'Default shell';
+
+  @override
+  String get termPowerShell => 'PowerShell';
+
+  @override
+  String get termCmd => 'Command Prompt';
+
+  @override
+  String get termShell => 'System shell';
+
+  @override
+  String get termGit => 'Git terminal';
+
+  @override
+  String get termGitBash => 'Git Bash';
+
+  @override
+  String get termAttached => 'Attached';
+
+  @override
+  String get termIdle => 'Detached';
+
+  @override
+  String get termUnavailable => 'Terminal unavailable. Check encryption and input permissions.';
+
+  @override
+  String get termDenied => 'The remote computer declined terminal access.';
+
+  @override
+  String get termBusy => 'The terminal is busy or the session limit was reached.';
+
+  @override
+  String get termWait => 'Waiting for approval';
+
+  @override
+  String get termEnded => 'Terminal disconnected.';
+
+  @override
+  String get termTimeout => 'Approval timed out. Try again.';
+
+  @override
+  String get termOld => 'This version supports a single terminal only. Closing the window ends that terminal.';
+
+  @override
+  String get termIdleTime => 'Terminal idle timeout';
+
+  @override
+  String get termIdleInfo => 'End detached terminals after 1 to 10080 minutes. The default is 1440 minutes.';
+
+  @override
+  String get termMinutes => ' min';
+
+  @override
+  String get termHours => ' h';
+
+  @override
+  String get termSeconds => ' s';
+
+  @override
+  String get termRetained => 'Idle timeout after detaching';
+
+  @override
+  String get termElapsed => 'Running time';
+
+  @override
+  String get termLeft => 'Remaining';
+
+  @override
+  String get termManage => 'Manage terminals';
+
+  @override
+  String get termBack => 'Back to list';
+
+  @override
+  String get termKeys => 'Shortcuts';
+
+  @override
+  String get termCopy => 'Copy selection';
+
+  @override
+  String get termPaste => 'Paste';
+
+  @override
+  String get termPasteConfirm => 'The clipboard contains line breaks or control characters. Pasting could run commands immediately. Continue?';
+
+  @override
+  String get termClear => 'Clear screen';
+
+  @override
+  String get termInterrupt => 'Interrupt';
+
+  @override
+  String get termUp => 'Previous command';
+
+  @override
+  String get termDown => 'Next command';
+
+  @override
+  String get termFind => 'Find';
+
+  @override
+  String get termZoomIn => 'Larger font';
+
+  @override
+  String get termZoomOut => 'Smaller font';
+
+  @override
+  String get termResetFont => 'Reset font size';
+
+  @override
+  String get termKeyboard => 'Keyboard';
+
+  @override
+  String get termExpired => 'This terminal has ended. Refresh the list.';
+
+  @override
+  String get termDefaultInfo => 'Prefer PowerShell and fall back to cmd.';
+
+  @override
+  String get termQuick => 'Quick keys';
+
+  @override
+  String get termAuth => 'Allow creating, resuming and stopping terminals during this encrypted session. Detached processes remain until the idle timeout. A new connection requires fresh approval.';
+
+  @override
+  String get termLocalInfo => 'Manage terminals kept on this computer. Terminating a session ends its running tasks.';
+
+  @override
+  String get termMore => 'More actions';
+
+  @override
+  String get termCtrl => 'Ctrl';
+
+  @override
+  String get termAlt => 'Alt';
+
+  @override
+  String get termTab => 'Tab';
+
+  @override
+  String get termEsc => 'Esc';
+
+  @override
+  String get termHome => 'Home';
+
+  @override
+  String get termEnd => 'End';
+
+  @override
+  String get termEnter => 'Enter';
+
+  @override
+  String get termSwitch => 'Switch terminal';
+
+  @override
+  String get termTooLong => 'Paste is limited to 128 KiB. Split this text into smaller parts.';
+
+  @override
+  String get termSession => 'Session';
+
+  @override
+  String get termLocalOnly => 'Host terminals can only be managed locally.';
+
+  @override
+  String get inkMode => 'Annotate';
+
+  @override
+  String get inkPencil => 'Pencil';
+
+  @override
+  String get inkWatercolor => 'Watercolor';
+
+  @override
+  String get inkCrayon => 'Crayon';
+
+  @override
+  String get inkArrow => 'Arrow';
+
+  @override
+  String get inkRectangle => 'Rectangle';
+
+  @override
+  String get inkOval => 'Ellipse';
+
+  @override
+  String get inkErase => 'Erase stroke';
+
+  @override
+  String get inkUndo => 'Undo';
+
+  @override
+  String get inkRedo => 'Redo';
+
+  @override
+  String get inkColor => 'Color';
+
+  @override
+  String get inkWidth => 'Width';
+
+  @override
+  String get inkClear => 'Clear annotations';
+
+  @override
+  String get inkClose => 'End annotation';
+
+  @override
+  String get inkShared => 'Visible on host';
+
+  @override
+  String get inkPrivate => 'Only visible to me';
+
+  @override
+  String get inkThrough => 'Interact through annotations';
+
+  @override
+  String get inkDraw => 'Resume drawing';
+
+  @override
+  String get inkMove => 'Move toolbar';
+
+  @override
+  String get inkTools => 'Pens and shapes';
+
+  @override
+  String get inkLocalOnly => 'Annotations are temporarily local only';
+
+  @override
+  String get steamAccount => 'Sign in or switch Steam account';
+
+  @override
+  String get steamSwitch => 'Choose account and launch';
+
+  @override
+  String get steamGuest => 'This opens the Steam account chooser on the target PC and may restart an idle Steam client. Only use a trusted PC. For a temporary login, add an account, turn off Remember me and scan the QR code with Steam Mobile. Sign out in Steam before leaving. Disconnecting does not sign you out.';
+
+  @override
+  String get steamLibrary => 'Steam library';
+
+  @override
+  String get steamLibraryHint => 'Browse Steam games and software installed on your Windows PC';
+
+  @override
+  String get steamSearch => 'Search by name or Steam AppID';
+
+  @override
+  String get steamRefresh => 'Rescan';
+
+  @override
+  String get steamInstalled => 'Installed';
+
+  @override
+  String get steamAdded => 'Added';
+
+  @override
+  String get steamSelect => 'Choose an app';
+
+  @override
+  String get steamAdd => 'Add to Quick Launch';
+
+  @override
+  String get steamEmpty => 'No installed apps match your search.';
+
+  @override
+  String get steamPartial => 'Some libraries are unavailable. Other apps are shown.';
+
+  @override
+  String get steamMissing => 'Steam was not found on this PC.';
+
+  @override
+  String get steamGameMissing => 'This app was not found on the target PC. Rescan the Steam library.';
+
+  @override
+  String get steamOfflineHost => 'The PC is offline. Its Steam library is unavailable.';
+
+  @override
+  String get steamNotSupported => 'Update Osmium on the target Windows PC to a version with Steam library support.';
+
+  @override
+  String get steamUnavailable => 'Steam information is temporarily unavailable. Try again later.';
+
+  @override
+  String get steamDisabled => 'Enable Quick Launch on the Windows PC and sign in with the same account.';
+
+  @override
+  String get steamBusy => 'An app or update is active in Steam. Finish it on the target PC before switching modes.';
+
+  @override
+  String get steamRestart => 'Steam could not switch modes safely. Exit Steam normally on the target PC and try again.';
+
+  @override
+  String get steamInvalidClient => 'The Steam client could not be verified as signed by Valve. Launch cancelled.';
+
+  @override
+  String get steamTitle => 'Steam launch mode';
+
+  @override
+  String get steamGlobal => 'Default for all Steam apps';
+
+  @override
+  String get steamSpecific => 'Launch mode for this app';
+
+  @override
+  String get steamInherit => 'Use global setting';
+
+  @override
+  String get steamAsk => 'Always ask';
+
+  @override
+  String get steamOnline => 'Launch online';
+
+  @override
+  String get steamOffline => 'Launch offline';
+
+  @override
+  String get steamRemember => 'Remember for this app';
+
+  @override
+  String get steamNote => 'Switching modes may restart Steam. Offline mode requires a previous sign-in and completed updates. Some apps still require online verification.';
+
+  @override
+  String get steamPolicyHint => 'Shared across devices on this account. Per-app choices override the global setting.';
+
+  @override
+  String get steamSettings => 'Steam launch settings';
+
+  @override
+  String get steamOverrides => 'App overrides';
+
+  @override
+  String get steamSaveFailed => 'Could not sync Steam preferences. Try again later.';
+
+  @override
+  String get steamChoose => 'Choose how to launch';
+
+  @override
+  String get steamConfirm => 'Confirm';
+
+  @override
+  String get steamCancel => 'Cancel';
+
+  @override
+  String get steamBack => 'Back';
+
+  @override
+  String get steamNext => 'Next';
+
+  @override
+  String get steamPrevious => 'Previous';
+
+  @override
+  String get steamManage => 'Manage';
+
+  @override
+  String get steamLaunch => 'Launch';
+
+  @override
+  String get steamPublisher => 'Publisher';
+
+  @override
+  String get steamVersion => 'File version';
+
+  @override
+  String get steamBuild => 'Steam build ID';
+
+  @override
+  String get steamSize => 'Installed size';
+
+  @override
+  String get steamId => 'AppID';
+
+  @override
+  String get steamAbout => 'About';
+
+  @override
+  String get steamCommunity => 'Community hub';
+
+  @override
+  String get steamWorkshop => 'Workshop';
+
+  @override
+  String get steamOpenWorkshop => 'Open Workshop in Steam';
+
+  @override
+  String get steamNoWorkshop => 'This app does not support Steam Workshop';
+
+  @override
+  String get steamNoDescription => 'Store information is unavailable. You can still launch this app.';
+
+  @override
+  String get steamUnknown => 'Unavailable';
+
+  @override
+  String get steamAuthHint => 'Complete any sign-in or launch options in Steam on the target PC.';
+
+  @override
+  String get steamTarget => 'Target PC';
+
+  @override
+  String get steamNoHost => 'No online Windows PC has Quick Launch enabled.';
+
+  @override
+  String get steamLoading => 'Loading Steam library';
+
+  @override
+  String get steamOpenError => 'Could not open the link. Try again later.';
+
+  @override
+  String get steamDetails => 'View details';
+
+  @override
+  String get steamAlreadyAdded => 'This app is already in Quick Launch for this PC.';
+
+  @override
+  String get steamSaved => 'Saved';
+
+  @override
+  String get crashReporting => 'Send error and crash reports';
+
+  @override
+  String get crashReportingHint => 'While signed in, share your account UID, sign-in method, exception message, stack trace and environment with administrators. Turning this off clears pending reports.';
+
+  @override
+  String get crashReportingFailed => 'Could not save the reporting preference. Check local storage permissions.';
+
+  @override
+  String get factorPassword => 'Sign-in password';
+
+  @override
+  String get factorOtp => '6-digit authenticator code';
+
+  @override
+  String get factorFailed => 'Verification could not be completed. Try again later.';
+
+  @override
+  String get factorPhoneTitle => 'Phone approval';
+
+  @override
+  String get factorPhoneDenied => 'This sign-in was denied.';
+
+  @override
+  String get factorPhoneExpired => 'The request expired. Start sign-in again.';
+
+  @override
+  String get factorPhoneDisable => 'Disable phone approval';
+
+  @override
+  String get factorPhoneDisabled => 'Phone approval disabled.';
+
+  @override
+  String get factorPhoneConfirm => 'Confirm';
+
+  @override
+  String get factorPhoneSeconds => 'Time left';
+
+  @override
+  String get factorPhoneUseCode => 'Use authenticator';
+
+  @override
+  String get hardwareKeyCancel => 'Cancel';
+
+  @override
+  String get cloudProviderLabel => 'Cloud services by';
+
+  @override
+  String get cloudProviderLambda => 'Λ Lambda';
+
+  @override
+  String get cloudProviderAnd => 'and';
+
+  @override
+  String get cloudProviderAliyun => 'Aliyun';
+
+  @override
+  String get feedbackTitle => 'Feedback';
+
+  @override
+  String get feedbackSuggest => 'Suggestions';
+
+  @override
+  String get feedbackNew => 'New report';
+
+  @override
+  String get feedbackMine => 'My reports';
+
+  @override
+  String get feedbackUpdate => 'Add to report';
+
+  @override
+  String get feedbackUpload => 'Upload and continue';
+
+  @override
+  String get feedbackLatest => 'Upload latest session';
+
+  @override
+  String get feedbackLocal => 'Local session logs (up to 6, 10 MB total)';
+
+  @override
+  String get feedbackHint => 'Selected logs are uploaded in full with public IP addresses removed. Local addresses are preserved. Only you and administrators can view the logs. Preview them before attaching them to a new or existing report.';
+
+  @override
+  String get feedbackSizeExceeded => 'Selected logs exceed 10 MB. Choose fewer or smaller logs and try again.';
+
+  @override
+  String get feedbackLegacy => 'Older log, account unverified';
+
+  @override
+  String get feedbackHost => 'Host';
+
+  @override
+  String get feedbackController => 'Controller';
+
+  @override
+  String get feedbackEmpty => 'No local session logs yet. You can still submit a report.';
+
+  @override
+  String get feedbackManual => 'Sign in to Osmium inside the feedback page in this app. To attach local logs, sign in to the official service in the app first.';
+
+  @override
+  String get feedbackOpenFailed => 'Could not open feedback. Try again or sign in manually inside the app without logs.';
+
+  @override
+  String get feedbackWeb => 'Sign in manually';
+
+  @override
+  String get feedbackReadFailed => 'Couldn\'t read local logs. You can still submit feedback.';
+
+  @override
   String get superScreen => 'Super Screen';
 
   @override
@@ -3910,6 +4588,12 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get waylandPortalHint =>
       'Check the Wayland remote desktop portal and try again.';
+
+  @override
+  String get dismissForSession => 'Dismiss for this session';
+
+  @override
+  String get showNetworkQualityWarnings => 'Show network quality warnings';
 
   @override
   String get weakNetworkNotice =>

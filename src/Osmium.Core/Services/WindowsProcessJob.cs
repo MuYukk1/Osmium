@@ -5,7 +5,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Osmium.Core.Services;
 
-internal static class WindowsProcessJob
+internal static partial class WindowsProcessJob
 {
     private const uint ExtendedStartupInfo = 0x00080000;
     private const uint CreateSuspended = 0x00000004;
@@ -13,7 +13,7 @@ internal static class WindowsProcessJob
     private const int BasicProcessIdList = 3;
     private const int ExtendedLimitInformation = 9;
 
-    internal static SafeFileHandle Start(string executable, StringBuilder command, string? directory, nint attributes = 0)
+    internal static SafeFileHandle Start(string executable, StringBuilder command, string? directory, nint attributes = 0, bool standardUser = false)
     {
         var childJob = CreateJobObjectW(0, null);
         try
@@ -33,8 +33,12 @@ internal static class WindowsProcessJob
                 startup.Size = (uint)Marshal.SizeOf<StartupInfoEx>();
                 flags |= ExtendedStartupInfo;
             }
-            if (!CreateProcessW(executable, command, 0, 0, false, flags,
-                0, directory, ref startup, out var child)) throw new Win32Exception();
+            using var restricted = standardUser ? StandardUserToken() : null;
+            ProcessInfo child;
+            bool created = restricted == null
+                ? CreateProcessW(executable, command, 0, 0, false, flags, 0, directory, ref startup, out child)
+                : CreateProcessAsUserW(restricted, executable, command, 0, 0, false, flags, 0, directory, ref startup, out child);
+            if (!created) throw new Win32Exception();
             using var process = new SafeFileHandle(child.Process, ownsHandle: true);
             using var thread = new SafeFileHandle(child.Thread, ownsHandle: true);
             if (!AssignProcessToJobObject(childJob, process) || ResumeThread(thread) == uint.MaxValue)

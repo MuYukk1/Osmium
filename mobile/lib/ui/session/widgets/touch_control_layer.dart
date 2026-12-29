@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:osmium_network/remote_ink.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -1784,6 +1785,14 @@ class TouchControlLayerState extends State<TouchControlLayer>
               ),
 
             // Precision virtual cursor & optional fine-control crosshair loupe
+            ValueListenableBuilder<SessionVideoInfo>(
+              valueListenable: widget.signals.video,
+              builder: (context, info, child) => Positioned.fromRect(
+                rect: _rectForPixels(viewport, info.size),
+                child: child!,
+              ),
+              child: RemoteInkPad(board: widget.controller.inkBoard),
+            ),
             if (widget.controlMode == ControlMode.precisionMouse)
               IgnorePointer(
                 child: RepaintBoundary(

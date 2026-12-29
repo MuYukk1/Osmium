@@ -27,7 +27,9 @@ public sealed partial class MainWindow
         StopSidebarTransition();
 
         if (!ContentFrame.Navigate(pageType, parameter, new SuppressNavigationTransitionInfo())) return;
+        ContentFrame.BackStack.Clear();
         _sidebarPageItem = item;
+        if (PresentationPaused) return;
 
         if (previousIndex < 0 || currentIndex < 0 || previousIndex == currentIndex ||
             !ContentFrame.IsLoaded || !new UISettings().AnimationsEnabled) return;

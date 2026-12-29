@@ -164,7 +164,7 @@ jobs:
   build-app:
     name: Build Osmium.App
     needs: [prepare, build-native]
-    runs-on: windows-latest
+    runs-on: windows-2022
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
@@ -186,6 +186,13 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+
+      - name: Cache native WinUI graphics runtime
+        if: env.BUILD_CONFIGURATION == 'Release'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: src/Osmium.App/obj/winui-graphics/${{ matrix.rid }}
+          key: winui-graphics-${{ matrix.rid }}-${{ hashFiles('scripts/winui/**', 'src/Osmium.App/Osmium.App.csproj') }}
 
       - name: Configure Windows update trust key
         shell: pwsh
@@ -221,6 +228,8 @@ jobs:
               "Osmium.exe",
               "Osmium-cli.exe",
               "OsmiumEngine.dll",
+              "Microsoft.WindowsAppRuntime.dll",
+              "Microsoft.WindowsAppRuntime.Insights.Resource.dll",
               "SDL3.dll",
               "avcodec-62.dll",
               "avutil-60.dll",
@@ -245,6 +254,16 @@ jobs:
           $relPath = [System.IO.Path]::GetRelativePath($env:GITHUB_WORKSPACE, $dir.FullName).Replace('\', '/')
           "output_dir=$relPath" >> $env:GITHUB_OUTPUT
           Write-Output "Build output directory ($($env:TARGET_RID)): $relPath"
+
+      - name: Verify packaged WinUI graphics runtime
+        if: env.BUILD_CONFIGURATION == 'Release'
+        shell: pwsh
+        env:
+          APP_OUTPUT: ${{ steps.locate.outputs.output_dir }}
+        run: |
+          $manifest = Get-Content -Raw -LiteralPath "src/Osmium.App/obj/winui-graphics/$env:TARGET_RID/winui-build.json" | ConvertFrom-Json
+          $runtime = Get-FileHash -LiteralPath (Join-Path $env:APP_OUTPUT 'Microsoft.ui.xaml.dll')
+          if ($runtime.Hash -cne $manifest.sha256) { throw 'WinUI runtime mismatch' }
 
       - name: Prepare Windows update artifacts
         shell: pwsh
@@ -284,7 +303,7 @@ jobs:
               throw "Missing required EasyTier binaries after staging"
           }
 
-      - name: Verify Windows app and updater executables
+      - name: Verify Windows executables and app runtime libraries
         shell: pwsh
         env:
           APP_OUTPUT: ${{ steps.locate.outputs.output_dir }}
@@ -292,7 +311,14 @@ jobs:
           $expectedMachine = if ($env:TARGET_ARCH -eq "arm64") { "Arm64" } else { "Amd64" }
           $extendedDllCharacteristics = 20
           $cetCompat = 1
-          foreach ($relative in "Osmium.exe", "Osmium-cli.exe", "updater\Osmium.Updater.exe") {
+          $binaries = @(
+              "Osmium.exe",
+              "Osmium-cli.exe",
+              "updater\Osmium.Updater.exe",
+              "Microsoft.WindowsAppRuntime.dll",
+              "Microsoft.WindowsAppRuntime.Insights.Resource.dll"
+          )
+          foreach ($relative in $binaries) {
               $path = Join-Path $env:APP_OUTPUT $relative
               $pe = [System.Reflection.PortableExecutable.PEReader]::new([System.IO.File]::OpenRead($path))
               try {
@@ -302,7 +328,7 @@ jobs:
                   if ($relative -eq "updater\Osmium.Updater.exe" -and $pe.PEHeaders.PEHeader.Subsystem -ne [System.Reflection.PortableExecutable.Subsystem]::WindowsCui) {
                       throw "The Windows updater must be a console application."
                   }
-                  if ($env:TARGET_ARCH -eq "x64") {
+                  if ($relative -like "*.exe" -and $env:TARGET_ARCH -eq "x64") {
                       foreach ($entry in $pe.ReadDebugDirectory()) {
                           if ([int]$entry.Type -ne $extendedDllCharacteristics) { continue }
                           $flags = $pe.GetEntireImage().GetContent($entry.DataPointer, 1)[0]

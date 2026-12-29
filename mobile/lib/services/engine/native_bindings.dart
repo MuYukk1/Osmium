@@ -240,6 +240,13 @@ class NativeBindings {
             int,
           )
         >('OsmiumMobile_ConnectPeerP2P');
+    try {
+      readPunchTiming = _lib.lookupFunction<
+          Int32 Function(Pointer<Void>, Pointer<Utf8>, Int32),
+          int Function(Pointer<Void>, Pointer<Utf8>, int)>('OsmiumMobile_ReadPunchTiming');
+    } on ArgumentError {
+      readPunchTiming = null;
+    }
 
     setTransportPunchHint = _lib
         .lookupFunction<
@@ -601,6 +608,7 @@ class NativeBindings {
     int,
   )
   connectPeerP2P;
+  late final int Function(Pointer<Void>, Pointer<Utf8>, int)? readPunchTiming;
   late final void Function(Pointer<Void>, int, int) setTransportPunchHint;
   late final int Function(Pointer<Void>, Pointer<Uint8>, Pointer<Utf8>)
   enableRelay;

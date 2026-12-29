@@ -9,6 +9,7 @@ import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/models/device_identity.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
+import 'package:osmium_mobile/services/signaling/reconnect_window.dart';
 import 'package:osmium_network/relay_probe.dart';
 import 'package:osmium_network/route_ipv4.dart';
 import 'package:osmium_network/socket_timeout.dart';
@@ -211,7 +212,48 @@ class ExtendedDisplayInviteEvent {
 
 typedef DeviceListOwner = ({String userId, int generation});
 
+typedef SignalingDial = Future<SignalingSocket> Function(String url, {required bool poll});
+typedef SignalingTrace = void Function(String stage, Map<String, Object?> data);
+
+Future<SignalingSocket> _openSignal(String url, {required bool poll}) =>
+    connectSignalingSocket(url, poll ? const Duration(seconds: 3) : const Duration(seconds: 5),
+        version: OsmiumConstants.protocolVersion, pollOnly: poll,
+        // _Opening owns the poll fallback, including late background dials.
+        retryStreamTimeout: false);
+
+// Only race unregistered transports. A delayed handshake must never register
+// a second copy of the device or replace an already selected connection.
+class _Opening {
+  _Opening(this.dial, this.url);
+  final SignalingDial dial;
+  final String url;
+  final result = Completer<SignalingSocket>();
+  int _pending = 0;
+  bool polling = false;
+
+  Future<void> start({required bool poll}) async {
+    if (result.isCompleted || polling) return;
+    polling = poll;
+    _pending++;
+    try {
+      final socket = await dial(url, poll: poll);
+      if (result.isCompleted) {
+        socket.close(1006).ignore();
+      } else {
+        result.complete(socket);
+      }
+    } catch (error, stack) {
+      if (_pending == 1 && !result.isCompleted) result.completeError(error, stack);
+    } finally {
+      _pending--;
+    }
+  }
+}
+
 class SignalingClient {
+  SignalingClient() : _dial = _openSignal, _routeIpv4 = RouteIpv4Resolver(OsmiumConstants.protocolVersion);
+  SignalingClient.forTesting(this._dial) : _routeIpv4 = null;
+
   static const _relayTransportCaps = [
     'kcp-v1',
     'community-relay-v2',
@@ -230,8 +272,24 @@ class SignalingClient {
   /// `SignalingClient.OfflineFailureThreshold`.
   static const int offlineFailureThreshold = 3;
 
-  final _routeIpv4 = RouteIpv4Resolver(OsmiumConstants.protocolVersion);
-  HttpsChannel? _ws;
+  final SignalingDial _dial;
+  final RouteIpv4Resolver? _routeIpv4;
+  SignalingSocket? _ws;
+  _Opening? _opening;
+  final _stageClock = Stopwatch();
+  final _activityAge = Stopwatch();
+  final _checks = <void Function(String)>{};
+  int _foregroundChecks = 0;
+  bool _fastRetryUsed = false;
+  String? _firstRegisterReply;
+  int? _firstRegisterReplyMs;
+  int _rejections = 0;
+  int? _registrationError;
+  int? get registrationError => _registrationError;
+  final _clientAge = Stopwatch()..start();
+  late final reconnectWindow = ReconnectWindow(() => _clientAge.elapsedMilliseconds);
+  Map<String, Object> _lastRejection = const {};
+  Timer? _stageTimer;
   String? get httpProtocol => _ws?.readyState == HttpsChannel.open ? _ws?.protocol : null;
   Timer? _heartbeatTimer;
   Timer? _reconnectTimer;
@@ -247,13 +305,13 @@ class SignalingClient {
   int _reconnectAttempt = 0;
   int _failures = 0;
   int _lastSignalingRttMs = 0;
-  DateTime _lastServerActivityAt = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastPingSentAt = DateTime.fromMillisecondsSinceEpoch(0);
 
   String _serverUrl = OsmiumConstants.defaultSignalingUrl;
   String _deviceId = '';
   bool _supportsSessionEndAck = false;
   final _liveSessions = <String, (String, String)>{};
+  final _pendingConfirms = <String>{};
   final _pendingSessionEnds = <String, ({
     Map<String, dynamic> payload,
     String server,
@@ -262,7 +320,8 @@ class SignalingClient {
   })>{};
   String _deviceSecret = '';
   String _pendingFallbackDeviceSecret = '';
-  final String _instanceId = DeviceIdentity.generateDeviceSecret().substring(0, 24);
+  String _instanceId = DeviceIdentity.generateDeviceSecret().substring(0, 24);
+  bool _installationInstance = false;
   String _deviceName = 'Osmium Mobile';
   String _ltoken = '';
   String _registeredLtoken = '';
@@ -283,6 +342,7 @@ class SignalingClient {
   final _authVerifiedCtrl = StreamController<String>.broadcast();
   final _bridgeReadyCtrl = StreamController<BridgeReadyEvent>.broadcast();
   final _avatarReviewChanges = StreamController<void>.broadcast();
+  final _phoneSignInRequests = StreamController<void>.broadcast();
   final _messageCenterChanges = StreamController<Map<String, dynamic>>.broadcast();
   final _relayBitrateCtrl = StreamController<String>.broadcast();
   Stream<String> get relayBitrateStream => _relayBitrateCtrl.stream;
@@ -310,7 +370,6 @@ class SignalingClient {
   final _deviceIdReassignedCtrl = StreamController<(String, String?)>.broadcast();
   final _accountAuthCtrl = StreamController<bool>.broadcast();
   final _accountRevokedCtrl = StreamController<String>.broadcast();
-  final _activityCtrl = StreamController<DateTime>.broadcast();
 
   Stream<SignalingConnectionState> get stateStream => _stateCtrl.stream;
   Stream<List<AccountDeviceDto>> get accountDevicesStream => _devicesCtrl.stream
@@ -325,6 +384,7 @@ class SignalingClient {
   Stream<String> get authVerifiedStream => _authVerifiedCtrl.stream;
   Stream<BridgeReadyEvent> get bridgeReadyStream => _bridgeReadyCtrl.stream;
   Stream<void> get avatarReviewChanges => _avatarReviewChanges.stream;
+  Stream<void> get phoneSignInRequests => _phoneSignInRequests.stream;
   Stream<Map<String, dynamic>> get messageCenterChanges => _messageCenterChanges.stream;
   Stream<RelayFallbackEvent> get relayFallbackStream =>
       _relayFallbackCtrl.stream;
@@ -382,6 +442,8 @@ class SignalingClient {
     final next = normalizeServerUrl(raw);
     if (next == _serverUrl) return;
     _serverUrl = next;
+    reconnectWindow.clear();
+    _clearRejections();
     final host = Uri.tryParse(next)?.host ?? '';
     if (host.isNotEmpty) {
       advertisedStunHost = host;
@@ -409,6 +471,7 @@ class SignalingClient {
     required String deviceName,
     String deviceSecret = '',
     String? ltoken,
+    String? instanceId,
   }) {
     _serverUrl = normalizeServerUrl(serverUrl);
     final host = Uri.tryParse(_serverUrl)?.host ?? '';
@@ -417,6 +480,10 @@ class SignalingClient {
     }
     _deviceId = DeviceIdentity.normalizeDeviceId(deviceId);
     _deviceSecret = deviceSecret.trim();
+    if (instanceId != null && RegExp(r'^[a-zA-Z0-9_-]{24}$').hasMatch(instanceId)) {
+      _instanceId = instanceId;
+      _installationInstance = true;
+    }
     _deviceName = deviceName;
     _ltoken = ltoken ?? '';
     _running = true;
@@ -432,9 +499,15 @@ class SignalingClient {
     final normalized = DeviceIdentity.normalizeDeviceId(deviceId);
     if (normalized.length < 6 || normalized.length > 12) return;
     final idChanged = normalized != _deviceId;
+    if (idChanged) reconnectWindow.clear();
     _deviceId = normalized;
     if (deviceSecret != null && deviceSecret.trim().length >= 16) {
       _deviceSecret = deviceSecret.trim();
+    }
+    if (idChanged && _registrationError != null &&
+        _registrationError != OsmiumErrorCode.rateLimited) {
+      _clearRejections();
+      retryNow();
     }
     if (idChanged && _registered) {
       _accountAuthenticated = false;
@@ -457,99 +530,139 @@ class SignalingClient {
   }
 
   void retryNow() {
-    if (!_running || _connecting) return;
+    if (!_running || _connecting || _registrationError != null) return;
     _reconnectAttempt = 0;
     _failures = 0;
     if (_state != SignalingConnectionState.disconnected) return;
     _connect();
   }
 
-  void ensureAlive({bool forceProbe = false}) {
-    if (!_running || _connecting) return;
-    final ws = _ws;
-    if (ws == null ||
-        ws.readyState != HttpsChannel.open ||
-        _state == SignalingConnectionState.disconnected) {
-      _reconnectTimer?.cancel();
-      _reconnectAttempt = 0;
-      _connect();
+  void _notifyChecks(String stage) {
+    for (final check in _checks.toList()) {
+      check(stage);
+    }
+  }
+
+  // A slow event-stream opener can coexist with one ordinary HTTPS poll.
+  // After a register has been sent, close that socket before trying another.
+  void _watchForegroundStage() {
+    if (_foregroundChecks == 0 || _stageTimer?.isActive == true ||
+        _registered || (_fastRetryUsed && _opening == null)) {
       return;
     }
-    if (!forceProbe) return;
-    _probeTimer?.cancel();
-    final probeEpoch = _socketEpoch;
-    final sentAt = DateTime.now();
-    final ok = sendJson({'type': 'ping'});
-    if (!ok) {
-      _forceReconnectSocket(ws);
-      return;
-    }
-    if (!_awaitingPong) {
-      _awaitingPong = true;
-      _lastPingSentAt = sentAt;
-    }
-    _probeTimer = Timer(const Duration(milliseconds: 3500), () {
-      if (!_running || !identical(_ws, ws) || probeEpoch != _socketEpoch) return;
-      if (_lastServerActivityAt.isBefore(sentAt)) {
-        _forceReconnectSocket(ws);
+    final opening = _opening;
+    final socket = _ws;
+    if (opening == null && socket == null) return;
+    final epoch = _socketEpoch;
+    final budget = opening != null ? 1200 : (3 * _lastSignalingRttMs).clamp(1600, 2600);
+    _stageTimer = Timer(Duration(milliseconds: max(0, budget - _stageClock.elapsedMilliseconds)), () {
+      if (!_running || epoch != _socketEpoch || _registered ||
+          _foregroundChecks == 0 || (_fastRetryUsed && opening == null)) {
+        return;
+      }
+      if (opening != null && identical(_opening, opening) && !opening.polling) {
+        _notifyChecks('poll_fallback');
+        unawaited(opening.start(poll: true));
+      } else if (socket != null && identical(_ws, socket)) {
+        _notifyChecks('register_timeout');
+        _forceReconnectSocket(socket);
       }
     });
   }
 
-  Future<bool> ensureConnectedAndResponsive({
-    Duration timeout = const Duration(seconds: 7),
-  }) async {
-    if (!_running) return false;
-    final deadline = DateTime.now().add(timeout);
+  void ensureAlive({bool forceProbe = false}) {
+    if (!_running || _connecting || _registrationError != null) return;
     final ws = _ws;
-    if (_state == SignalingConnectionState.connected &&
-        _registered &&
-        ws != null &&
-        ws.readyState == HttpsChannel.open) {
-      if (DateTime.now().difference(_lastServerActivityAt).inSeconds < 8) {
-        return true;
-      }
-      final probeEpoch = _socketEpoch;
-      final sentAt = DateTime.now();
-      if (sendJson({'type': 'ping'})) {
-        if (!_awaitingPong) {
-          _awaitingPong = true;
-          _lastPingSentAt = sentAt;
-        }
-        try {
-          await _activityCtrl.stream
-              .firstWhere((t) => !t.isBefore(sentAt))
-              .timeout(const Duration(milliseconds: 2500));
-          if (identical(_ws, ws) &&
-              probeEpoch == _socketEpoch &&
-              _registered &&
-              _state == SignalingConnectionState.connected) {
-            return true;
-          }
-        } catch (_) {}
-      }
-      if (identical(_ws, ws) && probeEpoch == _socketEpoch) {
-        _forceReconnectSocket(ws);
-      }
-    } else {
-      ensureAlive();
+    if (ws == null || ws.readyState != HttpsChannel.open ||
+        _state == SignalingConnectionState.disconnected) {
+      _reconnectTimer?.cancel();
+      _connect();
+      return;
     }
-    if (_state == SignalingConnectionState.connected && _registered) {
-      return true;
+    // A registration response itself proves liveness. Do not keep extending
+    // an outstanding probe when resume and network callbacks arrive together.
+    if (!forceProbe || !_registered || _probeTimer?.isActive == true) return;
+    final epoch = _socketEpoch;
+    final sentAt = DateTime.now();
+    if (!sendJson({'type': 'ping', 'clientTs': sentAt.millisecondsSinceEpoch})) {
+      _notifyChecks('probe_send_failed');
+      _forceReconnectSocket(ws);
+      return;
     }
-    final remaining = deadline.difference(DateTime.now());
-    if (remaining <= Duration.zero) {
-      return _state == SignalingConnectionState.connected && _registered;
-    }
-    try {
-      await stateStream
-          .firstWhere((s) => s == SignalingConnectionState.connected)
-          .timeout(remaining);
-    } catch (_) {}
-    return _state == SignalingConnectionState.connected && _registered;
+    _awaitingPong = true;
+    _lastPingSentAt = sentAt;
+    final budget = (3 * _lastSignalingRttMs).clamp(900, 2000);
+    _probeTimer = Timer(Duration(milliseconds: budget), () {
+      if (!_running || !identical(_ws, ws) || epoch != _socketEpoch) return;
+      _notifyChecks('probe_timeout');
+      _forceReconnectSocket(ws);
+    });
+    _notifyChecks('probe_sent');
   }
 
-  void _detachAndCloseSocket(HttpsChannel? ws, {int? code}) {
+  Future<bool> ensureConnectedAndResponsive({
+    Duration timeout = const Duration(seconds: 4),
+    bool foreground = false,
+    SignalingTrace? trace,
+  }) {
+    final clock = Stopwatch()..start();
+    void report(String stage) => trace?.call(stage, {
+      'waitMs': clock.elapsedMilliseconds,
+      'state': _state.name,
+      'registered': _registered,
+      'probing': _probeTimer?.isActive == true,
+      'activityAgeMs': _activityAge.isRunning ? _activityAge.elapsedMilliseconds : null,
+      'stageMs': _stageClock.elapsedMilliseconds,
+      'clientAgeMs': _clientAge.elapsedMilliseconds,
+      'installationInstance': _installationInstance,
+      'registerFirstReply': ?_firstRegisterReply,
+      'registerFirstReplyMs': ?_firstRegisterReplyMs,
+      if (_registrationError != null) ..._lastRejection
+      else if (stage == 'start' && _lastRejection.isNotEmpty)
+        'previousRegisterRejection': _lastRejection,
+      if (_ws case final HttpsChannel channel) ...channel.signalingDiagnostics,
+      'protocol': httpProtocol,
+      'retry': _reconnectAttempt,
+      'rttMs': _lastSignalingRttMs,
+    });
+    report('start');
+    if (!_running) return Future.value(false);
+    if (_registrationError != null) {
+      report('register_blocked');
+      return Future.value(false);
+    }
+    if (canRequestRelay && !_awaitingPong && _probeTimer?.isActive != true &&
+        _activityAge.elapsed < const Duration(seconds: 8)) {
+      report('cached');
+      return Future.value(true);
+    }
+    if (timeout <= Duration.zero) return Future.value(false);
+
+    // One deadline per caller. A short relay check can leave without
+    // cancelling another caller's probe or leaking a stream subscription.
+    final done = Completer<bool>();
+    late final Timer deadline;
+    void check(String stage) {
+      report(stage);
+      final ready = (stage == 'registered' || stage == 'probe_reply') && canRequestRelay;
+      if (!ready && stage != 'timeout' && stage != 'stopped' &&
+          stage != 'register_rejected') {
+        return;
+      }
+      if (!_checks.remove(check)) return;
+      deadline.cancel();
+      if (foreground && --_foregroundChecks == 0) _stageTimer?.cancel();
+      done.complete(ready);
+    }
+    _checks.add(check);
+    if (foreground && _foregroundChecks++ == 0) _fastRetryUsed = false;
+    deadline = Timer(timeout, () => check('timeout'));
+    ensureAlive(forceProbe: true);
+    _watchForegroundStage();
+    return done.future;
+  }
+
+  void _detachAndCloseSocket(SignalingSocket? ws, {int? code}) {
     if (ws == null) return;
     if (identical(_ws, ws)) {
       _ws = null;
@@ -559,23 +672,30 @@ class SignalingClient {
     } catch (_) {}
   }
 
-  void _handleSocketLost(HttpsChannel ws) {
+  void _handleSocketLost(SignalingSocket ws) {
     if (!identical(_ws, ws)) return;
+    final protocol = ws.protocol;
+    if (!_registered) _notifyChecks('register_disconnected');
     _detachAndCloseSocket(ws);
-    _scheduleReconnect();
+    _scheduleReconnect(failedProtocol: protocol);
   }
 
-  void _forceReconnectSocket(HttpsChannel ws) {
+  void _forceReconnectSocket(SignalingSocket ws) {
     if (!identical(_ws, ws)) return;
     _socketEpoch += 1;
     _connecting = false;
     // Reconnect signaling without ending an established direct session.
+    final protocol = ws.protocol;
     _detachAndCloseSocket(ws, code: 4100);
-    _scheduleReconnect(immediate: true);
+    _scheduleReconnect(immediate: true, failedProtocol: protocol);
   }
 
   void stop() {
     _running = false;
+    reconnectWindow.clear();
+    _clearRejections();
+    _stageTimer?.cancel();
+    _opening = null;
     _connecting = false;
     _socketEpoch += 1;
     _registered = false;
@@ -587,6 +707,7 @@ class SignalingClient {
     _probeTimer?.cancel();
     _detachAndCloseSocket(_ws);
     _setState(SignalingConnectionState.disconnected);
+    _notifyChecks('stopped');
   }
 
   void updateAuthToken(String? ltoken) {
@@ -598,7 +719,12 @@ class SignalingClient {
             : (_accountAuthenticated && next == _registeredLtoken))) {
       return;
     }
+    final changed = _ltoken != next;
     _ltoken = next;
+    if (changed && _registrationError == OsmiumErrorCode.forbidden) {
+      _clearRejections();
+      retryNow();
+    }
     if (_registered) {
       if (next.isEmpty) {
         _accountAuthenticated = false;
@@ -626,42 +752,48 @@ class SignalingClient {
     }
   }
 
-  Future<void> _connect() async {
-    if (!_running || _connecting) return;
-    unawaited(_routeIpv4.refresh(reconnect: true));
+  Future<void> _connect({bool poll = false}) async {
+    if (!_running || _connecting || _registrationError != null) return;
+    unawaited(_routeIpv4?.refresh(reconnect: true));
     _connecting = true;
     final epoch = ++_socketEpoch;
     _heartbeatTimer?.cancel();
     _reconnectTimer?.cancel();
     _registerTimer?.cancel();
     _probeTimer?.cancel();
+    _stageTimer?.cancel();
     _detachAndCloseSocket(_ws);
     _registered = false;
     _accountAuthenticated = false;
     _awaitingPong = false;
+    _firstRegisterReply = null;
+    _firstRegisterReplyMs = null;
     _setState(SignalingConnectionState.connecting);
 
     try {
-      final ws = await connectSignalingSocket(
-        _serverUrl,
-        const Duration(seconds: 5),
-        version: OsmiumConstants.protocolVersion,
-      );
+      _stageClock..reset()..start();
+      final opening = _opening = _Opening(_dial, _serverUrl);
+      _notifyChecks(poll ? 'poll_open' : 'dial');
+      unawaited(opening.start(poll: poll));
+      _watchForegroundStage();
+      final ws = await opening.result.future;
       if (!_running || epoch != _socketEpoch) {
         try {
-          await ws.close();
+          await ws.close(1006);
         } catch (_) {}
         return;
       }
+      _opening = null;
+      _stageTimer?.cancel();
       _ws = ws;
       _connecting = false;
-      _reconnectAttempt = 0;
-      _lastServerActivityAt = DateTime.now();
+      _notifyChecks('opened');
+      _stageClock..reset()..start();
       _awaitingPong = false;
 
       _registeredLtoken = _ltoken;
       _pendingFallbackDeviceSecret = DeviceIdentity.generateDeviceSecret();
-      sendJson({
+      final sent = sendJson({
         'type': 'register',
         'deviceId': _deviceId,
         'deviceSecret': _deviceSecret,
@@ -675,8 +807,16 @@ class SignalingClient {
         'ltoken': _ltoken,
       });
 
+      if (!sent || ws.readyState != HttpsChannel.open) {
+        _notifyChecks('register_send_failed');
+        _handleSocketLost(ws);
+        return;
+      }
+      _notifyChecks('register_sent');
+      _watchForegroundStage();
       _registerTimer = Timer(const Duration(seconds: 5), () {
         if (!_registered && identical(_ws, ws) && epoch == _socketEpoch) {
+          _notifyChecks('register_timeout');
           _forceReconnectSocket(ws);
         }
       });
@@ -726,10 +866,18 @@ class SignalingClient {
         },
         cancelOnError: true,
       );
-    } catch (_) {
+    } catch (error) {
       if (epoch == _socketEpoch) {
+        _notifyChecks(error is TimeoutException ? 'dial_timeout' : 'dial_failed');
         _connecting = false;
-        _scheduleReconnect();
+        // A background open may time out without a foreground race. Start
+        // its poll here so it cannot outlive stop(), a winner or a URL change.
+        if (error is TimeoutException && _opening?.polling == false) {
+          _notifyChecks('poll_fallback');
+          unawaited(_connect(poll: true));
+          return;
+        }
+        _scheduleReconnect(failedProtocol: _opening?.polling == true ? 'HTTP/1.1' : null);
       }
     } finally {
       if (epoch == _socketEpoch) {
@@ -738,7 +886,9 @@ class SignalingClient {
     }
   }
 
-  void _scheduleReconnect({bool immediate = false}) {
+  void _scheduleReconnect({bool immediate = false, String? failedProtocol}) {
+    _opening = null;
+    _stageTimer?.cancel();
     _heartbeatTimer?.cancel();
     _registerTimer?.cancel();
     _probeTimer?.cancel();
@@ -751,6 +901,18 @@ class SignalingClient {
       return;
     }
     _setState(SignalingConnectionState.disconnected);
+    _notifyChecks('disconnected');
+    if (_registrationError != null) return;
+    if (_foregroundChecks > 0 && !_fastRetryUsed) {
+      _fastRetryUsed = true;
+      _reconnectTimer?.cancel();
+      _notifyChecks('fast_reconnect');
+      // A stalled HTTP/1.1 poll should retry normal transport selection
+      // (including HTTP/3 when available), not force another poll.
+      _reconnectTimer = Timer(const Duration(milliseconds: 100),
+          () => _connect(poll: failedProtocol != 'HTTP/1.1'));
+      return;
+    }
     if (immediate) {
       _reconnectAttempt = 0;
       _reconnectTimer?.cancel();
@@ -773,7 +935,7 @@ class SignalingClient {
     if (!immediate && now < _nextRelayPathProbeAt) return;
     _nextRelayPathProbeAt = now + 35000 + Random().nextInt(10001);
     final ws = _ws;
-    unawaited(_routeIpv4.refresh().then((_) {
+    unawaited(_routeIpv4?.refresh().then((_) {
       if (ws != null && identical(_ws, ws) && _registered) {
         sendJson({'type': 'relay_path_request', 'transportCaps': _relayTransportCaps});
       }
@@ -813,21 +975,56 @@ class SignalingClient {
     final ws = _ws;
     if (ws == null || ws.readyState != HttpsChannel.open) return false;
     try {
-      ws.add(jsonEncode(_routeIpv4.attach(payload)));
+      ws.add(jsonEncode(_routeIpv4?.attach(payload) ?? payload));
       return true;
     } catch (_) {
       return false;
     }
   }
 
+  void _clearRejections() {
+    _registrationError = null;
+    _rejections = 0;
+    _lastRejection = const {};
+  }
+
+  // An unscoped error before registration is a server reply. Racing another
+  // transport cannot resolve a device conflict or a rate limit.
+  void _rejectRegistration(Map<String, dynamic> message) {
+    final code = int.tryParse(message['code'].toString());
+    final error = code != null && code > 0 && code < 10000 ? code : -1;
+    _registrationError = error;
+    _rejections++;
+    final terminal = error == OsmiumErrorCode.versionUnsupported ||
+        error == OsmiumErrorCode.invalidDeviceId;
+    var retryMs = min(30000, 2000 << min(_rejections - 1, 4));
+    if (error == OsmiumErrorCode.rateLimited) retryMs = max(retryMs, 10000);
+    if (error == OsmiumErrorCode.forbidden) retryMs = max(retryMs, 30000);
+    for (final key in const ['retryAfterMs', 'cooldownRemainingMs', 'remainingMs', 'cooldownMs']) {
+      final hint = int.tryParse(message[key].toString());
+      if (hint != null) retryMs = max(retryMs, hint.clamp(0, 86400000));
+    }
+    _stageClock.stop();
+    _lastRejection = {
+      'registerErrorCode': error,
+      'atClientAgeMs': _clientAge.elapsedMilliseconds,
+      'registerErrorProtocol': ?httpProtocol,
+      'registerErrorMs': _stageClock.elapsedMilliseconds,
+      'registerRetryMs': terminal ? 0 : retryMs,
+      'registerRejectCount': _rejections,
+    };
+    _notifyChecks('register_rejected');
+    _reconnectTimer?.cancel();
+    _scheduleReconnect();
+    if (!_running || terminal) return;
+    _reconnectTimer = Timer(Duration(milliseconds: retryMs), () {
+      _registrationError = null;
+      _connect();
+    });
+  }
+
   void _onMessage(dynamic raw) {
     final now = DateTime.now();
-    _lastServerActivityAt = now;
-    _awaitingPong = false;
-    _probeTimer?.cancel();
-    if (!_activityCtrl.isClosed) {
-      _activityCtrl.add(now);
-    }
     if (raw is! String) return;
     Map<String, dynamic> root;
     try {
@@ -837,6 +1034,20 @@ class SignalingClient {
     }
 
     final type = (root['type'] ?? '').toString();
+    if (type.isEmpty) return;
+    if (!_registered && _firstRegisterReply == null) {
+      _firstRegisterReplyMs = _stageClock.elapsedMilliseconds;
+      _firstRegisterReply = switch (type) {
+        'registered' || 'service_policy' || 'error' || 'pong' || 'replaced' => type,
+        _ => 'other',
+      };
+    }
+    _activityAge..reset()..start();
+    _awaitingPong = false;
+    if (_probeTimer?.isActive == true) {
+      _probeTimer?.cancel();
+      _notifyChecks('probe_reply');
+    }
     switch (type) {
       case 'pong':
         if (state == SignalingConnectionState.connected) _requestRelayPathProbe();
@@ -849,6 +1060,9 @@ class SignalingClient {
 
       case 'avatar_review_changed':
         _avatarReviewChanges.add(null);
+        break;
+      case 'phone_approval_requested':
+        _phoneSignInRequests.add(null);
         break;
       case 'message_center_changed':
         _messageCenterChanges.add(root);
@@ -880,11 +1094,18 @@ class SignalingClient {
           _deviceIdReassignedCtrl.add((_deviceId, rotatedSecret));
         }
         _registered = true;
+        _rejections = 0;
+        _reconnectAttempt = 0;
+        _stageTimer?.cancel();
+        _stageClock.stop();
         _supportsSessionEndAck = root['sessionEndAck'] == true;
         _flushSessionEnds();
         final sessionIds = _liveSessionIds();
         if (sessionIds.isNotEmpty) {
           sendJson({'type': 'ping', 'sessionIds': sessionIds});
+          for (final sid in sessionIds.where(_pendingConfirms.contains)) {
+            sendJson({'type': 'session_confirm', 'sessionId': sid});
+          }
         }
         _accountAuthenticated = root['accountAuthenticated'] == true;
         _authenticatedUserId = root['userId']?.toString();
@@ -897,12 +1118,16 @@ class SignalingClient {
         if (root['stunPort'] is num) {
           advertisedStunPort = (root['stunPort'] as num).toInt();
         }
-        _cooldownCtrl.add((root['cooldownRemainingMs'] as num?)?.toInt() ?? 0);
+        if (root.containsKey('cooldownRemainingMs') || reassigned) {
+          reconnectWindow.update(ReconnectWindow.hint(root), authoritative: true);
+        }
+        _cooldownCtrl.add(reconnectWindow.remainingMs);
         if (_ltoken != _registeredLtoken) {
           _registeredLtoken = _ltoken;
           sendJson({'type': 'auth_update', 'ltoken': _ltoken});
         }
         _setState(SignalingConnectionState.connected);
+        _notifyChecks('registered');
         _accountAuthCtrl.add(_accountAuthenticated);
         break;
 
@@ -1099,6 +1324,10 @@ class SignalingClient {
         break;
 
       case 'connect_reject':
+        final cooldown = ReconnectWindow.hint(root);
+        if (int.tryParse(root['code'].toString()) == OsmiumErrorCode.connectCooldown) {
+          reconnectWindow.update(cooldown);
+        }
         AccountChallengeInfo? challenge;
         if (root['challenge'] is Map<String, dynamic>) {
           challenge = AccountChallengeInfo.fromJson(
@@ -1110,31 +1339,34 @@ class SignalingClient {
             sessionId: (root['sessionId'] ?? '').toString(),
             code: (root['code'] ?? '').toString(),
             reason: (root['reason'] ?? '').toString(),
-            cooldownMs:
-                (root['remainingMs'] as num?)?.toInt() ??
-                (root['cooldownMs'] as num?)?.toInt() ??
-                0,
+            cooldownMs: cooldown,
             challenge: challenge,
           ),
         );
         break;
 
       case 'connect_cooldown':
-        final ms =
-            (root['remainingMs'] as num?)?.toInt() ??
-            (root['cooldownMs'] as num?)?.toInt() ??
-            0;
-        _cooldownCtrl.add(ms);
+        reconnectWindow.update(ReconnectWindow.hint(root));
+        _cooldownCtrl.add(reconnectWindow.remainingMs);
         break;
 
       case 'error':
         // Windows maps session-scoped `error` messages onto the connect
         // rejection path, which unblocks the in-flight handshake immediately.
         final sid = (root['sessionId'] ?? '').toString();
+        if (!_registered && sid.isEmpty) {
+          _rejectRegistration(root);
+          return;
+        }
         if (sid.isNotEmpty) {
+          final cooldown = ReconnectWindow.hint(root);
+          if (int.tryParse(root['code'].toString()) == OsmiumErrorCode.connectCooldown) {
+            reconnectWindow.update(cooldown);
+          }
           _rejectCtrl.add(
             ConnectRejectEvent(
               sessionId: sid,
+              cooldownMs: cooldown,
               code: (root['code'] ?? 'INTERNAL_ERROR').toString(),
               reason: (root['message'] ?? root['reason'] ?? '').toString(),
             ),
@@ -1143,9 +1375,11 @@ class SignalingClient {
         break;
 
       case 'session_end':
+        reconnectWindow.update(ReconnectWindow.hint(root));
         final sid = (root['sessionId'] ?? '').toString();
         final endedSid = sid.toUpperCase();
         _liveSessions.remove(sid);
+        _pendingConfirms.remove(sid);
         _pendingSessionEnds.remove(sid);
         _relayQueues.remove('$endedSid:video');
         _relayQueues.remove('$endedSid:audio');
@@ -1166,6 +1400,7 @@ class SignalingClient {
         final sessionId = (root['sessionId'] ?? '').toString();
         if (sessionId.isEmpty || _pendingSessionEnds.containsKey(sessionId)) break;
         _liveSessions[sessionId] = (_serverUrl, _deviceId);
+        _pendingConfirms.remove(sessionId);
         _sessionEstablishedCtrl.add(sessionId);
         break;
       }
@@ -1535,6 +1770,7 @@ class SignalingClient {
 
   void sendSessionConfirm({required String sessionId}) {
     if (sessionId.isEmpty || _pendingSessionEnds.containsKey(sessionId)) return;
+    if (!_liveSessions.containsKey(sessionId)) _pendingConfirms.add(sessionId);
     _liveSessions[sessionId] = (_serverUrl, _deviceId);
     if (!_registered) return;
     sendJson({'type': 'session_confirm', 'sessionId': sessionId});
@@ -1547,8 +1783,12 @@ class SignalingClient {
     bool failed = false,
   }) {
     if (sessionId.isEmpty) return;
+    if (!failed && _liveSessions[sessionId] == (_serverUrl, _deviceId)) {
+      reconnectWindow.ended(DeviceIdentity.normalizeDeviceId(targetDeviceId));
+    }
     _releaseRelayChannel(sessionId);
     _liveSessions.remove(sessionId);
+    _pendingConfirms.remove(sessionId);
     if (_pendingSessionEnds.length >= 128 &&
         !_pendingSessionEnds.containsKey(sessionId)) {
       _pendingSessionEnds.remove(_pendingSessionEnds.keys.first);
@@ -1571,6 +1811,7 @@ class SignalingClient {
 
   List<String> _liveSessionIds() {
     _liveSessions.removeWhere((_, scope) => scope != (_serverUrl, _deviceId));
+    _pendingConfirms.retainWhere(_liveSessions.containsKey);
     return _liveSessions.keys.take(64).toList(growable: false);
   }
 
@@ -1607,6 +1848,8 @@ class SignalingClient {
     required String appId,
     required String exePath,
     required String appName,
+    String? steamMode,
+    String? steamAction,
   }) {
     return sendJson({
       'type': 'quick_launch_start_req',
@@ -1615,6 +1858,8 @@ class SignalingClient {
       'appId': appId,
       'exePath': exePath,
       'appName': appName,
+      'steamMode': ?steamMode,
+      'steamAction': ?steamAction,
     });
   }
 
@@ -1640,6 +1885,7 @@ class SignalingClient {
     _authVerifiedCtrl.close();
     _bridgeReadyCtrl.close();
     _avatarReviewChanges.close();
+    _phoneSignInRequests.close();
     _messageCenterChanges.close();
     _relayFallbackCtrl.close();
     _relayQueueCtrl.close();
@@ -1655,6 +1901,5 @@ class SignalingClient {
     _deviceIdReassignedCtrl.close();
     _accountAuthCtrl.close();
     _accountRevokedCtrl.close();
-    _activityCtrl.close();
   }
 }

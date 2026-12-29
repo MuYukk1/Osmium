@@ -8,6 +8,7 @@ using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Osmium.Core.Services;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 using Windows.UI;
@@ -77,6 +78,8 @@ public sealed partial class QuickLaunchPage : Page
 
     private void QuickLaunchPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        ResetSteamView();
+        _browseRevision++;
         LocalizationService.LanguageChanged -= OnLanguageChanged;
         App.Engine.AccountService.SessionChanged -= OnSessionChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnDevicesChanged;
@@ -87,6 +90,11 @@ public sealed partial class QuickLaunchPage : Page
 
     private void OnSessionChanged() => DispatcherQueue.TryEnqueue(() =>
     {
+        if ((_steamApp != null || _steamPicker != null) && _steamGeneration != App.Engine.AccountService.LoginGeneration)
+        {
+            ResetSteamView();
+            SnapToLauncherMainImmediate();
+        }
         if (!App.Engine.AccountService.IsLoggedIn && _inAddWizard)
         {
             SnapToLauncherMainImmediate();
@@ -571,7 +579,8 @@ public sealed partial class QuickLaunchPage : Page
         {
             Text = LocalizationService.GetString(status.IsLocal ? "QL_MenuLaunchLocal" : "QL_MenuLaunchRemote")
         };
-        launchItem.Click += (_, _) => _ = HandleAppTileClickedAsync(app);
+        launchItem.Click += (_, _) => _ = SteamShortcut.GetId(app.ExePath) != null
+            ? LaunchSteamAsync(app, "play") : HandleAppTileClickedAsync(app);
 
         var deleteItem = new MenuFlyoutItem
         {
@@ -688,13 +697,32 @@ public sealed partial class QuickLaunchPage : Page
         }
     }
 
-    private async Task HandleAppTileClickedAsync(QuickLaunchAppDto app)
+    private async Task HandleAppTileClickedAsync(QuickLaunchAppDto app, string? steamMode = null, string? steamAction = null)
     {
         if (_isLaunching || XamlRoot == null) return;
         if (!App.Engine.AccountService.IsLoggedIn) return;
 
         string targetId = DeviceIdentity.NormalizeDeviceId(app.DeviceId);
         string localId = DeviceIdentity.NormalizeDeviceId(App.Engine.SettingsService.Identity.DeviceId);
+        if (SteamShortcut.GetId(app.ExePath) is { } steamId)
+        {
+            if (steamMode == null)
+            {
+                await OpenSteamDetailAsync(app, steamId);
+                return;
+            }
+            if (targetId == localId)
+            {
+                _isLaunching = true;
+                try
+                {
+                    var error = await App.Engine.QuickLaunch.StartLocalSteamAsync(app, steamMode, steamAction!, CancellationToken.None);
+                    if (error != null && IsLoaded) await ShowMessageDialogAsync(SteamText("Title"), SteamPreferencesDialog.Error(error));
+                }
+                finally { _isLaunching = false; }
+                return;
+            }
+        }
         if (string.Equals(targetId, localId, StringComparison.Ordinal))
         {
             var dlg = new ContentDialog
@@ -757,7 +785,7 @@ public sealed partial class QuickLaunchPage : Page
                     {
                         if (string.Equals(status, "launching", StringComparison.OrdinalIgnoreCase))
                             ui.Stage?.Invoke(LocalizationService.GetString("QL_StageWaitingForeground"));
-                    }, token);
+                    }, token, steamMode, steamAction);
 
                 if (!startRes.Ok || !string.Equals(startRes.Status, "ready", StringComparison.OrdinalIgnoreCase))
                     return (false, FormatQuickLaunchError(startRes.Code, startRes.Reason));
@@ -820,6 +848,9 @@ public sealed partial class QuickLaunchPage : Page
 
     private string FormatQuickLaunchError(int code, string reason)
     {
+        if (reason.StartsWith("STEAM_", StringComparison.Ordinal)) return SteamPreferencesDialog.Error(reason);
+        if (code == OsmiumErrorCode.ConcurrentOperation && _wizardValidatedExePath?.StartsWith("steam:") == true &&
+            _inAddWizard) return SteamText("AlreadyAdded");
         if (string.Equals(reason, "DIRECTORY_NOT_FOUND", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(reason, "PATH_NOT_FOUND", StringComparison.OrdinalIgnoreCase))
         {

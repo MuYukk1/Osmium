@@ -4,7 +4,10 @@ using Osmium.Core.Models;
 
 namespace Osmium.App.Services;
 
-internal sealed record UpdateRelease(string Version, string? Notes, Dictionary<string, string>? Downloads)
+internal sealed record InstallerSignature(string KeyId, string PublicKey, string Payload, string Signature);
+
+internal sealed record UpdateRelease(string Version, string? Notes, Dictionary<string, string>? Downloads,
+    bool ChunkUpdates = false, InstallerSignature? InstallerOffer = null)
 {
     public Uri? GetDownloadUri(string kind)
     {
@@ -34,6 +37,13 @@ internal static class UpdateService
 
     public static async Task<UpdateRelease?> CheckAsync(Uri endpoint, string currentVersion, CancellationToken token)
     {
+        var release = await ReadAsync(endpoint, currentVersion, token).ConfigureAwait(false);
+        return release != null && AppVersionInfo.ParseFourPart(release.Version) > AppVersionInfo.ParseFourPart(currentVersion)
+            ? release : null;
+    }
+
+    internal static async Task<UpdateRelease?> ReadAsync(Uri endpoint, string currentVersion, CancellationToken token)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);
         if (!string.IsNullOrWhiteSpace(currentVersion))
         {
@@ -57,6 +67,6 @@ internal static class UpdateService
             throw new JsonException("The update version could not be read.");
         }
 
-        return latest > current ? release : null;
+        return release;
     }
 }

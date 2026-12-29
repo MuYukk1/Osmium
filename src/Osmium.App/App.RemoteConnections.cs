@@ -10,7 +10,7 @@ public partial class App
     internal async Task RunRemoteConnectionAsync(string targetName,
         Func<ClientConnectUiSink, CancellationToken, Task<(bool Success, string Message)>> connect,
         string? heading = null, string? initialStage = null, CancellationToken cancellation = default,
-        bool pairedLan = false, bool closeOnFailure = false)
+        bool pairedLan = false, bool closeOnFailure = false, bool openTerminal = false)
     {
         var owner = (Engine.AccountService.IsLoggedIn, Engine.AccountService.CurrentUserId,
             Engine.SettingsService.Settings.SignalingServerUrl);
@@ -18,7 +18,7 @@ public partial class App
             Engine.AccountService.CurrentUserId, Engine.SettingsService.Settings.SignalingServerUrl);
         bool recovering = false;
         using var recovery = new SessionRecovery();
-        using var continuity = new RemoteSessionWindow.Continuity(recovery);
+        using var continuity = new RemoteSessionWindow.Continuity(recovery) { OpenTerminal = openTerminal };
         while (!cancellation.IsCancellationRequested && SameOwner())
         {
             var stage = recovering

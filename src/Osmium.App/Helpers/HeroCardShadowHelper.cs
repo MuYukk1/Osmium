@@ -8,103 +8,139 @@ namespace Osmium.App.Helpers;
 
 public sealed class HeroCardShadowController
 {
+    private readonly List<IDisposable> _owned = [];
     private UIElement? _host;
-    private ContainerVisual? _rootVisual;
-    private CompositionRoundedRectangleGeometry? _maskGeometry;
-    private ShapeVisual? _maskVisual;
-    private CompositionVisualSurface? _maskSurface;
-    private SpriteVisual? _ambientVisual;
+    private FrameworkElement? _card;
+    private UIElement? _wallpaper;
+    private ContainerVisual? _root;
+    private CompositionRoundedRectangleGeometry? _geometry;
+    private CompositionVisualSurface? _surface;
+    private ShapeVisual? _shape;
+    private CompositionSurfaceBrush? _mask;
+    private SpriteVisual? _ambient;
+    private SpriteVisual? _contact;
     private DropShadow? _ambientShadow;
-    private SpriteVisual? _contactVisual;
     private DropShadow? _contactShadow;
+    private Vector2 _size;
+    private bool? _dark;
 
-    public void Update(UIElement? host, double width, double height, float cornerRadius, bool isDark)
+    private T Own<T>(T resource) where T : CompositionObject
     {
-        if (host == null || width <= 0 || height <= 0)
-        {
-            return;
-        }
+        if (resource is IDisposable disposable) _owned.Add(disposable);
+        return resource;
+    }
 
+    private void Attach(UIElement host, FrameworkElement card, UIElement? wallpaper)
+    {
+        _host = host;
+        _card = card;
+        _wallpaper = wallpaper;
+        var visual = ElementCompositionPreview.GetElementVisual(card);
+        var compositor = visual.Compositor;
+        _geometry = Own(compositor.CreateRoundedRectangleGeometry());
+        _geometry.CornerRadius = new Vector2(12, 12);
+        visual.Clip = Own(compositor.CreateGeometricClip(_geometry));
+        if (wallpaper != null)
+            ElementCompositionPreview.GetElementVisual(wallpaper).Clip = Own(compositor.CreateInsetClip(0, 0, 0, 0));
+
+        var brush = Own(compositor.CreateColorBrush(Colors.White));
+        var shape = Own(compositor.CreateSpriteShape(_geometry));
+        shape.FillBrush = brush;
+        _shape = Own(compositor.CreateShapeVisual());
+        _shape.Shapes.Add(shape);
+        _surface = Own(compositor.CreateVisualSurface());
+        _surface.SourceVisual = _shape;
+        _mask = Own(compositor.CreateSurfaceBrush(_surface));
+        _mask.Stretch = CompositionStretch.Fill;
+        _ambientShadow = Own(compositor.CreateDropShadow());
+        _ambientShadow.Color = Colors.Black;
+        _ambientShadow.BlurRadius = 18;
+        _ambientShadow.Offset = new Vector3(0, 4, 0);
+        _ambientShadow.Mask = _mask;
+        _ambient = Own(compositor.CreateSpriteVisual());
+        _ambient.Shadow = _ambientShadow;
+        _contactShadow = Own(compositor.CreateDropShadow());
+        _contactShadow.Color = Colors.Black;
+        _contactShadow.BlurRadius = 4;
+        _contactShadow.Offset = new Vector3(0, 1, 0);
+        _contactShadow.Opacity = 0.045f;
+        _contactShadow.Mask = _mask;
+        _contact = Own(compositor.CreateSpriteVisual());
+        _contact.Shadow = _contactShadow;
+        _root = Own(compositor.CreateContainerVisual());
+        _root.Children.InsertAtBottom(_ambient);
+        _root.Children.InsertAtTop(_contact);
+        ElementCompositionPreview.SetElementChildVisual(host, _root);
+    }
+
+    public void Update(UIElement host, FrameworkElement card, UIElement? wallpaper, bool dark)
+    {
+        if (card.ActualWidth <= 0 || card.ActualHeight <= 0) return;
+        var size = new Vector2((float)card.ActualWidth, (float)card.ActualHeight);
         try
         {
-            var size = new Vector2((float)width, (float)height);
-            var radius = new Vector2(cornerRadius, cornerRadius);
-
-            if (!ReferenceEquals(_host, host) || _rootVisual == null)
+            if (!ReferenceEquals(_host, host) || !ReferenceEquals(_card, card) || !ReferenceEquals(_wallpaper, wallpaper))
             {
-                Visual hostVisual = ElementCompositionPreview.GetElementVisual(host);
-                Compositor compositor = hostVisual.Compositor;
-
-                _maskGeometry = compositor.CreateRoundedRectangleGeometry();
-                _maskGeometry.Size = size;
-                _maskGeometry.CornerRadius = radius;
-
-                CompositionSpriteShape maskShape = compositor.CreateSpriteShape(_maskGeometry);
-                maskShape.FillBrush = compositor.CreateColorBrush(Colors.White);
-
-                _maskVisual = compositor.CreateShapeVisual();
-                _maskVisual.Size = size;
-                _maskVisual.Shapes.Add(maskShape);
-
-                _maskSurface = compositor.CreateVisualSurface();
-                _maskSurface.SourceVisual = _maskVisual;
-                _maskSurface.SourceSize = size;
-
-                CompositionSurfaceBrush maskBrush = compositor.CreateSurfaceBrush(_maskSurface);
-                maskBrush.Stretch = CompositionStretch.Fill;
-
-                _ambientShadow = compositor.CreateDropShadow();
-                _ambientShadow.Color = Colors.Black;
-                _ambientShadow.BlurRadius = 18f;
-                _ambientShadow.Offset = new Vector3(0f, 4f, 0f);
-                _ambientShadow.Mask = maskBrush;
-
-                _ambientVisual = compositor.CreateSpriteVisual();
-                _ambientVisual.Size = size;
-                _ambientVisual.Shadow = _ambientShadow;
-
-                _contactShadow = compositor.CreateDropShadow();
-                _contactShadow.Color = Colors.Black;
-                _contactShadow.BlurRadius = 4f;
-                _contactShadow.Offset = new Vector3(0f, 1f, 0f);
-                _contactShadow.Mask = maskBrush;
-
-                _contactVisual = compositor.CreateSpriteVisual();
-                _contactVisual.Size = size;
-                _contactVisual.Shadow = _contactShadow;
-
-                _rootVisual = compositor.CreateContainerVisual();
-                _rootVisual.Size = size;
-                _rootVisual.Children.InsertAtBottom(_ambientVisual);
-                _rootVisual.Children.InsertAtTop(_contactVisual);
-
-                ElementCompositionPreview.SetElementChildVisual(host, _rootVisual);
-                _host = host;
-            }
-            else
-            {
-                _maskGeometry!.Size = size;
-                _maskGeometry.CornerRadius = radius;
-                _maskVisual!.Size = size;
-                _maskSurface!.SourceSize = size;
-                _ambientVisual!.Size = size;
-                _contactVisual!.Size = size;
-                _rootVisual.Size = size;
+                Release();
+                Attach(host, card, wallpaper);
             }
 
-            if (_ambientShadow != null)
+            if (_size != size)
             {
-                _ambientShadow.Opacity = isDark ? 0.22f : 0.085f;
+                _geometry!.Size = size;
+                _shape!.Size = size;
+                _surface!.SourceSize = size;
+                _ambient!.Size = size;
+                _contact!.Size = size;
+                _root!.Size = size;
+                _size = size;
             }
 
-            if (_contactShadow != null && _contactVisual != null)
-            {
-                _contactVisual.IsVisible = !isDark;
-                _contactShadow.Opacity = 0.045f;
-            }
+            if (_dark == dark) return;
+            _ambientShadow!.Opacity = dark ? 0.22f : 0.085f;
+            _contact!.IsVisible = !dark;
+            _dark = dark;
         }
-        catch
+        catch (Exception)
         {
+            Release();
         }
+    }
+
+    public void Release()
+    {
+        if (_host == null && _owned.Count == 0) return;
+        try
+        {
+            if (_host != null) ElementCompositionPreview.SetElementChildVisual(_host, null);
+            if (_card != null) ElementCompositionPreview.GetElementVisual(_card).Clip = null;
+            if (_wallpaper != null) ElementCompositionPreview.GetElementVisual(_wallpaper).Clip = null;
+            _root?.Children.RemoveAll();
+            if (_ambient != null) _ambient.Shadow = null;
+            if (_contact != null) _contact.Shadow = null;
+            if (_ambientShadow != null) _ambientShadow.Mask = null;
+            if (_contactShadow != null) _contactShadow.Mask = null;
+            if (_mask != null) _mask.Surface = null;
+            if (_surface != null) _surface.SourceVisual = null;
+            _shape?.Shapes.Clear();
+        }
+        catch (Exception) { }
+        for (int i = _owned.Count - 1; i >= 0; i--)
+        {
+            try { _owned[i].Dispose(); }
+            catch (Exception) { }
+        }
+        _owned.Clear();
+        _host = _card = null;
+        _wallpaper = null;
+        _root = null;
+        _geometry = null;
+        _shape = null;
+        _surface = null;
+        _mask = null;
+        _ambient = _contact = null;
+        _ambientShadow = _contactShadow = null;
+        _size = default;
+        _dark = null;
     }
 }

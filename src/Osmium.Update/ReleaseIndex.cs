@@ -40,13 +40,26 @@ public static class ReleaseIndex
 
     public static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
-    public static WindowsRelease Verify(UpdateEnvelope envelope, string architecture, bool checkExpiry = true)
+    public static byte[] VerifyInstallerPayload(UpdateEnvelope envelope, string publishedKey)
     {
-        if (Key == null || envelope.Payload == null || envelope.Payload.Length > EnvelopeLimit || !IsHash(envelope.KeyId))
-            throw new InvalidDataException();
+        const string officialKeyId = "fb0c0328452992d06f19dc718e1349f0b11c188c7d528d8263c6997d7300add0";
+        using var key = ECDsa.Create();
+        if (Key != null) key.ImportFromPem(Key);
+        else
+        {
+            if (publishedKey is not { Length: > 0 and <= 256 } || envelope.KeyId != officialKeyId)
+                throw new InvalidDataException();
+            var bytes = FromBase64Url(publishedKey);
+            key.ImportSubjectPublicKeyInfo(bytes, out var read);
+            if (bytes.Length != read) throw new InvalidDataException();
+        }
+        return VerifyPayload(envelope, key);
+    }
 
-        using var publicKey = ECDsa.Create();
-        publicKey.ImportFromPem(Key);
+    private static byte[] VerifyPayload(UpdateEnvelope envelope, ECDsa publicKey)
+    {
+        if (envelope.Payload == null || envelope.Payload.Length > EnvelopeLimit || !IsHash(envelope.KeyId))
+            throw new InvalidDataException();
         if (publicKey.KeySize != 256 || envelope.KeyId != Digest(publicKey.ExportSubjectPublicKeyInfo()))
             throw new InvalidDataException();
         var payload = FromBase64Url(envelope.Payload);
@@ -55,6 +68,15 @@ public static class ReleaseIndex
                 DSASignatureFormat.IeeeP1363FixedFieldConcatenation))
             throw new InvalidDataException();
 
+        return payload;
+    }
+
+    public static WindowsRelease Verify(UpdateEnvelope envelope, string architecture, bool checkExpiry = true)
+    {
+        if (Key == null) throw new InvalidDataException();
+        using var publicKey = ECDsa.Create();
+        publicKey.ImportFromPem(Key);
+        byte[] payload = VerifyPayload(envelope, publicKey);
         var result = JsonSerializer.Deserialize<WindowsRelease>(payload, Json) ?? throw new InvalidDataException();
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if (result.Format != 1 || result.Product != "Osmium" || result.Arch != architecture || result.Sequence <= 0 ||

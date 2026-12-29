@@ -15,7 +15,9 @@ internal sealed partial class ShellAssistanceWindow
     private const string Host = "osmium-shell.invalid";
     private const string TerminalAddress = "https://" + Host + "/index.html";
     private readonly TaskCompletionSource _terminalReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Channel<(byte[]? Data, uint Columns, uint Rows)> _input = Channel.CreateBounded<(byte[]?, uint, uint)>(64);
+    private static Channel<(byte[]? Data, uint Columns, uint Rows)> CreateInput() =>
+        Channel.CreateBounded<(byte[]?, uint, uint)>(64);
+    private Channel<(byte[]? Data, uint Columns, uint Rows)> _input = CreateInput();
     private readonly WebView2 _web = new() { Visibility = Visibility.Collapsed };
     private TaskCompletionSource? _rendered;
     private long _sequence;
@@ -60,7 +62,10 @@ internal sealed partial class ShellAssistanceWindow
             if (raw.Length > 400000) return;
             using var json = JsonDocument.Parse(raw);
             var message = json.RootElement;
-            switch (message.GetProperty("type").GetString())
+            string? type = message.GetProperty("type").GetString();
+            if (type is not ("ready" or "resize") &&
+                (_shell == null || message.GetProperty("binding").GetInt32() != _binding)) return;
+            switch (type)
             {
                 case "ready": _terminalReady.TrySetResult(); break;
                 case "rendered":
@@ -87,11 +92,56 @@ internal sealed partial class ShellAssistanceWindow
                     }
                     break;
                 case "paste" when _shell != null:
-                    string clipboard = await Clipboard.GetContent().GetTextAsync();
-                    if (!_stop.IsCancellationRequested && _shell != null)
-                        Send(new { type = "paste", text = clipboard.Length <= 131072 ? clipboard : "" });
+                    await PasteAsync();
                     break;
             }
+        }
+        catch { }
+    }
+
+    private void BuildKeys()
+    {
+        _keys.Children.Clear();
+        void Key(string label, string data) => _keys.Children.Add(ActionButton(label, () =>
+        {
+            Enqueue((Encoding.UTF8.GetBytes(data), 0, 0));
+            _web.Focus(FocusState.Programmatic);
+        }));
+        Key(Label("Esc"), "\x1b");
+        Key(Label("Tab"), "\t");
+        Key(Label("UpKey"), "\x1b[A");
+        Key(Label("DownKey"), "\x1b[B");
+        Key(Label("LeftKey"), "\x1b[D");
+        Key(Label("RightKey"), "\x1b[C");
+        Key(Label("Interrupt"), "\u0003");
+        _keys.Children.Add(ActionButton(Label("Copy"), () => Send(new { type = "copy" })));
+        _keys.Children.Add(ActionButton(Label("Paste"), () => _ = PasteAsync()));
+        _keys.Children.Add(ActionButton(Label("Clear"), () => Send(new { type = "clear" })));
+        void Font(int change)
+        {
+            _fontSize = Math.Clamp(_fontSize + change, 10, 32);
+            Send(new { type = "font", size = _fontSize });
+        }
+        _keys.Children.Add(ActionButton(Label("ZoomOut"), () => Font(-1)));
+        _keys.Children.Add(ActionButton(Label("ZoomIn"), () => Font(1)));
+    }
+
+    private async Task PasteAsync()
+    {
+        var session = _shell;
+        if (session == null) return;
+        try
+        {
+            string clipboard = await Clipboard.GetContent().GetTextAsync();
+            if (clipboard.Length == 0 || session != _shell) return;
+            if (Encoding.UTF8.GetByteCount(clipboard) > 131072)
+            {
+                _status.Text = Label("TooLong");
+                return;
+            }
+            if (clipboard.Any(char.IsControl) && !await ConfirmAsync("Paste", "PasteConfirm")) return;
+            if (session == _shell && !_stop.IsCancellationRequested)
+                Send(new { type = "paste", text = clipboard });
         }
         catch { }
     }
@@ -121,34 +171,36 @@ internal sealed partial class ShellAssistanceWindow
             }
         }
         catch { }
-        finally { DispatcherQueue.TryEnqueue(EndTerminal); }
+        finally { DispatcherQueue.TryEnqueue(() => { if (_shell == shell) EndTerminal(); }); }
     }
 
-    private async Task WriteInputAsync(RemoteShellSession shell)
+    private async Task WriteInputAsync(RemoteShellSession shell,
+        ChannelReader<(byte[]? Data, uint Columns, uint Rows)> queue)
     {
         try
         {
-            await foreach (var input in _input.Reader.ReadAllAsync(_stop.Token).ConfigureAwait(false))
+            await foreach (var input in queue.ReadAllAsync(_stop.Token).ConfigureAwait(false))
             {
                 bool written = input.Data is { } bytes
                     ? await shell.WriteAsync(bytes, _stop.Token).ConfigureAwait(false)
                     : await shell.ResizeAsync(input.Columns, input.Rows, _stop.Token).ConfigureAwait(false);
                 if (!written)
                 {
-                    DispatcherQueue.TryEnqueue(EndTerminal);
+                    DispatcherQueue.TryEnqueue(() => { if (_shell == shell) EndTerminal(); });
                     return;
                 }
             }
         }
-        catch { DispatcherQueue.TryEnqueue(EndTerminal); }
+        catch { DispatcherQueue.TryEnqueue(() => { if (_shell == shell) EndTerminal(); }); }
     }
 
     private void EndTerminal()
     {
         if (_shell == null || _stop.IsCancellationRequested) return;
-        _input.Writer.TryComplete();
+        if (_mapping is PortMappingClient { IsDisconnected: true } && !_legacy)
+            _resumeId = _shell.TerminalId;
         StopSession();
-        Send(new { type = "stop" });
+        ShowList();
         _status.Text = LocalizationService.GetString("Shell_Disconnected");
     }
 }

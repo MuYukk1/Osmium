@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Osmium.App.Helpers;
 using Osmium.App.Services;
 using Windows.UI;
 using Windows.UI.ViewManagement;
@@ -128,10 +129,8 @@ public sealed partial class SettingsPage
             }
             else
             {
-                var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
-                foreach (string extension in new[] { ".jpg", ".jpeg", ".png", ".bmp", ".webp", ".gif" })
-                    picker.FileTypeFilter.Add(extension);
-                source = (await picker.PickSingleFileAsync())?.Path;
+                source = await ImageFilePicker.PickAsync(window, ImageFilePicker.Background);
+                if (!IsLoaded) return;
             }
 
             if (!string.IsNullOrWhiteSpace(source))

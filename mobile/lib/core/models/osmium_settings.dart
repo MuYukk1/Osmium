@@ -122,6 +122,7 @@ class OsmiumSettings {
     this.osdLevel = OsdLevel.off,
     this.touchRipples = true,
     this.showNetworkOsd = false,
+    this.connectionWarnings = true,
     this.osdPositionLocked = false,
     this.networkOsdSize = NetworkOsdSize.medium,
     this.themePreference = ThemePreference.system,
@@ -260,6 +261,7 @@ class OsmiumSettings {
   final OsdLevel osdLevel;
   final bool touchRipples;
   final bool showNetworkOsd;
+  final bool connectionWarnings;
   final bool osdPositionLocked;
   final NetworkOsdSize networkOsdSize;
 
@@ -336,6 +338,7 @@ class OsmiumSettings {
     OsdLevel? osdLevel,
     bool? touchRipples,
     bool? showNetworkOsd,
+    bool? connectionWarnings,
     bool? osdPositionLocked,
     NetworkOsdSize? networkOsdSize,
     ThemePreference? themePreference,
@@ -402,6 +405,7 @@ class OsmiumSettings {
       osdLevel: osdLevel ?? this.osdLevel,
       touchRipples: touchRipples ?? this.touchRipples,
       showNetworkOsd: showNetworkOsd ?? this.showNetworkOsd,
+      connectionWarnings: connectionWarnings ?? this.connectionWarnings,
       osdPositionLocked: osdPositionLocked ?? this.osdPositionLocked,
       networkOsdSize: networkOsdSize ?? this.networkOsdSize,
       themePreference: themePreference ?? this.themePreference,
@@ -469,6 +473,7 @@ class OsmiumSettings {
     'osdLevel': osdLevel.index,
     'touchRipples': touchRipples,
     'showNetworkOsd': showNetworkOsd,
+    'connectionWarnings': connectionWarnings,
     'osdPositionLocked': osdPositionLocked,
     'networkOsdSize': networkOsdSize.index,
     'themePreference': themePreference.index,
@@ -636,6 +641,7 @@ class OsmiumSettings {
       osdLevel: enumAt(OsdLevel.values, json['osdLevel'], OsdLevel.off),
       touchRipples: json['touchRipples'] != false,
       showNetworkOsd: json['showNetworkOsd'] == true,
+      connectionWarnings: json['connectionWarnings'] != false,
       osdPositionLocked: json['osdPositionLocked'] == true,
       networkOsdSize: enumAt(
         NetworkOsdSize.values, json['networkOsdSize'], NetworkOsdSize.medium,

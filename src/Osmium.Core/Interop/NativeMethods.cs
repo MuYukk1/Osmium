@@ -399,6 +399,10 @@ public delegate int OsmiumHostDriverConfirmDelegate(int actionType);
 public delegate void OsmiumAuxDataDelegate(IntPtr data, int length);
 
 [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+public delegate int OsmiumHostVideoFrameDelegate(IntPtr data, int length, int codecId, int isKeyFrame,
+    int width, int height, int colorFlags, ulong captureTimeUs);
+
+[UnmanagedFunctionPointer(CallingConvention.Cdecl)]
 public delegate int OsmiumRelaySendDelegate(IntPtr data, int length, int isDroppable);
 
 [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -420,6 +424,7 @@ public struct OsmiumHostCallbacks
     public IntPtr OnLog;
     public IntPtr OnConfirmDriverAction;
     public IntPtr OnAuxData;
+    public IntPtr OnVideoFrame;
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 8)]
@@ -583,10 +588,15 @@ public static partial class NativeMethods
         string mappingString);
 
     public static int Osmium_CreateSessionTransport(
-        string? stunHost, ushort stunPort, bool interfaceOnly, bool enableIPv6Direct,
-        out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen) =>
-        CreateSessionTransportBinding.Value(stunHost, stunPort, interfaceOnly ? 1 : 0, enableIPv6Direct ? 1 : 0,
+        string? stunHost, ushort stunPort, bool interfaceOnly, bool enableIPv6Direct, bool bypassLocalProxy,
+        out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen)
+    {
+        if (CreateTransportWithPolicyBinding.Value is { } create)
+            return create(stunHost, stunPort, interfaceOnly ? 1 : 0, enableIPv6Direct ? 1 : 0,
+                bypassLocalProxy ? 1 : 0, out outTransport, outLocalCandidatesJson, jsonBufLen);
+        return CreateSessionTransportBinding.Value(stunHost, stunPort, interfaceOnly ? 1 : 0, enableIPv6Direct ? 1 : 0,
             out outTransport, outLocalCandidatesJson, jsonBufLen);
+    }
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -662,6 +672,10 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial void Osmium_SetTransportPunchHint(IntPtr transport, int punchDelayMs, int samePublicNetwork);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    internal static partial void Osmium_CancelDirectProbe(IntPtr transport);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -800,6 +814,10 @@ public static partial class NativeMethods
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial void Osmium_HostConfigureInputDrivers(IntPtr hostHandle, IntPtr callback);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial void Osmium_LocalConsent(int begin);
 
     [LibraryImport(DllName)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -1076,6 +1094,15 @@ public static partial class NativeMethods
 
     private static readonly Lazy<CreateSessionTransportExport> CreateSessionTransportBinding =
         new(() => GetEngineExport<CreateSessionTransportExport>(nameof(Osmium_CreateSessionTransport)));
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    private delegate int CreateTransportWithPolicyExport(
+        string? stunHost, ushort stunPort, int interfaceOnly, int enableIPv6Direct, int bypassLocalProxy,
+        out IntPtr outTransport, System.Text.StringBuilder outLocalCandidatesJson, int jsonBufLen);
+
+    private static readonly Lazy<CreateTransportWithPolicyExport?> CreateTransportWithPolicyBinding =
+        new(() => NativeLibrary.TryGetExport(EngineModule.Value, "Osmium_CreateSessionTransportWithPolicy", out var address)
+            ? Marshal.GetDelegateForFunctionPointer<CreateTransportWithPolicyExport>(address) : null);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
     private delegate int ConnectPeerP2PExport(

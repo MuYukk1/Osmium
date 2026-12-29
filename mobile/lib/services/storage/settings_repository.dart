@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:osmium_mobile/core/models/device_identity.dart';
@@ -9,6 +11,49 @@ import 'package:osmium_mobile/core/models/remote_session_profile.dart';
 import 'package:osmium_mobile/core/models/stream_display_options.dart';
 
 class SettingsRepository {
+  SettingsRepository({Future<Directory?> Function()? noBackupDirectory})
+    : _noBackupDirectory = noBackupDirectory ?? _androidNoBackupDirectory;
+
+  final Future<Directory?> Function() _noBackupDirectory;
+  Future<String?>? _signalingInstanceId;
+
+  static Future<Directory?> _androidNoBackupDirectory() async {
+    if (!Platform.isAndroid) return null;
+    const channel = MethodChannel('com.osmium.mobile/native');
+    final path = await channel.invokeMethod<String>('getNoBackupFilesDirectory');
+    return path == null || path.isEmpty ? null : Directory(path);
+  }
+
+  // Keep the same signaling instance across process restarts. Restored device
+  // preferences must not make a second installation claim the same instance.
+  Future<String?> loadSignalingInstanceId() =>
+      _signalingInstanceId ??= _readOrCreateSignalingInstanceId().timeout(
+        const Duration(milliseconds: 500),
+        onTimeout: () => null,
+      );
+
+  Future<String?> _readOrCreateSignalingInstanceId() async {
+    try {
+      final directory = await _noBackupDirectory();
+      if (directory == null || !directory.isAbsolute) return null;
+      final file = File('${directory.path}/osmium-signaling-instance-v1');
+      const size = 18; // 24 URL-safe characters, matching the session fallback.
+      if (await file.exists() && await file.length() == size) {
+        final bytes = await file.readAsBytes();
+        if (bytes.length == size) return base64Url.encode(bytes);
+      }
+      final random = Random.secure();
+      final bytes = List<int>.generate(size, (_) => random.nextInt(256));
+      final pending = File('${file.path}.tmp');
+      await pending.writeAsBytes(bytes, flush: true);
+      await pending.rename(file.path);
+      return base64Url.encode(bytes);
+    } catch (_) {
+      // A missing platform bridge or inaccessible storage must not block login.
+      return null;
+    }
+  }
+
   static const _kDeviceId = 'osmium_device_id';
   static const _kDeviceSecret = 'osmium_device_secret';
   static const _kDeviceName = 'osmium_device_name';

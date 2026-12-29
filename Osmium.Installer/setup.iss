@@ -38,6 +38,7 @@ AppCopyright=Copyright (C) 2026 {#AppPublisher}
 VersionInfoVersion={#AppVersionNum}
 VersionInfoProductVersion={#AppVersionNum}
 VersionInfoDescription={#AppName} Installer
+VersionInfoOriginalFileName={#AppName}_Setup_v{#AppVersion}{#OutputArchSuffix}.exe
 
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
@@ -98,7 +99,8 @@ chs.DownloadFailedWebView2=无法获取必要组件(Microsoft Edge WebView2运�
 chs.RuntimeExecFailed=必要组件安装程序无法执行。请稍后手动安装环境，主程序将继续安装。
 chs.InstallingDrivers=正在部署虚拟外设与手柄驱动，请稍候...
 chs.InstallingService=正在注册系统辅助服务，请稍候...
-chs.UpdateBusy=无法锁定安装目录。请等待正在进行的 Osmium 更新结束后重试。
+chs.UpdateBusy=无法锁定安装目录。请等待正在进行的Osmium更新结束后重试。
+chs.ServiceBusy=未能停止Osmium后台服务。请稍后重试，或重新启动电脑后再安装。
 chs.RecoveryPending=上次Osmium更新尚未恢复。请先运行原安装目录中的updater\Osmium.Updater.exe，待恢复完成后再重试安装。
 
 en.DownloadingWebView2=Retrieving prerequisite (Microsoft Edge WebView2 Runtime)...
@@ -110,6 +112,7 @@ en.RuntimeExecFailed=The prerequisite installer failed to execute. Please instal
 en.InstallingDrivers=Deploying virtual USB and gamepad drivers, please wait...
 en.InstallingService=Registering Osmium system service, please wait...
 en.UpdateBusy=Setup could not lock the installation folder. Wait for any Osmium update to finish and try again.
+en.ServiceBusy=The Osmium background service could not be stopped. Retry in a moment or restart Windows before installing.
 en.RecoveryPending=An interrupted Osmium update needs recovery. Run updater\Osmium.Updater.exe in the existing installation folder, wait for recovery to finish, then retry Setup.
 
 chs.TaskDesktopShortcut=创建桌面快捷方式
@@ -160,9 +163,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; \
     Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#AppExe}"; Parameters: "--install-service"; StatusMsg: "{cm:InstallingService}"; Flags: runhidden waituntilterminated
+Filename: "{app}\{#AppExe}"; Parameters: "--install-service"; StatusMsg: "{cm:InstallingService}"; Flags: runhidden waituntilterminated; BeforeInstall: ReleaseInstallLock
 Filename: "{app}\{#AppExe}"; Parameters: "--install-drivers"; StatusMsg: "{cm:InstallingDrivers}"; Flags: runhidden waituntilterminated; Tasks: installdrivers
 Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Description: "{cm:LaunchOsmium}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent runasoriginaluser; Check: IsRemoteUpdate
 
 [UninstallRun]
 Filename: "{app}\{#AppExe}"; Parameters: "--restore-wol"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RestoreOsmiumWol"
@@ -180,16 +184,29 @@ Type: files; Name: "{app}\swresample-7.dll"
 
 [UninstallDelete]
 Type: files; Name: "{app}\.osmium-update.lock"
+Type: files; Name: "{app}\.osmium-inno.lock"
 Type: filesandordirs; Name: "{app}\Cache"
 Type: filesandordirs; Name: "{app}\Logs"
 Type: dirifempty;     Name: "{app}"
 
 [Code]
 
+type
+  TOsmiumServiceStatus = record
+    ServiceType: Cardinal;
+    CurrentState: Cardinal;
+    Accepted: Cardinal;
+    ExitCode: Cardinal;
+    ServiceExitCode: Cardinal;
+    CheckPoint: Cardinal;
+    WaitHint: Cardinal;
+  end;
+
 var
   GDesktopIconExists: Boolean;
   GAutoStartTaskInitialized: Boolean;
   InstallLock: THandle;
+  InnoLock: THandle;
   DownloadPage: TDownloadWizardPage;
 
 function GetWindowsArchitectureName: string;
@@ -397,8 +414,64 @@ begin
   Result := True;
 end;
 
+function OpenSetupManager(Machine, Database: THandle; Access: Cardinal): THandle;
+  external 'OpenSCManagerW@advapi32.dll stdcall';
+function OpenSetupService(Manager: THandle; Name: String; Access: Cardinal): THandle;
+  external 'OpenServiceW@advapi32.dll stdcall';
+function ReadSetupService(Service: THandle; var Status: TOsmiumServiceStatus): Boolean;
+  external 'QueryServiceStatus@advapi32.dll stdcall';
+function StopSetupService(Service: THandle; Control: Cardinal; var Status: TOsmiumServiceStatus): Boolean;
+  external 'ControlService@advapi32.dll stdcall';
+function CloseSetupService(Service: THandle): Boolean;
+  external 'CloseServiceHandle@advapi32.dll stdcall';
+
+function StopOsmiumForInstall: Boolean;
+var
+  Manager, Service: THandle;
+  Status: TOsmiumServiceStatus;
+  Attempt: Integer;
+  Requested: Boolean;
+begin
+  Result := False;
+  Manager := OpenSetupManager(0, 0, 1);
+  if Manager = 0 then Exit;
+  try
+    Service := OpenSetupService(Manager, 'OsmiumSvc', $24);
+    if Service = 0 then
+    begin
+      Result := DLLGetLastError = 1060;
+      Exit;
+    end;
+    try
+      Requested := False;
+      for Attempt := 1 to 150 do
+      begin
+        if not ReadSetupService(Service, Status) then Exit;
+        if Status.CurrentState = 1 then
+        begin
+          Result := True;
+          Exit;
+        end;
+        if not Requested and ((Status.CurrentState = 4) or (Status.CurrentState = 7)) then
+          Requested := StopSetupService(Service, 1, Status);
+        Sleep(100);
+      end;
+    finally
+      CloseSetupService(Service);
+    end;
+  finally
+    CloseSetupService(Manager);
+  end;
+end;
+
 procedure ReleaseInstallLock;
 begin
+  if InnoLock <> 0 then
+  begin
+    CloseLockFile(InnoLock);
+    DeleteFile(ExpandConstant('{app}\.osmium-inno.lock'));
+    InnoLock := 0;
+  end;
   if InstallLock <> 0 then
   begin
     CloseLockFile(InstallLock);
@@ -413,7 +486,6 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  ResultCode: Integer;
   DesktopPath: string;
   ShortcutPath: string;
 begin
@@ -427,6 +499,15 @@ begin
     if InstallLock = THandle(-1) then
     begin
       InstallLock := 0;
+      Result := CustomMessage('UpdateBusy');
+      Exit;
+    end;
+    InnoLock := OpenLockFile(ExpandConstant('{app}\.osmium-inno.lock'),
+      $80000000, 0, 0, 4, $00200000, 0);
+    if InnoLock = THandle(-1) then
+    begin
+      InnoLock := 0;
+      ReleaseInstallLock;
       Result := CustomMessage('UpdateBusy');
       Exit;
     end;
@@ -448,17 +529,12 @@ begin
   if GDesktopIconExists and (IsTaskSelected('desktopicon') = False) then
     WizardSelectTasks('desktopicon');
 
-  if Exec(ExpandConstant('{sys}\sc.exe'), 'stop OsmiumSvc', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  if not StopOsmiumForInstall then
   begin
-    if ResultCode = 0 then
-      Sleep(800);
+    ReleaseInstallLock;
+    Result := CustomMessage('ServiceBusy');
+    Exit;
   end;
-
-  // The host runs as three processes (UI, --service and the SYSTEM --input-agent); the Restart
-  // Manager used by CloseApplications cannot terminate the SYSTEM ones, and any of them keeps
-  // Osmium.exe locked so the file copy fails. Terminate them explicitly before installing.
-  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM {#AppExe} /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-    Sleep(600);
 end;
 
 procedure ApplyCustomFontToControl(C: TControl);
@@ -484,6 +560,11 @@ begin
   if C is TWinControl then
     for I := 0 to TWinControl(C).ControlCount - 1 do
       ApplyCustomFontToControl(TWinControl(C).Controls[I]);
+end;
+
+function IsRemoteUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:OSMIUMREMOTEUPDATE|0}') = '1';
 end;
 
 procedure InitializeWizard;

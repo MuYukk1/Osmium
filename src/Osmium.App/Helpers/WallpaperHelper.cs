@@ -8,13 +8,22 @@ namespace Osmium.App.Helpers;
 public static class WallpaperHelper
 {
     private const long MaxSourceFileBytes = 64L * 1024 * 1024;
-    private const int MaxCacheEntries = 48;
-
-    private static readonly Dictionary<string, BitmapImage> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly Dictionary<string, BitmapImage> VariantCache = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxCacheEntries = 12;
+    private const long MaxPngBytes = 16L * 1024 * 1024;
+    private static int _generation;
+    private static readonly Dictionary<string, WeakReference<BitmapImage>> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, WeakReference<BitmapImage>> VariantCache = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly ConcurrentDictionary<string, byte[]>
         VariantPngCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static void ReleaseCachedImages()
+    {
+        _generation++;
+        Cache.Clear();
+        VariantCache.Clear();
+        VariantPngCache.Clear();
+    }
 
     public static string GetWallpaperIdentityKey(string? path)
     {
@@ -98,7 +107,7 @@ public static class WallpaperHelper
         if (string.IsNullOrEmpty(path)) return null;
 
         string key = $"{path}|{decodeWidth}";
-        if (Cache.TryGetValue(key, out var cached))
+        if (Cache.TryGetValue(key, out var item) && item.TryGetTarget(out var cached))
         {
             return cached;
         }
@@ -110,7 +119,8 @@ public static class WallpaperHelper
                 DecodePixelWidth = decodeWidth,
                 UriSource = new Uri(path, UriKind.Absolute)
             };
-            Cache[key] = bmp;
+            if (Cache.Count >= MaxCacheEntries) Cache.Clear();
+            Cache[key] = new(bmp);
             return bmp;
         }
         catch
@@ -171,7 +181,8 @@ public static class WallpaperHelper
         int blurRadius = blur ? 14 : 0;
         string key = $"{fileIdentity}|{effectiveWidth}|{(grayscale ? "bw" : "c")}|{(blur ? $"b{blurRadius}" : "s")}";
 
-        if (VariantCache.TryGetValue(key, out var cachedImage))
+        int generation = _generation;
+        if (VariantCache.TryGetValue(key, out var item) && item.TryGetTarget(out var cachedImage))
         {
             return cachedImage;
         }
@@ -199,7 +210,7 @@ public static class WallpaperHelper
                         DecodePixelWidth = effectiveWidth
                     };
                     await bmp.SetSourceAsync(stream);
-                    PutVariantCache(key, bmp);
+                    if (generation == _generation) PutVariantCache(key, bmp);
                     return bmp;
                 }
             }
@@ -220,12 +231,13 @@ public static class WallpaperHelper
                     return null;
                 }
 
-                if (VariantPngCache.Count >= MaxCacheEntries)
+                if (generation != _generation) return null;
+                if (VariantPngCache.Count >= MaxCacheEntries ||
+                    VariantPngCache.Values.Sum(bytes => bytes.LongLength) + pngBytes.LongLength > MaxPngBytes)
                 {
                     VariantPngCache.Clear();
                 }
-
-                VariantPngCache[key] = pngBytes;
+                if (pngBytes.LongLength <= MaxPngBytes) VariantPngCache[key] = pngBytes;
             }
 
             using var stream = new InMemoryRandomAccessStream();
@@ -241,7 +253,7 @@ public static class WallpaperHelper
 
             var bmp = new BitmapImage();
             await bmp.SetSourceAsync(stream);
-            PutVariantCache(key, bmp);
+            if (generation == _generation) PutVariantCache(key, bmp);
             return bmp;
         }
         catch
@@ -257,7 +269,7 @@ public static class WallpaperHelper
             VariantCache.Clear();
         }
 
-        VariantCache[key] = bmp;
+        VariantCache[key] = new(bmp);
     }
 
     private static async Task<byte[]?> ReadFileBytesSafeAsync(string path)

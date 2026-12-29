@@ -256,7 +256,7 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
         app.isLoggedIn &&
         app.account?.locked == false;
 
-    void connect({required bool viewOnly}) {
+    void connect({required bool viewOnly, bool terminal = false}) {
       final current = app.findAccountDevice(d.deviceId);
       if (!mounted ||
           deviceId != d.deviceId ||
@@ -272,6 +272,7 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
           targetDeviceName: current.displayName,
           sameAccount: true,
           viewOnly: viewOnly,
+          openTerminal: terminal,
         ),
       );
     }
@@ -365,6 +366,11 @@ class _PeerDevicePageState extends ConsumerState<PeerDevicePage> {
               title: OsmiumText(context.l10n.viewOnlyLabel),
               enabled: canConnect,
               onTap: startViewing,
+            ),
+            MacosPulldownMenuItem(
+              title: OsmiumText(context.l10n.termTitle),
+              enabled: canConnect && d.allowInput,
+              onTap: canConnect && d.allowInput ? () => connect(viewOnly: false, terminal: true) : null,
             ),
             if (canConnectAsExtDisplay)
               MacosPulldownMenuItem(

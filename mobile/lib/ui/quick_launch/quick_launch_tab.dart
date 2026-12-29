@@ -14,6 +14,7 @@ import 'package:osmium_mobile/ui/auth/login_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/ui/shared/session_launcher.dart';
+import 'package:osmium_mobile/ui/quick_launch/steam_controls.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 
 class QuickLaunchTab extends ConsumerStatefulWidget {
@@ -41,9 +42,15 @@ class _QuickLaunchTabState extends ConsumerState<QuickLaunchTab> {
     );
   }
 
-  void _handleAppTap(QuickLaunchAppDto item) {
+  Future<void> _handleAppTap(QuickLaunchAppDto item) async {
     OsmiumHaptics.selection();
-    final device = ref.read(appControllerProvider).findAccountDevice(item.deviceId);
+    final app = ref.read(appControllerProvider);
+    if (steamId(item.exePath) != null) {
+      final selection = await chooseSteamAction(context, app, item);
+      if (!mounted || selection == null) return;
+      item = selection;
+    }
+    final device = app.findAccountDevice(item.deviceId);
     widget.onConnect(
       SessionConnectRequest.forQuickLaunch(item, device),
       sourceKey: _tileKey(item.id),
@@ -100,6 +107,17 @@ class _QuickLaunchTabState extends ConsumerState<QuickLaunchTab> {
                                   )
                                 : null,
                           ),
+                          if (app.isLoggedIn)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 14),
+                              child: MobileCard(
+                                child: MobileListTile(
+                                  title: context.l10n.steamLibrary,
+                                  subtitle: context.l10n.steamLibraryHint,
+                                  onTap: () => addSteamGame(context, app),
+                                ),
+                              ),
+                            ),
                           if (!app.isLoggedIn)
                             _EmptyQuickLaunchCard(
                               title: context.l10n.signInToUseQuickLaunch,

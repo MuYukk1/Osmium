@@ -8,7 +8,7 @@ namespace Osmium.App.Views;
 
 internal sealed class UpdateAnnouncementWindow : Window
 {
-    public UpdateAnnouncementWindow(UpdateRelease release, ElementTheme? theme)
+    public UpdateAnnouncementWindow(UpdateRelease release, ElementTheme? theme, Action startInstaller)
     {
         Title = LocalizationService.GetString("Update_WindowTitle");
         var heading = new TextBlock
@@ -25,7 +25,17 @@ internal sealed class UpdateAnnouncementWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        AddDownload(actions, release.GetDownloadUri("installer"), "Update_DownloadInstaller");
+        if (release.InstallerOffer != null)
+        {
+            var install = new Button { Content = LocalizationService.GetString("FastUpdate_InstallNow") };
+            install.Click += (_, _) =>
+            {
+                Close();
+                startInstaller();
+            };
+            actions.Children.Add(install);
+        }
+        else AddDownload(actions, release.GetDownloadUri("installer"), "Update_DownloadInstaller");
         AddDownload(actions, release.GetDownloadUri("portable"), "Update_DownloadPortable");
         var close = new Button { Content = LocalizationService.GetString("Update_Close") };
         close.Click += (_, _) => Close();

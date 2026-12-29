@@ -7,7 +7,7 @@ namespace Osmium.Core.Network;
 
 public sealed class RemoteShellSession : IDisposable
 {
-    private readonly Channel<byte[]> _output = Channel.CreateBounded<byte[]>(16);
+    private readonly Channel<byte[]> _output = Channel.CreateBounded<byte[]>(32);
     private readonly Func<Command, uint, ReadOnlyMemory<byte>, CancellationToken, Task<bool>> _send;
     private readonly Action<RemoteShellSession, bool> _onClose;
     private int _closed;
@@ -21,6 +21,9 @@ public sealed class RemoteShellSession : IDisposable
     }
 
     internal uint Id { get; }
+    internal bool Managed { get; init; }
+    public uint TerminalId { get; internal set; }
+    public TerminalKind Kind { get; internal set; }
     internal TaskCompletionSource<PortMappingError> Opened { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public ChannelReader<byte[]> Output => _output.Reader;
 
@@ -61,17 +64,21 @@ public sealed partial class PortMappingClient
 {
     private RemoteShellSession? _terminal;
 
-    public async Task<(RemoteShellSession? Session, PortMappingError Error)> StartTerminalAsync(CancellationToken cancellation)
+    public Task<(RemoteShellSession? Session, PortMappingError Error)> StartTerminalAsync(CancellationToken cancellation) =>
+        OpenShellAsync(null, cancellation);
+
+    private async Task<(RemoteShellSession? Session, PortMappingError Error)> OpenShellAsync(byte[]? request, CancellationToken cancellation)
     {
         if (_stop.IsCancellationRequested) return (null, PortMappingError.SessionEnded);
-        var terminal = new RemoteShellSession(NextId(), SendAsync, ReleaseTerminal);
+        var terminal = new RemoteShellSession(NextId(), SendAsync, ReleaseTerminal) { Managed = request != null };
         if (Interlocked.CompareExchange(ref _terminal, terminal, null) != null)
             return (null, PortMappingError.ShellBusy);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _stop.Token);
         bool connected = false;
         try
         {
-            if (!await SendAsync(Command.OpenTerminal, terminal.Id, ReadOnlyMemory<byte>.Empty, lifetime.Token)
+            if (!await SendAsync(request == null ? Command.OpenTerminal : Command.AcquireTerminal,
+                terminal.Id, request ?? ReadOnlyMemory<byte>.Empty, lifetime.Token)
                 .ConfigureAwait(false)) return (null, PortMappingError.ShellUnavailable);
             var error = await terminal.Opened.Task.WaitAsync(TimeSpan.FromSeconds(65), lifetime.Token).ConfigureAwait(false);
             lifetime.Token.ThrowIfCancellationRequested();
@@ -84,12 +91,13 @@ public sealed partial class PortMappingClient
 
     private bool? ReceiveTerminal(Command command, uint id, byte[] packet)
     {
+        if (ReceiveManaged(command, id, packet) is bool handled) return handled;
         if (command is not (Command.TerminalOpened or Command.TerminalOutput or Command.TerminalClosed)) return null;
         var terminal = Volatile.Read(ref _terminal);
         if (terminal == null || terminal.Id != id) return command == Command.TerminalClosed;
         switch (command)
         {
-            case Command.TerminalOpened when packet.Length == 6:
+            case Command.TerminalOpened when !terminal.Managed && packet.Length == 6:
                 terminal.Opened.TrySetResult(packet[5] switch
                 {
                     0 => PortMappingError.None,
@@ -112,7 +120,7 @@ public sealed partial class PortMappingClient
     {
         Interlocked.CompareExchange(ref _terminal, null, terminal);
         if (notifyPeer && !_stop.IsCancellationRequested)
-            _ = SendAsync(Command.TerminalClosed, terminal.Id, ReadOnlyMemory<byte>.Empty, _stop.Token);
+            _ = SendAsync(terminal.Managed ? Command.DetachTerminal : Command.TerminalClosed, terminal.Id, ReadOnlyMemory<byte>.Empty, _stop.Token);
     }
 }
 
@@ -142,7 +150,7 @@ internal sealed partial class PortMappingHost
             {
                 if (_lastTerminalId != 0 && unchecked((int)(id - _lastTerminalId)) <= 0) return true;
                 if (_approveShell == null) error = 3;
-                else if (!_closed && !_approvalVisible && _shellRule == null && _terminal == null)
+                else if (!_closed && !_approvalVisible && _shellRule == null && _terminal == null && _attachment == null)
                 {
                     request = new TerminalRequest(id, _stop.Token);
                     _terminal = request;
@@ -271,6 +279,11 @@ internal sealed partial class PortMappingHost
 
     private void CancelTerminal()
     {
-        lock (_gate) _terminal?.Lifetime.Cancel();
+        lock (_gate)
+        {
+            _terminal?.Lifetime.Cancel();
+            _attachment?.Lifetime.Cancel();
+            _attachment?.Lease?.Dispose();
+        }
     }
 }

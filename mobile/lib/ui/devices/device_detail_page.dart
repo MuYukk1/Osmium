@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:osmium_mobile/ui/quick_launch/steam_controls.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
@@ -215,9 +216,15 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
     }
   }
 
-  void _launchQuickApp(QuickLaunchAppDto item) {
+  Future<void> _launchQuickApp(QuickLaunchAppDto item) async {
     OsmiumHaptics.selection();
-    final device = ref.read(appControllerProvider).findAccountDevice(item.deviceId);
+    final app = ref.read(appControllerProvider);
+    if (steamId(item.exePath) != null) {
+      final selection = await chooseSteamAction(context, app, item);
+      if (!mounted || selection == null) return;
+      item = selection;
+    }
+    final device = app.findAccountDevice(item.deviceId);
     widget.onConnect(
       SessionConnectRequest.forQuickLaunch(item, device),
       sourceKey: _previewKey,
@@ -598,6 +605,15 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                               ),
                             ),
                           ),
+                          if (steamHost(device))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: MobilePillButton(
+                                label: context.l10n.steamLibrary,
+                                icon: Icons.sports_esports_rounded,
+                                onTap: () => addSteamGame(context, app, host: device),
+                              ),
+                            ),
                           if (deviceApps.isEmpty)
                             MobileDashedEmptyBox(
                               minHeight: 260,

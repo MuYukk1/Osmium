@@ -1,0 +1,46 @@
+diff --git a/src/dxaml/xcp/plat/win/desktop/D3D11DeviceInstance.cpp b/src/dxaml/xcp/plat/win/desktop/D3D11DeviceInstance.cpp
+--- a/src/dxaml/xcp/plat/win/desktop/D3D11DeviceInstance.cpp
++++ b/src/dxaml/xcp/plat/win/desktop/D3D11DeviceInstance.cpp
+@@ -942,5 +942,6 @@
+ void
+ CD3D11DeviceInstance::TrimMemory(const UINT64 releaseTime)
+ {
+     wil::cs_leave_scope_exit guard = m_lock.lock();
++    bool releasedStagingSurface = false;
+
+@@ -962,7 +963,20 @@
+             UINT32 refCount = pPooledSurface->Release();
+             ASSERT(refCount == 0);
+             UNREFERENCED_PARAMETER(refCount);
++            releasedStagingSurface = true;
+         }
+     }
+
++    if (!releasedStagingSurface || !m_sysMemBitsPool.IsEmpty() || m_pDevice == nullptr) return;
++
++    wrl::ComPtr<IDXGIDevice3> device;
++    if (SUCCEEDED(m_pDevice->QueryInterface(IID_PPV_ARGS(&device))))
++    {
++        CD3D11SharedDeviceGuard guardForTrim;
++        if (SUCCEEDED(TakeLockAndCheckDeviceLost(&guardForTrim)))
++        {
++            auto contextForTrim = GetLockedDeviceContext(&guardForTrim);
++            device->Trim();
++        }
++    }
+ }
+diff --git a/src/dxaml/xcp/components/animation/ConnectedAnimation.cpp b/src/dxaml/xcp/components/animation/ConnectedAnimation.cpp
+--- a/src/dxaml/xcp/components/animation/ConnectedAnimation.cpp
++++ b/src/dxaml/xcp/components/animation/ConnectedAnimation.cpp
+@@ -685,4 +685,4 @@
+-    if (configuration != nullptr && configuration->ShouldShadowBeCast())
++    if (configuration != nullptr && configuration->ShouldShadowBeCast() && !CThemeShadow::IsDropShadowMode())
+     {
+         CREATEPARAMETERS cp(GetContext());
+         xref_ptr<CThemeShadow> shadow;
+@@ -1334,4 +1334,5 @@
+     info.element = nullptr;
+     info.visual = nullptr;
++    info.surfaceBrush.Reset();
+     return S_OK;
+ }

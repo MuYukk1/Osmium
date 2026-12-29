@@ -310,6 +310,7 @@ private final class QuickLaunchApplication {
 }
 
 final class OsmiumNativePlugin: NSObject, FlutterPlugin {
+  private let appleLogin = OsmiumAppleLogin()
   private var quickLaunch: QuickLaunchApplication?
   private let registry: FlutterTextureRegistry
   private weak var window: NSWindow?
@@ -345,6 +346,7 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
   @discardableResult
   static func register(with registrar: FlutterPluginRegistrar, window: NSWindow?) -> OsmiumNativePlugin {
     let plugin = OsmiumNativePlugin(registry: registrar.textures, window: window)
+    OsmiumCrashDiagnostics.install(registrar.messenger)
     registrar.addMethodCallDelegate(plugin, channel: FlutterMethodChannel(
       name: "com.osmium.mac/native", binaryMessenger: registrar.messenger))
     plugin.windowRegistrar = registrar
@@ -384,6 +386,12 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
     let args = call.arguments as? [String: Any] ?? [:]
     let enabled = args["enabled"] as? Bool ?? false
     switch call.method {
+    case "deviceKeyCreate", "deviceKeySign", "deviceKeyRemove":
+      OsmiumDeviceKey.handle(call.method, args: args, result: result)
+    case "appleLoginAvailable":
+      result(OsmiumAppleLogin.isAvailable)
+    case "appleLogin":
+      appleLogin.start(args, window: window ?? NSApp.keyWindow, result: result)
     case "createSurface":
       video?.close()
       video = VideoTexture(registry: registry)

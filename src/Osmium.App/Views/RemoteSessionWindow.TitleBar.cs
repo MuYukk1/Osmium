@@ -922,7 +922,7 @@ public sealed partial class RemoteSessionWindow : Window
     private bool IsVirtualMouseEngagedNow => _mouseMode == 1;
 
     private bool CanUseRemoteCursor
-        => !IsViewOnly && _isWindowFocused &&
+        => !_inkDrawing && !IsViewOnly && _isWindowFocused &&
            !_desktopPairRequested &&
            !DisplayTransitionBlocksPointer &&
            !_isClosed &&
@@ -1040,12 +1040,16 @@ public sealed partial class RemoteSessionWindow : Window
             (_launchArgs.IsLan && !_sessionMutuallyEstablished && !state.Recovery.Active) ||
             (!_launchArgs.IsLan && state.Recovery.Expired) || (!_firstVideoFrameSeen && ++state.StartFailures > 3)) return false;
         state.Recovery.Begin();
-        state.Recovery.RelayPinned |= CurrentVideoRoute == 4;
         if (_firstVideoFrameSeen)
         {
             state.Fullscreen = _isFullscreen;
             state.Immersive = _isImmersiveFullscreen;
             state.Mappings = PortMapping?.ActiveRules() ?? [];
+            if (_shellAssistance is { } panel)
+            {
+                state.OpenTerminal = true;
+                state.TerminalId = panel.ActiveTerminal;
+            }
             SaveSessionProfile();
         }
         ReleaseHeldRemoteInput(includeKeys: true);
@@ -1120,6 +1124,7 @@ public sealed partial class RemoteSessionWindow : Window
     private void HandleRemoteSessionEnded(string? msg)
     {
         if (_isClosed || _remoteSessionEnded) return;
+        StopInk(true);
         _remoteSessionEnded = true;
         string reason = BuildSessionEndedText(msg);
         App.Engine.Logging.Info(reason);

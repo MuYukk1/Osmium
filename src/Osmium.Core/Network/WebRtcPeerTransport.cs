@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Osmium.Core.Interop;
 using Osmium.Core.Services;
 using SIPSorcery.Net;
+using SIPSorceryMedia.Abstractions;
 
 namespace Osmium.Core.Network;
 
@@ -49,6 +50,10 @@ public sealed class WebRtcPeerTransport : IDisposable
     private RTCDataChannel? _ctrlChannel;
     private RTCDataChannel? _mediaChannel;
     private RTCDataChannel? _audioChannel;
+    private MediaStreamTrack? _videoTrack;
+    private int _mediaVideoCodec;
+    private int _mediaVideoActive;
+    private long _lastMediaCaptureUs;
     private OsmiumRelaySendDelegate? _sendDelegate;
     private OsmiumRelaySendDelegate? _audioSendDelegate;
     private Task? _sendTask;
@@ -97,11 +102,14 @@ public sealed class WebRtcPeerTransport : IDisposable
             var config = new RTCConfiguration
             {
                 iceServers = iceServers,
-                X_BindAddress = System.Net.IPAddress.Any,
                 X_ICEIncludeAllInterfaceAddresses = true
             };
 
             _pc = new RTCPeerConnection(config);
+            _videoTrack = new MediaStreamTrack(
+                [new VideoFormat(VideoCodecsEnum.H264, 102, 90000, "profile-level-id=42e01f;packetization-mode=1")],
+                MediaStreamStatusEnum.SendOnly);
+            _pc.addTrack(_videoTrack);
 
             _pc.onicecandidate += cand =>
             {
@@ -203,6 +211,9 @@ public sealed class WebRtcPeerTransport : IDisposable
                 return null;
             }
 
+            _mediaVideoCodec = offerSdp.IndexOf(" H264/90000", StringComparison.OrdinalIgnoreCase) >= 0 ? 1 : 0;
+            Volatile.Write(ref _mediaVideoActive, _mediaVideoCodec == 0 ? 0 : 1);
+
             List<RTCIceCandidateInit> queued;
             lock (_iceLock)
             {
@@ -230,6 +241,33 @@ public sealed class WebRtcPeerTransport : IDisposable
         {
             _log.Warn($"WebRTC offer handling failed: {ex.Message}");
             return null;
+        }
+    }
+
+    public int TrySendEncodedVideoFrame(IntPtr data, int length, int codecId, int isKeyFrame,
+        int width, int height, int colorFlags, ulong captureTimeUs)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _mediaVideoActive) == 0 ||
+            data == IntPtr.Zero || length <= 0 || length > 16 * 1024 * 1024 || codecId != _mediaVideoCodec || _pc == null) return 0;
+        try
+        {
+            byte[] frame = ArrayPool<byte>.Shared.Rent(length);
+            try
+            {
+                Marshal.Copy(data, frame, 0, length);
+                long previous = Interlocked.Exchange(ref _lastMediaCaptureUs, unchecked((long)captureTimeUs));
+                uint duration = previous <= 0 || captureTimeUs <= (ulong)previous ? 1500u :
+                    (uint)Math.Clamp(((long)captureTimeUs - previous) * 90L / 1000L, 1L, 90000L);
+                _pc.SendVideo(duration, frame.AsSpan(0, length));
+                return 1;
+            }
+            finally { ArrayPool<byte>.Shared.Return(frame); }
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _mediaVideoActive, 0);
+            _log.Warn($"WebRTC media-track video send disabled ({_sessionId}): {ex.Message}");
+            return 0;
         }
     }
 

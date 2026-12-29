@@ -10,6 +10,684 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get allowSessionClipboard => '允许远控共享剪贴板';
+
+  @override
+  String get sessionClipboardScope => '控制本机作为主控端和被控端时的剪贴板共享。关闭后停止同步文字、图片和文件粘贴，保留各设备偏好。独立文件传输不受影响。';
+
+  @override
+  String get sessionClipboardLocked => '被控期间只能关闭共享。结束远控后可以重新开启。';
+
+  @override
+  String get factorPhoneSetupOnMobile => '请在手机端的账号与安全中绑定一台手机。';
+
+  @override
+  String get factorPhoneManage => '管理手机确认';
+
+  @override
+  String get factorEmailSend => '发送邮箱验证码';
+
+  @override
+  String get factorEmailCode => '邮箱验证码';
+
+  @override
+  String get factorEmailSent => '请输入发送至以下邮箱的6位验证码';
+
+  @override
+  String get factorEmailRetry => '重新发送邮箱验证码';
+
+  @override
+  String get factorEmailWrong => '邮箱验证码无效或已过期。';
+
+  @override
+  String get factorEmailExisting => '使用已收到的邮箱验证码';
+
+  @override
+  String get hardwareKeyLinuxHint => '请连接一把支持FIDO2的安全密钥。按需输入密钥PIN并触摸密钥，内置指纹验证可留空。';
+
+  @override
+  String get hardwareKeyLinuxPin => '安全密钥PIN（可选）';
+
+  @override
+  String get hardwareKeyLinuxFailed => '无法使用安全密钥。请确认系统已安装libfido2，只连接一把支持用户验证的FIDO2密钥，再重试。';
+
+  @override
+  String get factorPhoneSend => '发送到手机确认';
+
+  @override
+  String get factorPhoneInstructions => '在已绑定手机上打开Osmium，核对登录设备后输入以下数字并确认。';
+
+  @override
+  String get factorPhoneWaiting => '正在等待手机确认';
+
+  @override
+  String get hardwareKeyTitle => '硬件密钥';
+
+  @override
+  String get hardwareKeyCreate => '添加硬件密钥';
+
+  @override
+  String get hardwareKeySignIn => '使用硬件密钥登录';
+
+  @override
+  String get hardwareKeyPick => '选择硬件密钥';
+
+  @override
+  String get hardwareKeyLabel => '密钥名称';
+
+  @override
+  String get hardwareKeyCreateHelp => '验证登录密码后，按照系统提示在此设备上创建密钥。私钥保留在安全硬件中。';
+
+  @override
+  String get hardwareKeyNoLocal => '此设备还没有可用密钥。请先用其他方式登录，在账号与安全中添加硬件密钥。';
+
+  @override
+  String get hardwareKeyFailed => '硬件密钥验证未完成。请检查设备是否支持并已设置系统锁屏，或使用其他登录方式。';
+
+  @override
+  String get hardwareKeyAdded => '硬件密钥已添加，可用于快捷登录。';
+
+  @override
+  String get hardwareKeyNameLimit => '请输入不超过40个字符的密钥名称。';
+
+  @override
+  String get termAdmin => '申请管理员权限';
+
+  @override
+  String get termAdminHost => '在本机打开管理员终端';
+
+  @override
+  String get termAdminPrompt => '主控端请求在这台电脑上打开独立的系统管理员终端。请只在信任对方时允许。系统可能要求你在本机确认或输入密码。关闭管理员终端可结束这次授权。';
+
+  @override
+  String get termAdminInfo => '请在被控电脑的系统窗口完成授权。Osmium不会保存或代填系统密码。重新连接时，仅能继续使用仍然打开且授权有效的系统窗口。';
+
+  @override
+  String get termAdminDenied => '未获得系统授权或对方设备不支持此操作。';
+
+  @override
+  String get termAdminRequested => '已请求系统授权，请在系统终端中继续。';
+
+  @override
+  String get termLeftKey => '←';
+
+  @override
+  String get termRightKey => '→';
+
+  @override
+  String get termUpKey => '↑';
+
+  @override
+  String get termDownKey => '↓';
+
+  @override
+  String get termTitle => '终端';
+
+  @override
+  String get termList => '终端列表';
+
+  @override
+  String get termLocal => '本机终端';
+
+  @override
+  String get termNew => '新建终端';
+
+  @override
+  String get termRefresh => '刷新';
+
+  @override
+  String get termOpen => '打开';
+
+  @override
+  String get termDetach => '保留并返回';
+
+  @override
+  String get termTerminate => '终止';
+
+  @override
+  String get termEndConfirm => '终止后，终端及其中运行的任务将立即结束，无法恢复。';
+
+  @override
+  String get termCancel => '取消';
+
+  @override
+  String get termOK => '确定';
+
+  @override
+  String get termEmpty => '暂无终端';
+
+  @override
+  String get termLoading => '正在获取终端列表';
+
+  @override
+  String get termDefault => '默认终端';
+
+  @override
+  String get termPowerShell => 'PowerShell';
+
+  @override
+  String get termCmd => '命令提示符';
+
+  @override
+  String get termShell => '系统Shell';
+
+  @override
+  String get termGit => 'Git终端';
+
+  @override
+  String get termGitBash => 'Git Bash';
+
+  @override
+  String get termAttached => '使用中';
+
+  @override
+  String get termIdle => '已保留';
+
+  @override
+  String get termUnavailable => '终端暂不可用，请确认已启用加密和输入控制。';
+
+  @override
+  String get termDenied => '被控端未允许这次终端操作。';
+
+  @override
+  String get termBusy => '终端正在使用或已达到数量上限。';
+
+  @override
+  String get termWait => '等待被控端确认';
+
+  @override
+  String get termEnded => '当前终端已断开。';
+
+  @override
+  String get termTimeout => '等待确认超时，请重试。';
+
+  @override
+  String get termOld => '对方版本仅支持单次终端连接。关闭窗口将结束这个终端。';
+
+  @override
+  String get termIdleTime => '终端闲置时长';
+
+  @override
+  String get termIdleInfo => '断开后自动结束终端的等待时间。可设为1至10080分钟，默认1440分钟。';
+
+  @override
+  String get termMinutes => '分钟';
+
+  @override
+  String get termHours => '小时';
+
+  @override
+  String get termSeconds => '秒';
+
+  @override
+  String get termRetained => '断开后自动结束的闲置时长';
+
+  @override
+  String get termElapsed => '运行时长';
+
+  @override
+  String get termLeft => '剩余';
+
+  @override
+  String get termManage => '管理终端';
+
+  @override
+  String get termBack => '返回列表';
+
+  @override
+  String get termKeys => '快捷操作';
+
+  @override
+  String get termCopy => '复制选中内容';
+
+  @override
+  String get termPaste => '粘贴';
+
+  @override
+  String get termPasteConfirm => '剪贴板包含换行或控制字符，粘贴可能立即执行命令。是否继续？';
+
+  @override
+  String get termClear => '清空屏幕';
+
+  @override
+  String get termInterrupt => '中断';
+
+  @override
+  String get termUp => '上一条命令';
+
+  @override
+  String get termDown => '下一条命令';
+
+  @override
+  String get termFind => '查找';
+
+  @override
+  String get termZoomIn => '放大字体';
+
+  @override
+  String get termZoomOut => '缩小字体';
+
+  @override
+  String get termResetFont => '恢复字号';
+
+  @override
+  String get termKeyboard => '键盘';
+
+  @override
+  String get termExpired => '此终端已结束，请刷新列表。';
+
+  @override
+  String get termDefaultInfo => '优先使用PowerShell，不可用时使用cmd。';
+
+  @override
+  String get termQuick => '常用按键';
+
+  @override
+  String get termAuth => '仅允许在本次加密远控中创建、重新连接和终止终端。断开后进程将保留至闲置超时，重新接入时需再次确认。';
+
+  @override
+  String get termLocalInfo => '管理当前电脑保留的终端。主动终止会结束其中运行的任务。';
+
+  @override
+  String get termMore => '更多操作';
+
+  @override
+  String get termCtrl => 'Ctrl';
+
+  @override
+  String get termAlt => 'Alt';
+
+  @override
+  String get termTab => 'Tab';
+
+  @override
+  String get termEsc => 'Esc';
+
+  @override
+  String get termHome => 'Home';
+
+  @override
+  String get termEnd => 'End';
+
+  @override
+  String get termEnter => '回车';
+
+  @override
+  String get termSwitch => '切换终端';
+
+  @override
+  String get termTooLong => '粘贴内容超过128KiB，请分段粘贴。';
+
+  @override
+  String get termSession => '终端会话';
+
+  @override
+  String get termLocalOnly => '仅在本机操作可管理被控终端。';
+
+  @override
+  String get inkMode => '标注';
+
+  @override
+  String get inkPencil => '铅笔';
+
+  @override
+  String get inkWatercolor => '水彩笔';
+
+  @override
+  String get inkCrayon => '蜡笔';
+
+  @override
+  String get inkArrow => '箭头';
+
+  @override
+  String get inkRectangle => '矩形';
+
+  @override
+  String get inkOval => '椭圆';
+
+  @override
+  String get inkErase => '橡皮擦';
+
+  @override
+  String get inkUndo => '撤销';
+
+  @override
+  String get inkRedo => '重做';
+
+  @override
+  String get inkColor => '颜色';
+
+  @override
+  String get inkWidth => '粗细';
+
+  @override
+  String get inkClear => '清空标注';
+
+  @override
+  String get inkClose => '结束标注';
+
+  @override
+  String get inkShared => '被控端可见';
+
+  @override
+  String get inkPrivate => '仅自己可见';
+
+  @override
+  String get inkThrough => '穿透操作';
+
+  @override
+  String get inkDraw => '继续绘制';
+
+  @override
+  String get inkMove => '移动工具栏';
+
+  @override
+  String get inkTools => '画笔和形状';
+
+  @override
+  String get inkLocalOnly => '标注暂时只在本机显示';
+
+  @override
+  String get steamAccount => '登录或切换Steam账号';
+
+  @override
+  String get steamSwitch => '选择账号并启动';
+
+  @override
+  String get steamGuest => '会先在目标电脑打开Steam账户选择器，需要时重启空闲的Steam。临时登录请只使用可信电脑，在Steam中选择添加账号，取消记住我，再用Steam手机应用扫码。结束前请在Steam里退出此账号，断开远控不会注销Steam。';
+
+  @override
+  String get steamLibrary => 'Steam游戏库';
+
+  @override
+  String get steamLibraryHint => '查看Windows设备上已安装的Steam游戏和软件';
+
+  @override
+  String get steamSearch => '搜索名称或Steam应用ID';
+
+  @override
+  String get steamRefresh => '重新扫描';
+
+  @override
+  String get steamInstalled => '已安装';
+
+  @override
+  String get steamAdded => '已添加';
+
+  @override
+  String get steamSelect => '选择应用';
+
+  @override
+  String get steamAdd => '添加到快捷启动';
+
+  @override
+  String get steamEmpty => '没有找到符合条件的已安装应用。';
+
+  @override
+  String get steamPartial => '有部分库无法访问，已显示其余应用。';
+
+  @override
+  String get steamMissing => '未找到Steam，请先在目标电脑上安装。';
+
+  @override
+  String get steamGameMissing => '目标电脑上没有找到该应用，请重新扫描Steam库。';
+
+  @override
+  String get steamOfflineHost => '设备离线，暂时无法读取Steam库。';
+
+  @override
+  String get steamNotSupported => '请将目标Windows电脑上的Osmium更新至支持Steam库的版本。';
+
+  @override
+  String get steamUnavailable => '暂时无法读取Steam数据，请稍后重试。';
+
+  @override
+  String get steamDisabled => '请在目标Windows电脑上开启快捷启动，并确认登录了相同账户。';
+
+  @override
+  String get steamBusy => 'Steam中已有程序运行或正在更新，请先在目标电脑上处理，再切换模式。';
+
+  @override
+  String get steamRestart => '无法安全切换Steam模式，请在目标电脑上正常退出Steam后重试。';
+
+  @override
+  String get steamInvalidClient => '未能验证Steam客户端的Valve签名，已取消启动。';
+
+  @override
+  String get steamTitle => 'Steam启动方式';
+
+  @override
+  String get steamGlobal => '全局启动方式';
+
+  @override
+  String get steamSpecific => '此应用的启动方式';
+
+  @override
+  String get steamInherit => '跟随全局设置';
+
+  @override
+  String get steamAsk => '每次询问';
+
+  @override
+  String get steamOnline => '在线启动';
+
+  @override
+  String get steamOffline => '离线启动';
+
+  @override
+  String get steamRemember => '记住此应用的选择';
+
+  @override
+  String get steamNote => '切换模式可能需要重启Steam。离线启动需要提前登录并完成更新，部分应用仍需联网验证。';
+
+  @override
+  String get steamPolicyHint => '同一账户的所有设备共享。单个应用的设置优先于全局设置。';
+
+  @override
+  String get steamSettings => 'Steam启动设置';
+
+  @override
+  String get steamOverrides => '单独设置的应用';
+
+  @override
+  String get steamSaveFailed => '无法同步Steam启动设置，请稍后重试。';
+
+  @override
+  String get steamChoose => '选择启动方式';
+
+  @override
+  String get steamConfirm => '确认';
+
+  @override
+  String get steamCancel => '取消';
+
+  @override
+  String get steamBack => '返回';
+
+  @override
+  String get steamNext => '下一页';
+
+  @override
+  String get steamPrevious => '上一页';
+
+  @override
+  String get steamManage => '管理';
+
+  @override
+  String get steamLaunch => '启动';
+
+  @override
+  String get steamPublisher => '发行商';
+
+  @override
+  String get steamVersion => '文件版本';
+
+  @override
+  String get steamBuild => 'Steam构建号';
+
+  @override
+  String get steamSize => '安装大小';
+
+  @override
+  String get steamId => '应用ID';
+
+  @override
+  String get steamAbout => '简介';
+
+  @override
+  String get steamCommunity => '社区中心';
+
+  @override
+  String get steamWorkshop => '创意工坊';
+
+  @override
+  String get steamOpenWorkshop => '在Steam中打开工坊';
+
+  @override
+  String get steamNoWorkshop => '此应用不支持Steam创意工坊';
+
+  @override
+  String get steamNoDescription => '暂时无法获取商店简介，仍可尝试启动。';
+
+  @override
+  String get steamUnknown => '暂无数据';
+
+  @override
+  String get steamAuthHint => '如需登录或选择启动项，请在目标电脑的Steam窗口中完成。';
+
+  @override
+  String get steamTarget => '目标电脑';
+
+  @override
+  String get steamNoHost => '没有在线且已开启快捷启动的Windows电脑。';
+
+  @override
+  String get steamLoading => '正在读取Steam库';
+
+  @override
+  String get steamOpenError => '无法打开链接，请稍后重试。';
+
+  @override
+  String get steamDetails => '查看详情';
+
+  @override
+  String get steamAlreadyAdded => '此应用已添加到这台电脑的快捷启动。';
+
+  @override
+  String get steamSaved => '已保存';
+
+  @override
+  String get crashReporting => '发送错误和崩溃报告';
+
+  @override
+  String get crashReportingHint => '登录后向管理员上报账户UID、登录方式、异常原文、调用栈和运行环境。关闭后清除待发送的报告。';
+
+  @override
+  String get crashReportingFailed => '无法保存上报设置，请检查本地存储权限。';
+
+  @override
+  String get factorPassword => '登录密码';
+
+  @override
+  String get factorOtp => '身份验证器的6位验证码';
+
+  @override
+  String get factorFailed => '验证未完成，请稍后重试。';
+
+  @override
+  String get factorPhoneTitle => '手机确认登录';
+
+  @override
+  String get factorPhoneDenied => '此次登录已被拒绝。';
+
+  @override
+  String get factorPhoneExpired => '确认请求已过期，请重新发起登录。';
+
+  @override
+  String get factorPhoneDisable => '关闭手机确认';
+
+  @override
+  String get factorPhoneDisabled => '手机确认已关闭。';
+
+  @override
+  String get factorPhoneConfirm => '确认';
+
+  @override
+  String get factorPhoneSeconds => '剩余时间';
+
+  @override
+  String get factorPhoneUseCode => '使用身份验证器';
+
+  @override
+  String get hardwareKeyCancel => '取消';
+
+  @override
+  String get cloudProviderLabel => '云计算服务由：';
+
+  @override
+  String get cloudProviderLambda => 'Λ Lambda';
+
+  @override
+  String get cloudProviderAnd => '和';
+
+  @override
+  String get cloudProviderAliyun => 'Aliyun提供';
+
+  @override
+  String get feedbackTitle => '问题反馈';
+
+  @override
+  String get feedbackSuggest => '功能建议';
+
+  @override
+  String get feedbackNew => '填写反馈';
+
+  @override
+  String get feedbackMine => '我的反馈';
+
+  @override
+  String get feedbackUpdate => '补充原帖';
+
+  @override
+  String get feedbackUpload => '上传并继续';
+
+  @override
+  String get feedbackLatest => '一键上传最近一次日志';
+
+  @override
+  String get feedbackLocal => '本地远控日志（最多6条，合计10MB）';
+
+  @override
+  String get feedbackHint => '选中会话的完整日志会一并上传，仅移除公网IP，保留内网IP。仅你和管理员可见，可在反馈页预览后附到新帖或原帖。';
+
+  @override
+  String get feedbackSizeExceeded => '所选日志合计超过10MB，请减少选择后重试。';
+
+  @override
+  String get feedbackLegacy => '早期日志，账户未核实';
+
+  @override
+  String get feedbackHost => '被控端';
+
+  @override
+  String get feedbackController => '主控端';
+
+  @override
+  String get feedbackEmpty => '本机还没有可用的远控日志，可直接填写反馈。';
+
+  @override
+  String get feedbackManual => '请在应用内反馈页使用Osmium账户登录。若要附上本地日志，需先在客户端登录官方服务。';
+
+  @override
+  String get feedbackOpenFailed => '无法打开反馈页面，请重试。也可以在应用内手动登录，不附带日志。';
+
+  @override
+  String get feedbackWeb => '手动登录';
+
+  @override
+  String get feedbackReadFailed => '无法读取本地日志。你仍可以直接填写反馈。';
+
+  @override
   String get superScreen => '超级屏';
 
   @override
@@ -3625,6 +4303,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get waylandPortalHint => '无法开启 Wayland 屏幕共享。请检查当前桌面的远程控制门户，再重试。';
+
+  @override
+  String get dismissForSession => '本次不再提示';
+
+  @override
+  String get showNetworkQualityWarnings => '显示网络质量警告';
 
   @override
   String get weakNetworkNotice => '网络不稳定，画面和操作可能延迟';

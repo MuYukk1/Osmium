@@ -201,7 +201,7 @@ class _DeviceMoreToolsPageState extends ConsumerState<DeviceMoreToolsPage> {
     }
   }
 
-  void _connect(AccountDeviceDto device, {bool viewOnly = false}) {
+  void _connect(AccountDeviceDto device, {bool viewOnly = false, bool terminal = false}) {
     if (!device.canViewDesktop || (!viewOnly && !device.allowInput)) return;
     widget.onConnect(
       SessionConnectRequest(
@@ -209,6 +209,7 @@ class _DeviceMoreToolsPageState extends ConsumerState<DeviceMoreToolsPage> {
         targetDeviceName: device.displayName,
         sameAccount: true,
         viewOnly: viewOnly,
+        openTerminal: terminal,
       ),
     );
   }
@@ -342,6 +343,13 @@ class _DeviceMoreToolsPageState extends ConsumerState<DeviceMoreToolsPage> {
                                       : null,
                                   enabled: device.canControlDesktop,
                                   onTap: () => _connect(device),
+                                ),
+                                const MobileDivider(indent: 52),
+                                MobileListTile(
+                                  icon: Icons.terminal_rounded,
+                                  title: context.l10n.termTitle,
+                                  enabled: device.canControlDesktop,
+                                  onTap: () => _connect(device, terminal: true),
                                 ),
                                 const MobileDivider(indent: 52),
                                 MobileListTile(

@@ -1,9 +1,6 @@
-using System.Numerics;
-using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
@@ -86,6 +83,30 @@ public sealed partial class PeerDevicePage : Page
         App.Engine.Coordinator.ExtendedDisplaysChanged -= OnExtendedDisplaysChanged;
         App.Engine.Coordinator.ExtendedDisplaysChanged += OnExtendedDisplaysChanged;
 
+        SetPresentationPaused(App.MainWindowInstance?.PresentationPaused == true);
+    }
+
+    private bool _presenting;
+
+    internal void SetPresentationPaused(bool paused)
+    {
+        _presenting = !paused && IsLoaded;
+        if (!_presenting)
+        {
+            ++_wallpaperVersion;
+            _durationTimer.Stop();
+            _cooldownTimer.Stop();
+            _wallpaperFadeStoryboard?.Stop();
+            _wallpaperFadeStoryboard = null;
+            _overlayFadeStoryboard?.Stop();
+            _overlayFadeStoryboard = null;
+            _isControllingOverlayVisible = false;
+            PeerControllingOverlay.Visibility = Visibility.Collapsed;
+            HeroWallpaperImage.Source = null;
+            HeroWallpaperBackImage.Source = null;
+            _heroShadow.Release();
+            return;
+        }
         UpdateHeroRoundedClip();
         ApplyLocalization();
         RefreshPeerDeviceState();
@@ -100,8 +121,7 @@ public sealed partial class PeerDevicePage : Page
         App.Engine.Coordinator.HostSessionStarted -= OnHostSessionStarted;
         App.Engine.Coordinator.HostSessionEnded -= OnHostSessionEnded;
         App.Engine.Coordinator.ExtendedDisplaysChanged -= OnExtendedDisplaysChanged;
-        _durationTimer.Stop();
-        _cooldownTimer.Stop();
+        SetPresentationPaused(true);
     }
 
     private void OnExtendedDisplaysChanged()
@@ -130,28 +150,8 @@ public sealed partial class PeerDevicePage : Page
 
     private void UpdateHeroRoundedClip()
     {
-        try
-        {
-            if (HeroCardClipGrid == null || HeroCardClipGrid.ActualWidth <= 0 || HeroCardClipGrid.ActualHeight <= 0)
-                return;
-
-            Visual visual = ElementCompositionPreview.GetElementVisual(HeroCardClipGrid);
-            Compositor compositor = visual.Compositor;
-
-            CompositionRoundedRectangleGeometry geometry = compositor.CreateRoundedRectangleGeometry();
-            geometry.CornerRadius = new Vector2(12f, 12f);
-            geometry.Size = new Vector2((float)HeroCardClipGrid.ActualWidth, (float)HeroCardClipGrid.ActualHeight);
-            visual.Clip = compositor.CreateGeometricClip(geometry);
-            _heroShadow.Update(
-                HeroCardShadowHost,
-                HeroCardClipGrid.ActualWidth,
-                HeroCardClipGrid.ActualHeight,
-                12f,
-                ActualTheme == ElementTheme.Dark);
-        }
-        catch
-        {
-        }
+        if (_presenting)
+            _heroShadow.Update(HeroCardShadowHost, HeroCardClipGrid, null, ActualTheme == ElementTheme.Dark);
     }
 
     private void OnLanguageChanged() => DispatcherQueue.TryEnqueue(() =>
@@ -166,11 +166,13 @@ public sealed partial class PeerDevicePage : Page
         DockFileTransferLabel.Text = LocalizationService.GetString("FileTransfer_Title");
         AutomationProperties.SetName(DockFileTransferBtn, DockFileTransferLabel.Text);
         MenuViewOnlyItem.Text = LocalizationService.GetString("Peer_ViewOnlyAction");
+        MenuTerminalItem.Text = LocalizationService.GetString("Term_Title");
         MenuRenameItem.Text = LocalizationService.GetString("Set_DeviceRenameTitle");
         MenuDeviceAnnotationsItem.Text = LocalizationService.GetString("DeviceAnnotation_Edit");
         MenuCopyIdItem.Text = LocalizationService.GetString("Peer_CopyIdAction");
         MenuRefreshItem.Text = LocalizationService.GetString("Gamepad_RefreshBtn");
-        MenuRemoteUpdateItem.Text = FlyoutRemoteUpdate.Text = LocalizationService.GetString("Peer_RemoteUpdate");
+        MenuRemoteUpdateCheckItem.Text = FlyoutRemoteUpdateCheck.Text = LocalizationService.GetString("Peer_RemoteUpdateCheck");
+        MenuRemoteUpdateItem.Text = FlyoutRemoteUpdate.Text = LocalizationService.GetString("Peer_RemoteUpdateInstall");
 
         BannerDisconnectBtn.Content = LocalizationService.GetString("Home_DisconnectBtn");
         BannerDisconnectDisplayBtn.Content = LocalizationService.GetString("ExtDisplay_DisconnectAction");
@@ -216,6 +218,7 @@ public sealed partial class PeerDevicePage : Page
 
     private void UpdateDockCooldownState()
     {
+        if (!_presenting) return;
         if (!IsLoaded) return;
         var dev = App.Engine.AccountService.FindPeerDevice(_targetDeviceId);
         // Being controlled by someone else no longer blocks outgoing control (issue #28), but a
@@ -247,7 +250,7 @@ public sealed partial class PeerDevicePage : Page
         AutomationProperties.SetHelpText(WallpaperConnectBtn, hint ?? string.Empty);
         WallpaperConnectBtn.IsEnabled = canConnect;
         DockViewOnlyBtn.IsEnabled = canConnect;
-        MenuConnectItem.IsEnabled = canConnect && !_wallpaperViewOnly;
+        MenuConnectItem.IsEnabled = MenuTerminalItem.IsEnabled = canConnect && !_wallpaperViewOnly;
         MenuViewOnlyItem.IsEnabled = canConnect;
     }
 
@@ -261,7 +264,7 @@ public sealed partial class PeerDevicePage : Page
 
     internal void RefreshPeerDeviceState()
     {
-        if (!IsLoaded) return;
+        if (!_presenting || !IsLoaded) return;
         var dev = App.Engine.AccountService.FindPeerDevice(_targetDeviceId);
         UpdateRemoteUpdateMenu(dev);
         DeviceAnnotationDialogHelper.ShowNote(DeviceNoteText, dev?.Note);

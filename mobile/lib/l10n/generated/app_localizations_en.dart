@@ -10,13 +10,734 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get factorEmailSend => 'Send an email code';
+
+  @override
+  String get factorEmailCode => 'Email code';
+
+  @override
+  String get factorEmailSent => 'Enter the 6-digit code sent to';
+
+  @override
+  String get factorEmailRetry => 'Resend email code';
+
+  @override
+  String get factorEmailWrong => 'The email code is incorrect or has expired.';
+
+  @override
+  String get factorEmailExisting => 'Use the code sent by email';
+
+  @override
+  String get factorPhoneRequest => 'Are you signing in?';
+
+  @override
+  String get factorPhoneEnter => 'Enter the 6 digits shown on your own sign-in screen. Deny the request if you did not start it.';
+
+  @override
+  String get factorPhoneDevice => 'Device';
+
+  @override
+  String get factorPhoneAddress => 'IP address';
+
+  @override
+  String get factorPhoneMethod => 'Sign-in method';
+
+  @override
+  String get factorPhoneCode => '6 digits from the sign-in screen';
+
+  @override
+  String get factorPhoneApprove => 'Approve sign-in';
+
+  @override
+  String get factorPhoneReject => 'Deny';
+
+  @override
+  String get factorPhoneApproved => 'Sign-in approved.';
+
+  @override
+  String get factorPhoneAwaiting => 'Open Osmium to review a sign-in request.';
+
+  @override
+  String get factorPhoneOther => 'Other sign-in method';
+
+  @override
+  String get factorPhonePair => 'Pair this phone';
+
+  @override
+  String get factorPhoneReplace => 'Use this phone instead';
+
+  @override
+  String get factorPhonePaired => 'This phone can approve sign-ins on computers and desktop browsers.';
+
+  @override
+  String get factorPhoneNotPaired => 'Pair this phone to approve computer and desktop web sign-ins. Mobile sign-ins still require a separate second factor.';
+
+  @override
+  String get factorPhonePairedElsewhere => 'Another phone receives requests. Pairing this phone will disconnect the previous one.';
+
+  @override
+  String get factorPhoneNeedsTotp => 'Set up an authenticator first. Phone approval is an additional second factor.';
+
+  @override
+  String get factorTotpSetup => 'Set up authenticator';
+
+  @override
+  String get factorTotpHelp => 'Add this setup key in your authenticator, then enter the 6 digits it generates. Keep the key private.';
+
+  @override
+  String get factorTotpReady => 'Authenticator enabled. Wait for the next code to pair this phone.';
+
+  @override
+  String get factorPasswordNeeded => 'Set a sign-in password for this account first.';
+
+  @override
+  String get factorPhoneCheck => 'Check pending requests';
+
+  @override
+  String get factorPhoneNone => 'No pending sign-in requests.';
+
+  @override
+  String get factorPhoneWrong => 'The numbers do not match. Three incorrect attempts deny this request.';
+
+  @override
+  String get hardwareKeyTitle => 'Hardware key';
+
+  @override
+  String get hardwareKeyCreate => 'Add a hardware key';
+
+  @override
+  String get hardwareKeySignIn => 'Sign in with a hardware key';
+
+  @override
+  String get hardwareKeyPick => 'Choose a hardware key';
+
+  @override
+  String get hardwareKeyLabel => 'Key name';
+
+  @override
+  String get hardwareKeyCreateHelp => 'Verify your password, then follow the system prompt. The private key stays in the secure hardware.';
+
+  @override
+  String get hardwareKeyNoLocal => 'No hardware key is saved here. Sign in another way and add one in Account and security.';
+
+  @override
+  String get hardwareKeyFailed => 'Hardware verification did not finish. Check hardware support and the system screen lock, or sign in another way.';
+
+  @override
+  String get hardwareKeyAdded => 'Hardware key added for quick sign-in.';
+
+  @override
+  String get hardwareKeyNameLimit => 'Enter a key name of up to 40 characters.';
+
+  @override
+  String get termAdmin => 'Request administrator access';
+
+  @override
+  String get termAdminHost => 'Open an administrator terminal here';
+
+  @override
+  String get termAdminPrompt => 'The controller requests an administrator terminal on this computer. Allow only if you trust the user. The system may ask you to confirm or enter a password locally. Close the administrator terminal to end this access.';
+
+  @override
+  String get termAdminInfo => 'Authorize in the system window on the remote computer. Osmium never stores or fills in your system password. After reconnecting, you can continue in the same system window while it remains open and authorized.';
+
+  @override
+  String get termAdminDenied => 'Authorization was denied or unavailable on this computer.';
+
+  @override
+  String get termAdminRequested => 'System authorization requested. Continue in the system terminal.';
+
+  @override
+  String get termLeftKey => '←';
+
+  @override
+  String get termRightKey => '→';
+
+  @override
+  String get termUpKey => '↑';
+
+  @override
+  String get termDownKey => '↓';
+
+  @override
+  String get termTitle => 'Terminal';
+
+  @override
+  String get termList => 'Terminals';
+
+  @override
+  String get termLocal => 'Local terminals';
+
+  @override
+  String get termNew => 'New terminal';
+
+  @override
+  String get termRefresh => 'Refresh';
+
+  @override
+  String get termOpen => 'Open';
+
+  @override
+  String get termDetach => 'Detach';
+
+  @override
+  String get termTerminate => 'Terminate';
+
+  @override
+  String get termEndConfirm => 'This closes the terminal and ends its running tasks. This cannot be undone.';
+
+  @override
+  String get termCancel => 'Cancel';
+
+  @override
+  String get termOK => 'OK';
+
+  @override
+  String get termEmpty => 'No terminals yet';
+
+  @override
+  String get termLoading => 'Loading terminals';
+
+  @override
+  String get termDefault => 'Default shell';
+
+  @override
+  String get termPowerShell => 'PowerShell';
+
+  @override
+  String get termCmd => 'Command Prompt';
+
+  @override
+  String get termShell => 'System shell';
+
+  @override
+  String get termGit => 'Git terminal';
+
+  @override
+  String get termGitBash => 'Git Bash';
+
+  @override
+  String get termAttached => 'Attached';
+
+  @override
+  String get termIdle => 'Detached';
+
+  @override
+  String get termUnavailable => 'Terminal unavailable. Check encryption and input permissions.';
+
+  @override
+  String get termDenied => 'The remote computer declined terminal access.';
+
+  @override
+  String get termBusy => 'The terminal is busy or the session limit was reached.';
+
+  @override
+  String get termWait => 'Waiting for approval';
+
+  @override
+  String get termEnded => 'Terminal disconnected.';
+
+  @override
+  String get termTimeout => 'Approval timed out. Try again.';
+
+  @override
+  String get termOld => 'This version supports a single terminal only. Closing the window ends that terminal.';
+
+  @override
+  String get termIdleTime => 'Terminal idle timeout';
+
+  @override
+  String get termIdleInfo => 'End detached terminals after 1 to 10080 minutes. The default is 1440 minutes.';
+
+  @override
+  String get termMinutes => ' min';
+
+  @override
+  String get termHours => ' h';
+
+  @override
+  String get termSeconds => ' s';
+
+  @override
+  String get termRetained => 'Idle timeout after detaching';
+
+  @override
+  String get termElapsed => 'Running time';
+
+  @override
+  String get termLeft => 'Remaining';
+
+  @override
+  String get termManage => 'Manage terminals';
+
+  @override
+  String get termBack => 'Back to list';
+
+  @override
+  String get termKeys => 'Shortcuts';
+
+  @override
+  String get termCopy => 'Copy selection';
+
+  @override
+  String get termPaste => 'Paste';
+
+  @override
+  String get termPasteConfirm => 'The clipboard contains line breaks or control characters. Pasting could run commands immediately. Continue?';
+
+  @override
+  String get termClear => 'Clear screen';
+
+  @override
+  String get termInterrupt => 'Interrupt';
+
+  @override
+  String get termUp => 'Previous command';
+
+  @override
+  String get termDown => 'Next command';
+
+  @override
+  String get termFind => 'Find';
+
+  @override
+  String get termZoomIn => 'Larger font';
+
+  @override
+  String get termZoomOut => 'Smaller font';
+
+  @override
+  String get termResetFont => 'Reset font size';
+
+  @override
+  String get termKeyboard => 'Keyboard';
+
+  @override
+  String get termExpired => 'This terminal has ended. Refresh the list.';
+
+  @override
+  String get termDefaultInfo => 'Prefer PowerShell and fall back to cmd.';
+
+  @override
+  String get termQuick => 'Quick keys';
+
+  @override
+  String get termAuth => 'Allow creating, resuming and stopping terminals during this encrypted session. Detached processes remain until the idle timeout. A new connection requires fresh approval.';
+
+  @override
+  String get termLocalInfo => 'Manage terminals kept on this computer. Terminating a session ends its running tasks.';
+
+  @override
+  String get termMore => 'More actions';
+
+  @override
+  String get termCtrl => 'Ctrl';
+
+  @override
+  String get termAlt => 'Alt';
+
+  @override
+  String get termTab => 'Tab';
+
+  @override
+  String get termEsc => 'Esc';
+
+  @override
+  String get termHome => 'Home';
+
+  @override
+  String get termEnd => 'End';
+
+  @override
+  String get termEnter => 'Enter';
+
+  @override
+  String get termSwitch => 'Switch terminal';
+
+  @override
+  String get termTooLong => 'Paste is limited to 128 KiB. Split this text into smaller parts.';
+
+  @override
+  String get termSession => 'Session';
+
+  @override
+  String get termLocalOnly => 'Host terminals can only be managed locally.';
+
+  @override
+  String get inkMode => 'Annotate';
+
+  @override
+  String get inkPencil => 'Pencil';
+
+  @override
+  String get inkWatercolor => 'Watercolor';
+
+  @override
+  String get inkCrayon => 'Crayon';
+
+  @override
+  String get inkArrow => 'Arrow';
+
+  @override
+  String get inkRectangle => 'Rectangle';
+
+  @override
+  String get inkOval => 'Ellipse';
+
+  @override
+  String get inkErase => 'Erase stroke';
+
+  @override
+  String get inkUndo => 'Undo';
+
+  @override
+  String get inkRedo => 'Redo';
+
+  @override
+  String get inkColor => 'Color';
+
+  @override
+  String get inkWidth => 'Width';
+
+  @override
+  String get inkClear => 'Clear annotations';
+
+  @override
+  String get inkClose => 'End annotation';
+
+  @override
+  String get inkShared => 'Visible on host';
+
+  @override
+  String get inkPrivate => 'Only visible to me';
+
+  @override
+  String get inkThrough => 'Interact through annotations';
+
+  @override
+  String get inkDraw => 'Resume drawing';
+
+  @override
+  String get inkMove => 'Move toolbar';
+
+  @override
+  String get inkTools => 'Pens and shapes';
+
+  @override
+  String get inkLocalOnly => 'Annotations are temporarily local only';
+
+  @override
+  String get steamAccount => 'Sign in or switch Steam account';
+
+  @override
+  String get steamSwitch => 'Choose account and launch';
+
+  @override
+  String get steamGuest => 'This opens the Steam account chooser on the target PC and may restart an idle Steam client. Only use a trusted PC. For a temporary login, add an account, turn off Remember me and scan the QR code with Steam Mobile. Sign out in Steam before leaving. Disconnecting does not sign you out.';
+
+  @override
+  String get steamLibrary => 'Steam library';
+
+  @override
+  String get steamLibraryHint => 'Browse Steam games and software installed on your Windows PC';
+
+  @override
+  String get steamSearch => 'Search by name or Steam AppID';
+
+  @override
+  String get steamRefresh => 'Rescan';
+
+  @override
+  String get steamInstalled => 'Installed';
+
+  @override
+  String get steamAdded => 'Added';
+
+  @override
+  String get steamSelect => 'Choose an app';
+
+  @override
+  String get steamAdd => 'Add to Quick Launch';
+
+  @override
+  String get steamEmpty => 'No installed apps match your search.';
+
+  @override
+  String get steamPartial => 'Some libraries are unavailable. Other apps are shown.';
+
+  @override
+  String get steamMissing => 'Steam was not found on this PC.';
+
+  @override
+  String get steamGameMissing => 'This app was not found on the target PC. Rescan the Steam library.';
+
+  @override
+  String get steamOfflineHost => 'The PC is offline. Its Steam library is unavailable.';
+
+  @override
+  String get steamNotSupported => 'Update Osmium on the target Windows PC to a version with Steam library support.';
+
+  @override
+  String get steamUnavailable => 'Steam information is temporarily unavailable. Try again later.';
+
+  @override
+  String get steamDisabled => 'Enable Quick Launch on the Windows PC and sign in with the same account.';
+
+  @override
+  String get steamBusy => 'An app or update is active in Steam. Finish it on the target PC before switching modes.';
+
+  @override
+  String get steamRestart => 'Steam could not switch modes safely. Exit Steam normally on the target PC and try again.';
+
+  @override
+  String get steamInvalidClient => 'The Steam client could not be verified as signed by Valve. Launch cancelled.';
+
+  @override
+  String get steamTitle => 'Steam launch mode';
+
+  @override
+  String get steamGlobal => 'Default for all Steam apps';
+
+  @override
+  String get steamSpecific => 'Launch mode for this app';
+
+  @override
+  String get steamInherit => 'Use global setting';
+
+  @override
+  String get steamAsk => 'Always ask';
+
+  @override
+  String get steamOnline => 'Launch online';
+
+  @override
+  String get steamOffline => 'Launch offline';
+
+  @override
+  String get steamRemember => 'Remember for this app';
+
+  @override
+  String get steamNote => 'Switching modes may restart Steam. Offline mode requires a previous sign-in and completed updates. Some apps still require online verification.';
+
+  @override
+  String get steamPolicyHint => 'Shared across devices on this account. Per-app choices override the global setting.';
+
+  @override
+  String get steamSettings => 'Steam launch settings';
+
+  @override
+  String get steamOverrides => 'App overrides';
+
+  @override
+  String get steamSaveFailed => 'Could not sync Steam preferences. Try again later.';
+
+  @override
+  String get steamChoose => 'Choose how to launch';
+
+  @override
+  String get steamConfirm => 'Confirm';
+
+  @override
+  String get steamCancel => 'Cancel';
+
+  @override
+  String get steamBack => 'Back';
+
+  @override
+  String get steamNext => 'Next';
+
+  @override
+  String get steamPrevious => 'Previous';
+
+  @override
+  String get steamManage => 'Manage';
+
+  @override
+  String get steamLaunch => 'Launch';
+
+  @override
+  String get steamPublisher => 'Publisher';
+
+  @override
+  String get steamVersion => 'File version';
+
+  @override
+  String get steamBuild => 'Steam build ID';
+
+  @override
+  String get steamSize => 'Installed size';
+
+  @override
+  String get steamId => 'AppID';
+
+  @override
+  String get steamAbout => 'About';
+
+  @override
+  String get steamCommunity => 'Community hub';
+
+  @override
+  String get steamWorkshop => 'Workshop';
+
+  @override
+  String get steamOpenWorkshop => 'Open Workshop in Steam';
+
+  @override
+  String get steamNoWorkshop => 'This app does not support Steam Workshop';
+
+  @override
+  String get steamNoDescription => 'Store information is unavailable. You can still launch this app.';
+
+  @override
+  String get steamUnknown => 'Unavailable';
+
+  @override
+  String get steamAuthHint => 'Complete any sign-in or launch options in Steam on the target PC.';
+
+  @override
+  String get steamTarget => 'Target PC';
+
+  @override
+  String get steamNoHost => 'No online Windows PC has Quick Launch enabled.';
+
+  @override
+  String get steamLoading => 'Loading Steam library';
+
+  @override
+  String get steamOpenError => 'Could not open the link. Try again later.';
+
+  @override
+  String get steamDetails => 'View details';
+
+  @override
+  String get steamAlreadyAdded => 'This app is already in Quick Launch for this PC.';
+
+  @override
+  String get steamSaved => 'Saved';
+
+  @override
+  String get crashReporting => 'Send error and crash reports';
+
+  @override
+  String get crashReportingHint => 'While signed in, share your account UID, sign-in method, exception message, stack trace and environment with administrators. Turning this off clears pending reports.';
+
+  @override
+  String get crashReportingFailed => 'Could not save the reporting preference. Check local storage permissions.';
+
+  @override
+  String get factorPassword => 'Sign-in password';
+
+  @override
+  String get factorOtp => '6-digit authenticator code';
+
+  @override
+  String get factorFailed => 'Verification could not be completed. Try again later.';
+
+  @override
+  String get factorPhoneTitle => 'Phone approval';
+
+  @override
+  String get factorPhoneDenied => 'This sign-in was denied.';
+
+  @override
+  String get factorPhoneExpired => 'The request expired. Start sign-in again.';
+
+  @override
+  String get factorPhoneDisable => 'Disable phone approval';
+
+  @override
+  String get factorPhoneDisabled => 'Phone approval disabled.';
+
+  @override
+  String get factorPhoneConfirm => 'Confirm';
+
+  @override
+  String get factorPhoneSeconds => 'Time left';
+
+  @override
+  String get factorPhoneUseCode => 'Use authenticator';
+
+  @override
+  String get hardwareKeyCancel => 'Cancel';
+
+  @override
+  String get cloudProviderLabel => 'Cloud services by';
+
+  @override
+  String get cloudProviderLambda => 'Λ Lambda';
+
+  @override
+  String get cloudProviderAnd => 'and';
+
+  @override
+  String get cloudProviderAliyun => 'Aliyun';
+
+  @override
+  String get feedbackTitle => 'Feedback';
+
+  @override
+  String get feedbackSuggest => 'Suggestions';
+
+  @override
+  String get feedbackNew => 'New report';
+
+  @override
+  String get feedbackMine => 'My reports';
+
+  @override
+  String get feedbackUpdate => 'Add to report';
+
+  @override
+  String get feedbackUpload => 'Upload and continue';
+
+  @override
+  String get feedbackLatest => 'Upload latest session';
+
+  @override
+  String get feedbackLocal => 'Local session logs (up to 6, 10 MB total)';
+
+  @override
+  String get feedbackHint => 'Selected logs are uploaded in full with public IP addresses removed. Local addresses are preserved. Only you and administrators can view the logs. Preview them before attaching them to a new or existing report.';
+
+  @override
+  String get feedbackSizeExceeded => 'Selected logs exceed 10 MB. Choose fewer or smaller logs and try again.';
+
+  @override
+  String get feedbackLegacy => 'Older log, account unverified';
+
+  @override
+  String get feedbackHost => 'Host';
+
+  @override
+  String get feedbackController => 'Controller';
+
+  @override
+  String get feedbackEmpty => 'No local session logs yet. You can still submit a report.';
+
+  @override
+  String get feedbackManual => 'Sign in to Osmium inside the feedback page in this app. To attach local logs, sign in to the official service in the app first.';
+
+  @override
+  String get feedbackOpenFailed => 'Could not open feedback. Try again or sign in manually inside the app without logs.';
+
+  @override
+  String get feedbackWeb => 'Sign in manually';
+
+  @override
+  String get feedbackReadFailed => 'Couldn\'t read local logs. You can still submit feedback.';
+
+  @override
+  String get feedbackStartHint => 'Turn this on and reproduce the issue. Local logs will appear here when the session ends.';
+
+  @override
   String get touchRipples => 'Tap feedback';
 
   @override
   String get switchMapping => 'Switch layout';
 
   @override
-  String get inputModeHelp => 'Standard works without a driver. If an app ignores input, try the HID driver (HIDMaestro) or USB compatibility (USBIP-WIN2). Both require permission and the corresponding driver on the remote PC.';
+  String get inputModeHelp =>
+      'Standard works without a driver. If an app ignores input, try the HID driver (HIDMaestro) or USB compatibility (USBIP-WIN2). Both require permission and the corresponding driver on the remote PC.';
 
   @override
   String get layoutShareEmail => 'Send by email';
@@ -25,7 +746,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get layoutCopyCode => 'Copy layout code';
 
   @override
-  String get layoutCodeInfo => 'Upload a private copy outside the marketplace. One other account can claim the code within 7 days.';
+  String get layoutCodeInfo =>
+      'Upload a private copy outside the marketplace. One other account can claim the code within 7 days.';
 
   @override
   String get layoutCodeCopied => 'Layout code copied. Valid for 7 days.';
@@ -49,7 +771,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get superScreenExit => 'Exit Super Screen';
 
   @override
-  String get superScreenHint => 'Only the virtual display stays on. The remote PC screens may briefly light up when changing modes. Exiting or disconnecting restores the layout. Same account only. Choose 30-240 Hz, up to 144 Hz at 4K.';
+  String get superScreenHint =>
+      'Only the virtual display stays on. The remote PC screens may briefly light up when changing modes. Exiting or disconnecting restores the layout. Same account only. Choose 30-240 Hz, up to 144 Hz at 4K.';
 
   @override
   String get superScreenLocal => 'This screen';
@@ -58,7 +781,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get superScreenPreset => 'Choose a preset or customize below';
 
   @override
-  String get superScreenInvalid => 'Enter even sizes from 320 to 3840 px, up to 2160 on the short side. Use 30-240 Hz within the 4K 144 Hz pixel rate.';
+  String get superScreenInvalid =>
+      'Enter even sizes from 320 to 3840 px, up to 2160 on the short side. Use 30-240 Hz within the 4K 144 Hz pixel rate.';
 
   @override
   String get superScreenWidth => 'Width';
@@ -70,7 +794,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get superScreenHz => 'Hz';
 
   @override
-  String get superScreenDriver => 'Install the virtual display driver in the remote PC settings first.';
+  String get superScreenDriver =>
+      'Install the virtual display driver in the remote PC settings first.';
 
   @override
   String get superScreenPending => 'Switching displays…';
@@ -82,13 +807,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get superScreenRemoved => 'Displays restored';
 
   @override
-  String get superScreenFailed => 'Could not switch displays. Check the remote PC display settings.';
+  String get superScreenFailed =>
+      'Could not switch displays. Check the remote PC display settings.';
 
   @override
-  String get superScreenRestricted => 'Sign in to the same account, unlock the PC and exit other virtual display modes.';
+  String get superScreenRestricted =>
+      'Sign in to the same account, unlock the PC and exit other virtual display modes.';
 
   @override
-  String get superScreenTimeout => 'No confirmation yet. Check the display status.';
+  String get superScreenTimeout =>
+      'No confirmation yet. Check the display status.';
 
   @override
   String get appTitle => 'Osmium';
@@ -556,7 +1284,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get receivedFileSaved => 'File saved';
 
   @override
-  String get receivedFileExportFailed => 'Could not save the file. Please try again.';
+  String get receivedFileExportFailed =>
+      'Could not save the file. Please try again.';
 
   @override
   String get copied => 'Copied';
@@ -881,7 +1610,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get hostDisplayScale => 'Windows scaling';
 
   @override
-  String get hostDisplayScaleFailed => 'Could not change the Windows display scale.';
+  String get hostDisplayScaleFailed =>
+      'Could not change the Windows display scale.';
 
   @override
   String get hostDisplayScaleUnconfirmed =>
@@ -903,21 +1633,24 @@ class AppLocalizationsEn extends AppLocalizations {
   String get autoBitrate => 'Auto bitrate';
 
   @override
-  String get harmonyKeyboardHint => 'Physical keyboard input goes to the remote device while focused. HarmonyOS handles reserved shortcuts.';
+  String get harmonyKeyboardHint =>
+      'Physical keyboard input goes to the remote device while focused. HarmonyOS handles reserved shortcuts.';
 
   @override
   String get harmonySdrHint => 'Remote video is displayed in SDR.';
 
   @override
-  String get androidHdrToneMapping => 'The host tone-maps HDR to SDR for Android.';
+  String get androidHdrToneMapping =>
+      'The host tone-maps HDR to SDR for Android.';
 
   @override
   String get yuv420DecodeFallback =>
       'YUV 4:4:4 decoding failed. Switching this session to 4:2:0.';
 
   @override
-  String windowsFpsLimitNotice(int requested, int limit) =>
-      'The requested frame rate of $requested FPS exceeds the Windows host limit of $limit FPS.';
+  String windowsFpsLimitNotice(int requested, int limit) {
+    return 'The requested frame rate of $requested FPS exceeds the Windows host limit of $limit FPS.';
+  }
 
   @override
   String get unlock500MbpsCap => 'Unlock 500 Mbps cap';
@@ -959,25 +1692,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get inputHidMaestro => 'HID driver';
 
   @override
-  String get inputHidMaestroDisabled => 'Enable HIDMaestro on the Windows host as administrator, then reconnect.';
+  String get inputHidMaestroDisabled =>
+      'Enable HIDMaestro on the Windows host as administrator, then reconnect.';
 
   @override
-  String get inputHidMaestroFallback => 'HIDMaestro is unavailable. Using USBIP-WIN2.';
+  String get inputHidMaestroFallback =>
+      'HIDMaestro is unavailable. Using USBIP-WIN2.';
 
   @override
-  String get inputDriverNotAllowed => 'Allow the virtual keyboard and mouse driver on the host, then reconnect.';
+  String get inputDriverNotAllowed =>
+      'Allow the virtual keyboard and mouse driver on the host, then reconnect.';
 
   @override
-  String get inputDriverRestricted => 'Driver input is unavailable on this desktop. Using user mode.';
+  String get inputDriverRestricted =>
+      'Driver input is unavailable on this desktop. Using user mode.';
 
   @override
   String get inputDriverMissing => 'USBIP-WIN2 is not installed on the host.';
 
   @override
-  String get inputDriverPreparing => 'Connecting the virtual keyboard and mouse…';
+  String get inputDriverPreparing =>
+      'Connecting the virtual keyboard and mouse…';
 
   @override
-  String get inputDriverUnavailable => 'Driver connection failed. Using user mode. Select a driver to retry.';
+  String get inputDriverUnavailable =>
+      'Driver connection failed. Using user mode. Select a driver to retry.';
 
   @override
   String get sendClipboard => 'Send clipboard';
@@ -1001,13 +1740,16 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lockPin => 'Automatic PIN unlock';
 
   @override
-  String get lockPinHint => 'Store this PC’s numeric Windows Hello PIN encrypted on this device only. On future connections, fill it once if the PC is locked and PIN sign-in is selected.';
+  String get lockPinHint =>
+      'Store this PC’s numeric Windows Hello PIN encrypted on this device only. On future connections, fill it once if the PC is locked and PIN sign-in is selected.';
 
   @override
-  String get lockPinEnabled => 'Enabled. The PIN is encrypted on this device only. Enter a new PIN to replace it or delete it to turn off automatic unlock.';
+  String get lockPinEnabled =>
+      'Enabled. The PIN is encrypted on this device only. Enter a new PIN to replace it or delete it to turn off automatic unlock.';
 
   @override
-  String get lockPinPaused => 'The last unlock was not confirmed. Autofill is paused. Check and save the PIN again, or delete it from this device.';
+  String get lockPinPaused =>
+      'The last unlock was not confirmed. Autofill is paused. Check and save the PIN again, or delete it from this device.';
 
   @override
   String get lockPinDigits => 'Enter a 4–127 digit PIN';
@@ -1016,16 +1758,20 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lockPinSave => 'Save and enable';
 
   @override
-  String get lockPinManual => 'Automatic unlock was not confirmed. Sign in manually and check your PIN settings.';
+  String get lockPinManual =>
+      'Automatic unlock was not confirmed. Sign in manually and check your PIN settings.';
 
   @override
-  String get lockPinNotReady => 'No PIN field detected. Check that the PC’s system input service is running and PIN sign-in is selected.';
+  String get lockPinNotReady =>
+      'No PIN field detected. Check that the PC’s system input service is running and PIN sign-in is selected.';
 
   @override
-  String get lockPinStorageError => 'Could not access secure storage on this device. Check your PIN settings.';
+  String get lockPinStorageError =>
+      'Could not access secure storage on this device. Check your PIN settings.';
 
   @override
-  String get lockPinSaved => 'PIN saved securely on this device for future connections.';
+  String get lockPinSaved =>
+      'PIN saved securely on this device for future connections.';
 
   @override
   String get lockPinRemoved => 'PIN removed from this device.';
@@ -1153,7 +1899,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get reconnectingNetwork => 'Connection lost. Reconnecting…';
 
   @override
-  String get waitForPairedLan => 'Waiting for the paired device to return to the local network…';
+  String get waitForPairedLan =>
+      'Waiting for the paired device to return to the local network…';
+
+  @override
+  String get showNetworkQualityWarnings => 'Show network quality warnings';
+
+  @override
+  String get dismissNetworkWarning => 'Dismiss for this session';
 
   @override
   String get weakNetworkNotice =>
@@ -1780,10 +2533,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get sessionDirectSwitched => 'Switched to a direct connection';
 
   @override
-  String get sessionDirectSwitchFailed => 'Could not connect directly. Continuing on the relay.';
-
-  @override
-  String get conservativePunching => 'Conservative punching';
+  String get sessionDirectSwitchFailed =>
+      'Could not connect directly. Continuing on the relay.';
 
   @override
   String get bypassLocalProxy => 'Bypass local proxy';
@@ -1798,6 +2549,9 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get ipv6DirectHint =>
       'Both devices must enable this for new connections to use IPv6. Direct connections use IPv4 by default. LAN connections always use IPv4.';
+
+  @override
+  String get conservativePunching => 'Conservative punching';
 
   @override
   String get turnOnWhenTheRouterDropsOrStuttersLowersP2pProbe =>
@@ -1867,6 +2621,83 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String networkOsdLoss(String value) {
     return 'Loss $value%';
+  }
+
+  @override
+  String get viewDetailedStats => 'View detailed stats';
+
+  @override
+  String get statNetworkLatency => 'Network latency';
+
+  @override
+  String get statFrameLatency => 'Frame latency';
+
+  @override
+  String get statFrameRate => 'Frame rate';
+
+  @override
+  String get statBandwidth => 'Bandwidth';
+
+  @override
+  String get statPacketLoss => 'Packet loss';
+
+  @override
+  String get statConnectionTime => 'Connection time';
+
+  @override
+  String get statTransportChannel => 'Transport';
+
+  @override
+  String get statEncryptedChannel => 'Encrypted channel';
+
+  @override
+  String get statSignalProtocol => 'Signaling';
+
+  @override
+  String get statRelayProtocol => 'Relay protocol';
+
+  @override
+  String get statHostIp => 'Host IP';
+
+  @override
+  String get statClientIp => 'Client IP';
+
+  @override
+  String get statClientVersion => 'Client version';
+
+  @override
+  String get statClientSystem => 'Client OS';
+
+  @override
+  String get statResolution => 'Resolution';
+
+  @override
+  String get statCodecMode => 'Codec';
+
+  @override
+  String get statColorFormat => 'Color format';
+
+  @override
+  String get statDecoder => 'Decoder';
+
+  @override
+  String get statHardwareDecode => 'Hardware';
+
+  @override
+  String get statRouteLanDirect => 'UDP LAN Direct';
+
+  @override
+  String get statRouteIpv6Direct => 'UDP IPv6 Direct';
+
+  @override
+  String get statRouteP2pDirect => 'UDP P2P Direct';
+
+  @override
+  String get statRouteRelay => 'Cloud Relay';
+
+  @override
+  String statRouteRelayWithLocation(String location) {
+    return 'Cloud Relay ($location)';
   }
 
   @override
@@ -1988,7 +2819,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get aLoginKeyLetsYouSignInToOsmiumWithoutAPasswordOr =>
-      'A login key lets you sign in to Osmium without a password or two-step verification.';
+      'Use a login key instead of a password. Two-step verification still applies when enabled.';
 
   @override
   String get noLoginKeysYet => 'No login keys yet';
@@ -2075,13 +2906,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get avatarSaveFailed => 'Could not save the avatar. Please try again.';
 
   @override
-  String get removeAvatarConfirm => 'Remove your current avatar and restore the default one?';
+  String get removeAvatarConfirm =>
+      'Remove your current avatar and restore the default one?';
 
   @override
   String get noAvatar => 'No avatar yet';
 
   @override
-  String get avatarProfileRequired => 'Link an email address and set a password to change your avatar.';
+  String get avatarProfileRequired =>
+      'Link an email address and set a password to change your avatar.';
 
   @override
   String get passwordRequired => 'Password required';
@@ -2109,6 +2942,18 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get googleAccount => 'Google account';
+
+  @override
+  String get appleAccount => 'Apple account';
+
+  @override
+  String get appleSignIn => 'Sign in with Apple';
+
+  @override
+  String get microsoftAccount => 'Microsoft account';
+
+  @override
+  String get githubAccount => 'GitHub account';
 
   @override
   String get qqAccount => 'QQ account';
@@ -3104,10 +3949,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get layoutExchangeUpdated => 'Template updated.';
 
   @override
-  String get layoutExchangeUpdateRejected => 'The update did not pass moderation. The previous version was kept.';
+  String get layoutExchangeUpdateRejected =>
+      'The update did not pass moderation. The previous version was kept.';
 
   @override
-  String get layoutExchangeTemplateEmpty => 'Add at least one button to the template.';
+  String get layoutExchangeTemplateEmpty =>
+      'Add at least one button to the template.';
 
   @override
   String get layoutExchangeInbox => 'Inbox';
@@ -3175,10 +4022,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get layoutExchangeDeleted => 'Listing deleted.';
 
   @override
-  String get layoutExchangeShareSubmitted => 'Request submitted. Recipients can check the workshop inbox without waiting for email.';
+  String get layoutExchangeShareSubmitted =>
+      'Request submitted. Recipients can check the workshop inbox without waiting for email.';
 
   @override
-  String get layoutExchangeShareLimit => 'Daily sharing limit reached. Try again tomorrow.';
+  String get layoutExchangeShareLimit =>
+      'Daily sharing limit reached. Try again tomorrow.';
 
   @override
   String get layoutExchangeMarketLimit =>
@@ -3317,7 +4166,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clipboardTransferFailed => 'Clipboard not synced';
 
   @override
-  String get clipboardHostDenied => 'Clipboard sync is disabled on the remote device';
+  String get clipboardHostDenied =>
+      'Clipboard sync is disabled on the remote device';
 
   @override
   String get clipboardTransferDisabled => 'Clipboard sync disabled';
@@ -3335,7 +4185,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get themeColorHexHint => 'Hex color (e.g. #64748B)';
 
   @override
-  String get themeColorInvalidHex => 'Enter a 6-digit hex color such as #64748B.';
+  String get themeColorInvalidHex =>
+      'Enter a 6-digit hex color such as #64748B.';
 
   @override
   String get themeColorPreview => 'Preview';
@@ -3387,6 +4238,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get cropAvatarConfirm => 'Confirm & upload';
+
   @override
   String get editDeviceAnnotations => 'Note and color tag';
 
@@ -3418,7 +4270,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get deviceTagPurple => 'Purple';
 
   @override
-  String deviceNoteLimit(int limit) => 'The note can contain up to $limit characters';
+  String deviceNoteLimit(int limit) {
+    return 'The note can contain up to $limit characters';
+  }
 
   @override
   String get messageCenter => 'Message center';
@@ -3442,43 +4296,54 @@ class AppLocalizationsEn extends AppLocalizations {
   String get avatarReviewApproved => 'Avatar approved and updated.';
 
   @override
-  String get avatarReviewRejected => 'Avatar not approved. See the message center.';
+  String get avatarReviewRejected =>
+      'Avatar not approved. See the message center.';
 
   @override
-  String get avatarReviewUnavailable => 'Avatar review is unavailable. Upload again later.';
+  String get avatarReviewUnavailable =>
+      'Avatar review is unavailable. Upload again later.';
 
   @override
   String get avatarReviewRejectedTitle => 'Avatar not approved';
 
   @override
-  String get layoutIconPending => 'Icon under review. The preset will publish automatically if approved.';
+  String get layoutIconPending =>
+      'Icon under review. The preset will publish automatically if approved.';
 
   @override
-  String get layoutIconUnavailable => 'Icon review is unavailable. Please submit again later.';
+  String get layoutIconUnavailable =>
+      'Icon review is unavailable. Please submit again later.';
 
   @override
-  String get layoutIconUpdateRejected => 'New icon not approved. Your previous preset is unchanged.';
+  String get layoutIconUpdateRejected =>
+      'New icon not approved. Your previous preset is unchanged.';
 
   @override
   String get layoutIconRejectedTitle => 'Key mapping icon not approved';
 
   @override
-  String get layoutIconRejectedBody => 'Your key mapping icon was not approved. The change is not public. Choose a different icon that meets the community guidelines and resubmit your preset.';
+  String get layoutIconRejectedBody =>
+      'Your key mapping icon was not approved. The change is not public. Choose a different icon that meets the community guidelines and resubmit your preset.';
 
   @override
-  String get avatarReviewRejectedBody => 'Your previous avatar is unchanged. Choose a clear, still image that meets the community guidelines and upload it in your account settings.';
+  String get avatarReviewRejectedBody =>
+      'Your previous avatar is unchanged. Choose a clear, still image that meets the community guidelines and upload it in your account settings.';
 
   @override
   String get layoutShareMessageTitle => 'New key layout shared with you';
 
   @override
-  String layoutShareMessageBody(String name) => 'This user shared the key layout “$name” with you.';
+  String layoutShareMessageBody(String name) {
+    return 'This user shared the key layout “$name” with you.';
+  }
 
   @override
-  String get layoutShareGuide => 'Go to Me - Key Layouts - Inbox. Open the layout, review its controls and tap Accept layout within 30 days of sharing.';
+  String get layoutShareGuide =>
+      'Go to Me - Key Layouts - Inbox. Open the layout, review its controls and tap Accept layout within 30 days of sharing.';
 
   @override
-  String get layoutShareAccepted => 'You accepted this layout. You can find it in My layouts.';
+  String get layoutShareAccepted =>
+      'You accepted this layout. You can find it in My layouts.';
 
   @override
   String get layoutShareSender => 'Sender';
@@ -3487,7 +4352,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get layoutShareMissingEmail => 'No email linked';
 
   @override
-  String get layoutShareDisclosure => 'Use the address linked to the recipient account. They can see your username, avatar and email.';
+  String get layoutShareDisclosure =>
+      'Use the address linked to the recipient account. They can see your username, avatar and email.';
 
   @override
   String get messageCenterDelete => 'Delete message';
@@ -3496,10 +4362,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get messageCenterDeleteTitle => 'Permanently delete this message?';
 
   @override
-  String get messageCenterDeleteBody => 'This will remove the message from your cloud inbox and all signed-in devices. This cannot be undone.';
+  String get messageCenterDeleteBody =>
+      'This will remove the message from your cloud inbox and all signed-in devices. This cannot be undone.';
 
   @override
-  String get messageCenterDeleteFailed => 'Could not delete the message. Refresh and try again.';
+  String get messageCenterDeleteFailed =>
+      'Could not delete the message. Refresh and try again.';
 
   @override
   String get messageCenterDeleteSignIn => 'Sign in to delete messages.';
@@ -3511,7 +4379,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appBackground => 'Background image';
 
   @override
-  String get appBackgroundHint => 'Osmium saves a local copy. Removing it keeps the original.';
+  String get appBackgroundHint =>
+      'Osmium saves a local copy. Removing it keeps the original.';
 
   @override
   String get appBackgroundFile => 'Choose a local image';
@@ -3520,22 +4389,31 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appBackgroundUrl => 'Use an image URL';
 
   @override
-  String get appBackgroundUrlHint => 'Enter a direct image URL. HTTPS is recommended.';
+  String get appBackgroundUrlHint =>
+      'Enter a direct image URL. HTTPS is recommended.';
 
   @override
-  String get appBackgroundImportError => 'Could not load the background. Check the file or link and use an image up to 64 MB.';
+  String get appBackgroundImportError =>
+      'Could not load the background. Check the file or link and use an image up to 64 MB.';
 
   @override
-  String get appBackgroundRemoveError => 'Could not delete the background copy. Please try again.';
+  String get appBackgroundRemoveError =>
+      'Could not delete the background copy. Please try again.';
 
   @override
   String get appBackgroundAccent => 'Match the background color';
 
   @override
-  String get appBackgroundAccentHint => 'Update the accent color when the background changes.';
+  String get appBackgroundAccentHint =>
+      'Update the accent color when the background changes.';
 
   @override
-  String get signInToSyncDevices => 'Sign in to sync your devices and connect with one tap.';
+  String get appBackgroundNeutral =>
+      'No distinct color found. Your previous accent is still in use.';
+
+  @override
+  String get signInToSyncDevices =>
+      'Sign in to sync your devices and connect with one tap.';
 
   @override
   String get lanDevices => 'LAN devices';
@@ -3592,7 +4470,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lanEntryHint => 'Pair on this network without signing in';
 
   @override
-  String get lanIntro => 'Enable LAN control on the computer. This phone can only start connections.';
+  String get lanIntro =>
+      'Enable LAN control on the computer. This phone can only start connections.';
 
   @override
   String get lanSearch => 'Refresh';
@@ -3610,7 +4489,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lanOffline => 'Offline or LAN control disabled';
 
   @override
-  String get lanNoPeers => 'No computers found. Join the same network or add one manually.';
+  String get lanNoPeers =>
+      'No computers found. Join the same network or add one manually.';
 
   @override
   String get lanManual => 'Add manually';
@@ -3631,7 +4511,8 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lanVerify => 'Waiting for confirmation';
 
   @override
-  String get lanVerifyHint => 'Approve on the computer only if the codes match.';
+  String get lanVerifyHint =>
+      'Approve on the computer only if the codes match.';
 
   @override
   String get lanReject => 'Cancel pairing';
@@ -3640,34 +4521,41 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lanForget => 'Forget';
 
   @override
-  String get lanForgetHint => 'You will need to pair again. To revoke access, also forget this phone on the computer.';
+  String get lanForgetHint =>
+      'You will need to pair again. To revoke access, also forget this phone on the computer.';
 
   @override
   String get lanControl => 'Connect';
 
   @override
-  String get lanUnavailable => 'No response. Check your network, permissions and LAN settings.';
+  String get lanUnavailable =>
+      'No response. Check your network, permissions and LAN settings.';
 
   @override
-  String get lanInvalidAddress => 'Enter a local IPv4 address and a port from 1024 to 65535.';
+  String get lanInvalidAddress =>
+      'Enter a local IPv4 address and a port from 1024 to 65535.';
 
   @override
-  String get lanIdentityMismatch => 'The device certificate does not match. Verify the computer before pairing again.';
+  String get lanIdentityMismatch =>
+      'The device certificate does not match. Verify the computer before pairing again.';
 
   @override
-  String get lanPairClosed => 'Allow new pairings on the computer or update its app.';
+  String get lanPairClosed =>
+      'Allow new pairings on the computer or update its app.';
 
   @override
   String get lanDenied => 'Pairing declined or canceled.';
 
   @override
-  String get lanRevoked => 'Access was revoked. Forget the old pairing and pair again.';
+  String get lanRevoked =>
+      'Access was revoked. Forget the old pairing and pair again.';
 
   @override
   String get lanBusy => 'Device busy. Try again later.';
 
   @override
-  String get lanPairingRateLimited => 'Too many pairing attempts. Try again later.';
+  String get lanPairingRateLimited =>
+      'Too many pairing attempts. Try again later.';
 
   @override
   String get lanInvalidPairingCode => 'Code expired. Scan again.';
@@ -3676,16 +4564,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lanFull => 'Pairing list full. Remove an old device first.';
 
   @override
-  String get lanStorage => 'Unable to read or save pairing information on this device.';
+  String get lanStorage =>
+      'Unable to read or save pairing information on this device.';
 
   @override
-  String get lanMedia => 'Could not establish an encrypted media connection on the LAN.';
+  String get lanMedia =>
+      'Could not establish an encrypted media connection on the LAN.';
 
   @override
   String get lanTimeout => 'The LAN connection timed out. Try again.';
-
-  @override
-  String get appBackgroundNeutral => 'No distinct color found. Your previous accent is still in use.';
 
   @override
   String get vpnConnectionWarning =>

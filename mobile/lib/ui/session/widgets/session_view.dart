@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:osmium_network/remote_ink.dart';
+import 'package:osmium_mobile/ui/session/ink_labels.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_miuix/miuix.dart';
@@ -130,11 +132,9 @@ class SessionView extends StatefulWidget {
   State<SessionView> createState() => _SessionViewState();
 }
 
-class _SessionViewState extends State<SessionView>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
   static bool _savedRailFolded = false;
 
-  late final AnimationController _videoReveal;
   final _keyboardCover = ValueNotifier<KeyboardCover>((
     height: 0,
     floating: null,
@@ -171,13 +171,7 @@ class _SessionViewState extends State<SessionView>
   @override
   void initState() {
     super.initState();
-    _videoReveal = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 180),
-      value: widget.signals.firstFrame.value ? 1 : 0,
-    );
     widget.signals.phase.addListener(_onPhaseChanged);
-    widget.signals.firstFrame.addListener(_onFirstFrame);
     widget.signals.textFocus.addListener(_onTextFocus);
     widget.signals.revision.addListener(_syncPhysicalKeyboard);
     _appFocused =
@@ -185,7 +179,6 @@ class _SessionViewState extends State<SessionView>
     WidgetsBinding.instance.addObserver(this);
     FocusManager.instance.addListener(_onKeyboardFocusChanged);
     HardwareKeyboard.instance.addHandler(_onHardwareKey);
-    _onFirstFrame();
   }
 
   bool _onHardwareKey(KeyEvent event) {
@@ -272,11 +265,9 @@ class _SessionViewState extends State<SessionView>
     HardwareKeyboard.instance.removeHandler(_onHardwareKey);
     widget.controller.setPhysicalKeyboardActive(false);
     widget.signals.phase.removeListener(_onPhaseChanged);
-    widget.signals.firstFrame.removeListener(_onFirstFrame);
     widget.signals.textFocus.removeListener(_onTextFocus);
     widget.signals.revision.removeListener(_syncPhysicalKeyboard);
     _lowerTimer?.cancel();
-    _videoReveal.dispose();
     _keyboardCover.dispose();
     super.dispose();
   }
@@ -360,16 +351,6 @@ class _SessionViewState extends State<SessionView>
         );
       },
     );
-  }
-
-  void _onFirstFrame() {
-    if (!mounted || !widget.signals.firstFrame.value) return;
-    if (_videoReveal.value >= 1) return;
-    if (OsmiumMotion.reduced(context)) {
-      _videoReveal.value = 1;
-    } else {
-      _videoReveal.forward();
-    }
   }
 
   /// A text field taking focus on the host brings up the phone IME; focus
@@ -487,7 +468,9 @@ class _SessionViewState extends State<SessionView>
                 child: TouchControlLayer(
                   controller: widget.controller,
                   signals: widget.signals,
-                  videoReveal: _videoReveal,
+                  // Paint the texture behind the opaque connection overlay.
+                  // Only the overlay fades when the first frame arrives.
+                  videoReveal: const AlwaysStoppedAnimation<double>(1),
                   controlMode: settings.controlMode,
                   displayMode: settings.displayMode,
                   devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
@@ -601,6 +584,12 @@ class _SessionViewState extends State<SessionView>
             ),
 
           // Docked dark charcoal control panel flush beside the primary rail
+          if (!phoneIme && !widget.touchEditing && !widget.portMappingOpen && !widget.panelOpen && phase == SessionPhase.streaming)
+            Positioned.fill(
+              right: isLandscape ? railExtent : 0,
+              bottom: isLandscape ? 0 : railExtent,
+              child: RemoteInkBar(board: widget.controller.inkBoard, labels: inkLabels(context)),
+            ),
           if (!phoneIme)
             RepaintBoundary(
               child: ControlPanelSheet(
@@ -1262,27 +1251,34 @@ class _ToastHost extends StatelessWidget {
   Widget _message(BuildContext context, String message, bool weak) {
     const warningColor = Color(0xFFFFD890);
     return Stack(
-      alignment: Alignment.centerRight,
       children: [
-        IgnorePointer(
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: BackdropFilter(
-              filter: OsmiumGlass.filter(16),
-              child: Container(
-                constraints: weak ? const BoxConstraints(minHeight: 44) : null,
-                padding: EdgeInsets.fromLTRB(12, 6, weak ? 44 : 12, 6),
-                decoration: BoxDecoration(
-                  color: const Color(0x800E121B),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: OsmiumColors.sessionGlassBorder,
-                    width: 0.75,
+        Positioned.fill(
+          child: IgnorePointer(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: BackdropFilter(
+                filter: OsmiumGlass.filter(16),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: const Color(0x800E121B),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: OsmiumColors.sessionGlassBorder,
+                      width: 0.75,
+                    ),
                   ),
                 ),
-                child: Center(
-                  widthFactor: 1,
-                  heightFactor: 1,
+              ),
+            ),
+          ),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: IgnorePointer(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Semantics(
                     liveRegion: weak,
                     child: Text(
@@ -1299,21 +1295,25 @@ class _ToastHost extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-        ),
-        if (weak)
-          Positioned(
-            right: 0,
-            child: Material(
-              type: MaterialType.transparency,
-              child: IconButton(
-                onPressed: signals.dismissWeakNetwork,
-                tooltip: context.l10n.actionClose,
-                constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-                icon: const Icon(Icons.close_rounded, color: warningColor, size: 19),
+            if (weak)
+              Flexible(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: TextButton(
+                    onPressed: signals.dismissWeakNetwork,
+                    style: TextButton.styleFrom(
+                      foregroundColor: warningColor,
+                      minimumSize: const Size(44, 44),
+                    ),
+                    child: Text(
+                      context.l10n.dismissNetworkWarning,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+          ],
+        ),
       ],
     );
   }

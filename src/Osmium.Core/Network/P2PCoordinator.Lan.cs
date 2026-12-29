@@ -40,6 +40,7 @@ public sealed partial class P2PCoordinator
             _clientSessions.Add(sessionId, state);
         }
 
+        using var feedbackLog = _account.BeginFeedbackLog(host: false);
         IntPtr transport = IntPtr.Zero;
         using var setup = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         setup.CancelAfter(LanSetupTimeoutMs);
@@ -72,6 +73,7 @@ public sealed partial class P2PCoordinator
             openingWindow();
             var window = launch(new RemoteSessionLaunchArgs
             {
+                FeedbackLog = feedbackLog,
                 Transport = transport,
                 SessionId = sessionId,
                 TargetDeviceId = target,
@@ -311,7 +313,7 @@ public sealed partial class P2PCoordinator
         }, log: _log)
         {
             GetHostAllowsFileTransfer = () => config.AllowInputControl != 0 && _hostSessionEstablished &&
-                EffectiveAllowInputControl && _settings.Settings.HostAllowFileTransfer,
+                EffectiveAllowInputControl && _settings.SessionClipboardAllowed && _settings.Settings.HostAllowFileTransfer,
             ValidateIncomingTransfer = (_, _) => AuxTransferRejectReason.Disabled
         };
         if (config.AllowInputControl != 0 && ConfirmShellAsync is { } confirmShell)
@@ -321,13 +323,14 @@ public sealed partial class P2PCoordinator
                 if (!direct || !isAuthorized() || !IsCurrentEstablishedHost()) return false;
                 return await confirmShell(info.PeerName, true, cancellation).ConfigureAwait(false) &&
                     isAuthorized() && IsCurrentEstablishedHost();
-            });
+            }, new TerminalAccess(_terminals, new ShellOwner(fingerprint, "lan", _account.LoginGeneration),
+                () => isAuthorized() && IsCurrentEstablishedHost(), RequestAdminTerminalAsync));
         }
         bool IsCurrentEstablishedHost()
         {
             lock (_hostLock)
                 return _activeHostSessionId == sessionId && _hostSessionEstablished &&
-                    EffectiveAllowInputControl;
+                    !_account.IsLocked && !_settings.IsServiceHostMode && EffectiveAllowInputControl;
         }
 
         var host = new LanHostSession(fingerprint, lifetime);

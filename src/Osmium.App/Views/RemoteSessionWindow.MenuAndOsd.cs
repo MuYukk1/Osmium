@@ -627,6 +627,7 @@ public sealed partial class RemoteSessionWindow : Window
             {
                 applied = NativeMethods.Osmium_GetTransportRoute(_launchArgs.Transport) == 4;
                 if (!applied) NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 0);
+                else if (Continuation != null) Continuation.Recovery.RelayPinned = true;
             }
         }
         catch (EntryPointNotFoundException)
@@ -655,6 +656,7 @@ public sealed partial class RemoteSessionWindow : Window
         bool switched = false;
         try
         {
+            if (Continuation != null) Continuation.Recovery.RelayPinned = false;
             _launchArgs.ArmDirectUpgrade?.Invoke();
             int route = NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 3);
             for (int attempt = 0; attempt < 80 && route == 4; ++attempt)
@@ -914,6 +916,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private void UpdateOsdDisplay()
     {
+        if (_isClosed || IsWindowMinimizedOrHidden()) return;
         var s = _latestStats;
         ApplyOsdReadouts(ref s);
         bool showWeakNetwork = _weakNetwork && !_hostStatus.BandwidthDrop &&

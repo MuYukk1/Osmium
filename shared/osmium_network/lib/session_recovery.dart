@@ -23,7 +23,7 @@ class SessionRecovery {
   int _revision = 0;
   int _cooldownUntil = 0;
   bool _ready = true;
-  bool _probing = false;
+  Future<void> Function()? _inspect;
   bool _visible = true;
   String? _interfaces;
   Timer? _watch;
@@ -46,12 +46,14 @@ class SessionRecovery {
 
   void watch(void Function() probe) {
     if (_watch != null) return;
+    final generation = _generation;
+    var probing = false;
     Future<void> inspect() async {
-      if (_probing) return;
-      _probing = true;
+      if (probing) return;
+      probing = true;
       try {
         final interfaces = await NetworkInterface.list(includeLinkLocal: true);
-        if (_watch == null) return;
+        if (generation != _generation) return;
         final signature = [
           for (final network in interfaces)
             for (final ip in network.addresses)
@@ -67,11 +69,12 @@ class SessionRecovery {
           if (_ready) probe();
         }
       } on Exception {
-        _ready = true;
+        if (generation == _generation) _ready = true;
       } finally {
-        _probing = false;
+        probing = false;
       }
     }
+    _inspect = inspect;
     _watch = Timer.periodic(const Duration(seconds: 3), (_) => unawaited(inspect()));
     unawaited(inspect());
   }
@@ -79,14 +82,30 @@ class SessionRecovery {
   void signalChange() {
     _revision++;
     _changedAt = _time.elapsedMilliseconds;
+    if (!_ready) unawaited(_inspect?.call());
+    _wakeWaiter();
+  }
+
+  void _wakeWaiter() {
     if (_wake?.isCompleted == false) _wake!.complete();
   }
 
-  void setVisible(bool visible) {
+  // A registration on a replacement connection proves that signaling is
+  // reachable even if the last interface sample was taken while offline.
+  void signalingReady() {
+    _ready = true;
+    _wakeWaiter();
+  }
+
+  void setVisible(bool visible, {bool networkChanged = true}) {
     if (_visible == visible) return;
     _visible = visible;
     if (visible) {
-      signalChange();
+      if (networkChanged) {
+        signalChange();
+      } else {
+        _wakeWaiter();
+      }
       _stableSince = 0;
       _mediaStart = _time.elapsedMilliseconds;
     }
@@ -158,6 +177,7 @@ class SessionRecovery {
     _generation++;
     _watch?.cancel();
     _watch = null;
+    _inspect = null;
     _interfaces = null;
     _ready = true;
     _changedAt = -30000;

@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:osmium_network/session_hint.dart';
+import 'package:osmium_network/remote_ink.dart';
+import 'ink_labels.dart';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -31,7 +33,8 @@ import '../widgets/osmium_dialogs.dart';
 import 'captcha_webview_page.dart';
 import 'session_osd_overlay.dart';
 import 'session_windows.dart';
-import 'shell_assistance_sheet.dart';
+import 'package:osmium_network/terminal_manager.dart';
+import 'terminal_labels.dart';
 import 'clipboard_session_status.dart';
 
 /// Compensate for the local four-point Dock guard only where the picture
@@ -53,6 +56,76 @@ double remotePointerY(
   final usable = band - inset + bottomGap.clamp(0.0, inset);
   final progress = ((localY - start) / usable).clamp(0.0, 1.0);
   return (start + band * progress) / videoHeight;
+}
+
+class NetworkQualityWarning extends StatelessWidget {
+  const NetworkQualityWarning({
+    super.key,
+    required this.visible,
+    required this.onDismiss,
+  });
+
+  final bool visible;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!visible) return const SizedBox.shrink();
+    const foreground = Color(0xFFFFD890);
+    const style = TextStyle(color: foreground, fontSize: 12, fontWeight: FontWeight.w600);
+    return Center(
+      child: Stack(
+        children: [
+          const Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color(0xE0241C12),
+                  borderRadius: BorderRadius.all(Radius.circular(6)),
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 4,
+              children: [
+                IgnorePointer(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: OsmiumText(
+                        context.l10n.weakNetworkNotice,
+                        textAlign: TextAlign.center,
+                        style: style,
+                      ),
+                    ),
+                  ),
+                ),
+                CupertinoButton(
+                  color: const Color(0x24FFD890),
+                  minimumSize: const Size(0, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                  borderRadius: BorderRadius.circular(5),
+                  onPressed: onDismiss,
+                  child: OsmiumText(
+                    context.l10n.dismissForSession,
+                    textAlign: TextAlign.center,
+                    style: style,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class RemoteSessionPage extends ConsumerStatefulWidget {
@@ -97,6 +170,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   bool _windowActive = false;
   bool _hostLocked = false;
   bool _shellDialogOpen = false;
+  bool _openedTerminal = false;
   PortMappingClient? _inlineShellMapper;
   bool get _windowAllowsControl => widget.window?.hostLocked != true;
   bool get _windowAcceptsInput =>
@@ -143,6 +217,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     _session =
         (widget.controller ??
               RemoteSessionController(
+                feedbackJournal: () => account.openFeedbackJournal(host: false),
                 engine: ref.read(osmiumEngineProvider),
                 platformBridge: ref.read(platformBridgeProvider),
                 signaling: window?.signaling ?? app!.signaling,
@@ -208,10 +283,18 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     if (app != null) {
       ref.listenManual(
         appControllerProvider.select(
-          (app) => app.settings.clipboardInlineLimitMiB,
+          (app) => (
+            limit: app.settings.clipboardInlineLimitMiB,
+            warnings: app.settings.connectionWarnings,
+            clipboard: app.settings.allowSessionClipboard,
+          ),
         ),
-        (_, limit) => _session.applySettings(
-          _session.settings.copyWith(clipboardInlineLimitMiB: limit),
+        (_, options) => _session.applySettings(
+          _session.settings.copyWith(
+            clipboardInlineLimitMiB: options.limit,
+            connectionWarnings: options.warnings,
+            allowSessionClipboard: options.clipboard,
+          ),
         ),
       );
     }
@@ -297,6 +380,12 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
         unawaited(window.call<void>('markActive', _session.viewOnly));
       }
     }
+    if (!_openedTerminal && widget.request.openTerminal && _shellMapping != null && !_closing) {
+      _openedTerminal = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_closing) unawaited(_openShellAssistance());
+      });
+    }
     _hasStreamed |= _session.hasReceivedFirstFrame;
     if (_session.phase == SessionPhase.ended || _session.phase == SessionPhase.failed) {
       _releaseQuickLaunch();
@@ -344,7 +433,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   Future<void> _connect() async {
     if (_starting) return;
     _starting = true;
-    _weakNetworkDismissed = false;
     _scrollRemainder = Offset.zero;
     final app = _app;
     final window = widget.window;
@@ -408,10 +496,14 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     _reportViewing();
     widget.window?.syncMappings(_closing ? null : _session);
     final window = widget.window!;
-    if (_session.settings.clipboardInlineLimitMiB != window.clipboardLimitMiB) {
+    if (_session.settings.clipboardInlineLimitMiB != window.clipboardLimitMiB ||
+        _session.settings.connectionWarnings != window.connectionWarnings ||
+        _session.settings.allowSessionClipboard != window.allowSessionClipboard) {
       _session.applySettings(
         _session.settings.copyWith(
           clipboardInlineLimitMiB: window.clipboardLimitMiB,
+          connectionWarnings: window.connectionWarnings,
+          allowSessionClipboard: window.allowSessionClipboard,
         ),
       );
     }
@@ -502,13 +594,10 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     }
     setState(() => _shellDialogOpen = true);
     try {
-      await showMacosSheet<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => ShellAssistanceSheet(
-          mapping: mapping,
-          deviceId: widget.request.targetDeviceId,
-        ),
+      await openTerminals(
+        context,
+        () => mounted && !_closing && !_session.viewOnly && !_hostLocked ? _shellMapping?.terminals : null,
+        terminalLabels(context),
       );
     } finally {
       if (mounted) {
@@ -711,7 +800,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (!_windowAcceptsInput ||
+    if (_session.inkBoard.draws || !_windowAcceptsInput ||
         !_session.hasReceivedFirstFrame ||
         _session.phase != SessionPhase.streaming ||
         _session.viewOnly) {
@@ -914,7 +1003,8 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                   _session.watchesLocalClipboard,
                 );
               },
-              child: MouseRegion(
+              child: Stack(fit: StackFit.expand, children: [
+                MouseRegion(
                 cursor: _remoteMouseCursor(),
                 child: IgnorePointer(
                   ignoring: switching,
@@ -944,6 +1034,8 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                   ),
                 ),
               ),
+              if (!switching) RemoteInkPad(board: _session.inkBoard),
+              ]),
             );
           },
         ),
@@ -1117,6 +1209,10 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   }
 
   void _settings(OsmiumSettings settings) {
+    settings = settings.copyWith(
+      allowSessionClipboard: _session.settings.allowSessionClipboard,
+      connectionWarnings: _session.settings.connectionWarnings,
+    );
     final changed = RemoteSessionProfile.diff(_session.settings, settings);
     _session.applySettings(settings, updateVideo: true);
     if (changed.isEmpty) return;
@@ -1265,7 +1361,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
             key: ObjectKey(clipboard),
             clipboard: clipboard,
             paused: _session.clipboardSharingPaused,
-            syncEnabled: s.sharedClipboardEnabled,
+            syncEnabled: s.shareClipboard,
             chooseFileDestination:
                 _session.platformBridge.chooseClipboardFileDestination,
           );
@@ -1594,8 +1690,16 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                 () => unawaited(_configureLockPin()),
               ),
             _item(
-              context.l10n.shellAssistance,
-              _shellMapping != null ? () => unawaited(_openShellAssistance()) : null,
+              context.l10n.inkMode,
+              streaming ? () async {
+                _releaseInput();
+                if (_session.pointerCaptureActive) await _session.togglePointerCapture();
+                if (mounted && !_closing) _session.inkBoard.start();
+              } : null,
+            ),
+            _item(
+              context.l10n.termList,
+              !_session.viewOnly && _shellMapping != null ? () => unawaited(_openShellAssistance()) : null,
             ),
             if (!macHost)
               _item(
@@ -1800,61 +1904,6 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     );
   }
 
-  Widget _networkWarning(BuildContext context) {
-    if (_weakNetworkDismissed || !_session.weakNetwork) {
-      return const SizedBox.shrink();
-    }
-    const foreground = Color(0xFFFFD890);
-    return Center(
-      child: Stack(
-        alignment: Alignment.centerRight,
-        children: [
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xE0241C12),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 9, 38, 9),
-                child: Semantics(
-                  liveRegion: true,
-                  child: OsmiumText(
-                    context.l10n.weakNetworkNotice,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: foreground,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Positioned(
-            right: 3,
-            child: MacosIconButton(
-              semanticLabel: CupertinoLocalizations.of(context)
-                  .modalBarrierDismissLabel,
-              mouseCursor: SystemMouseCursors.click,
-              boxConstraints: const BoxConstraints.tightFor(
-                width: 28,
-                height: 28,
-              ),
-              icon: const MacosIcon(
-                CupertinoIcons.xmark,
-                color: foreground,
-                size: 13,
-              ),
-              onPressed: () => setState(() => _weakNetworkDismissed = true),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _status() {
     final failed =
         _session.phase == SessionPhase.failed ||
@@ -1942,13 +1991,19 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
                         listenable: _session,
                         builder: (_, _) => _status(),
                       ),
+                      RemoteInkBar(board: _session.inkBoard, labels: inkLabels(context)),
                       Positioned(
                         top: 12,
                         left: 12,
                         right: 12,
                         child: ListenableBuilder(
                           listenable: _session,
-                          builder: (context, _) => _networkWarning(context),
+                          builder: (context, _) => NetworkQualityWarning(
+                            visible: _session.settings.connectionWarnings &&
+                                !_weakNetworkDismissed &&
+                                _session.weakNetwork,
+                            onDismiss: () => setState(() => _weakNetworkDismissed = true),
+                          ),
                         ),
                       ),
                       Positioned(

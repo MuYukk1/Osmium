@@ -6,7 +6,7 @@ using Osmium.App.Services;
 using Osmium.App.Views;
 using Osmium.Core.Models;
 using Osmium.Core.Services;
-using Osmium.Update;
+using Osmium.Core.Network;
 
 namespace Osmium.App;
 
@@ -28,13 +28,14 @@ public partial class App
         }
     }
 
-    private async void LaunchStartupUpdate(PendingUpdate offer)
+    private async void LaunchStartupUpdate(WindowsUpdatePlan offer)
     {
         WindowsUpdateWindow? window = null;
         try
         {
-            window = new WindowsUpdateWindow(StartupWindowsUpdate.VersionOf(offer), ElementTheme.Default, true,
-                CancellationToken.None, (progress, token) => StartupWindowsUpdate.HandoffAsync(offer, false, null, progress, token));
+            window = new WindowsUpdateWindow(offer.Version, ElementTheme.Default, true,
+                CancellationToken.None, (progress, token) => StartupWindowsUpdate.HandoffAsync(offer, Program.LaunchedAtStartup,
+                    _ => ServiceAutoStartHelper.IsServiceHostStreaming() ? RemoteUpdateStatus.Busy : null, progress, token));
             var decision = await window.ShowAsync(StartupWindowsUpdate.RetryRequired);
             if (decision == UpdateDecision.Skip)
             {

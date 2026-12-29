@@ -1,5 +1,7 @@
 #include "AdaptiveAudioEncoding.h"
 #import "DisplayIdentity.h"
+#import "AppleInk.h"
+#include "LocalConsent.h"
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
@@ -9,6 +11,8 @@
 #include <CoreAudio/CoreAudio.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreVideo/CoreVideo.h>
+#include <IOKit/hidsystem/IOHIDLib.h>
+#include <IOKit/hidsystem/IOHIDParameter.h>
 #include <IOKit/hidsystem/IOLLEvent.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <VideoToolbox/VideoToolbox.h>
@@ -622,6 +626,7 @@ struct Host {
     bool desktopPairPending = false; // sample queue only
     const CaptureConfig config;
     bool followPrimary = config.displayId == kCGNullDirectDisplay && config.displayIndex == 0;
+    OsmiumInkOverlay* annotation = [OsmiumInkOverlay new];
     CGDirectDisplayID display;
     CGRect bounds = CGDisplayBounds(display != kCGNullDirectDisplay ? display : CGMainDisplayID());
     bool reconfigure = false;
@@ -658,6 +663,7 @@ struct Host {
     bool lowLatencyFallback = false;
     proto::AuthRequestPayload profile;
     std::array<int, 256> keys;
+    std::optional<bool> pendingCapsLock;
     std::mutex gamepadMutex;
     std::array<std::vector<uint8_t>, 4> gamepadReports;
     std::array<bool, std::size(mouse)> buttons{};
@@ -763,10 +769,12 @@ struct Host {
           allowPrivacyScreen(allowPrivacy && !view && !extendedDisplay),
           isExtendedDisplay(extendedDisplay), targetDisplayId(targetDisplay),
           privacyWallpaper(extendedDisplay ? nil : wallpaper), showCursor(cursor), profile(p) {
+        if (source) CGEventSourceSetUserData(source, kRemoteInputTag);
         keys.fill(-1);
         clientSupportsFec.store((profile.hdr.flags & proto::kPeerCapVideoFec) != 0);
     }
     ~Host() {
+        [annotation stop];
         stop.store(true);
         if (worker.joinable()) worker.join();
         dispatch_sync(samples, ^{});
@@ -817,9 +825,30 @@ struct Host {
     void Button(size_t i, bool down, CGPoint pos);
     void ReleaseInput();
 
-    void Post(CGEventRef event, bool modifiers = true) const {
+    bool CapsLockEnabled() {
+        const bool enabled = (CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState) & kCGEventFlagMaskAlphaShift) != 0;
+        if (pendingCapsLock == enabled) pendingCapsLock.reset();
+        return pendingCapsLock.value_or(enabled);
+    }
+
+    void ToggleCapsLock() {
+        pendingCapsLock = !CapsLockEnabled();
+        auto service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass));
+        if (!service) return;
+        io_connect_t connection = IO_OBJECT_NULL;
+        const auto result = IOServiceOpen(service, mach_task_self(), kIOHIDParamConnectType, &connection);
+        IOObjectRelease(service);
+        if (result != KERN_SUCCESS) return;
+        IOHIDSetModifierLockState(connection, kIOHIDCapsLockState, *pendingCapsLock);
+        IOServiceClose(connection);
+    }
+
+    void Post(CGEventRef event, bool modifiers = true) {
         if (!event) return;
         CGEventFlags flags = 0;
+        const auto type = CGEventGetType(event);
+        if (modifiers && (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged) &&
+            CapsLockEnabled()) flags |= kCGEventFlagMaskAlphaShift;
         if (modifiers) for (int key : keys) {
             switch (key) {
             case kVK_Shift: flags |= kCGEventFlagMaskShift | NX_DEVICELSHIFTKEYMASK; break;
@@ -834,7 +863,8 @@ struct Host {
             }
         }
         CGEventSetFlags(event, flags);
-        CGEventSetIntegerValueField(event, kCGEventSourceUserData, kRemoteInputTag);
+        if (!source && type == kCGEventKeyDown)
+            CGEventSetIntegerValueField(event, kCGEventSourceUserData, kRemoteInputTag);
         // The lock screen's password field ignores session-level events; inject at the HID level there.
         CGEventPost(screenLocked.load() ? kCGHIDEventTap : kCGSessionEventTap, event);
         CFRelease(event);
@@ -1037,13 +1067,15 @@ CaptureResult Host::RunCapture(uint64_t& recoveryDeadline) {
         screenLocked.store(ScreenIsLocked());
         // Remove the local overlays before switching back to an unfiltered stream.
         if (!privacyRequested) HidePrivacyScreen();
+        __block NSInteger inkWindow = -1;
+        dispatch_sync(dispatch_get_main_queue(), ^{ inkWindow = [annotation prepare]; });
         __block SCShareableContent* content = nil;
         SCDisplay* selected = nil;
         if (isExtendedDisplay && targetDisplayId != kCGNullDirectDisplay) {
             for (int attempt = 0; attempt < 30 && !Stopping(); ++attempt) {
                 auto ready = dispatch_semaphore_create(0);
                 __block SCShareableContent* fetched = nil;
-                [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES
+                [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
                     completionHandler:^(SCShareableContent* result, NSError*) {
                         fetched = result;
                         dispatch_semaphore_signal(ready);
@@ -1069,7 +1101,7 @@ CaptureResult Host::RunCapture(uint64_t& recoveryDeadline) {
         } else {
             auto ready = dispatch_semaphore_create(0);
             __block NSError* contentError = nil;
-            [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:!privacyRequested
+            [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
                 completionHandler:^(SCShareableContent* result, NSError* error) {
                     content = result;
                     contentError = error;
@@ -1123,6 +1155,11 @@ CaptureResult Host::RunCapture(uint64_t& recoveryDeadline) {
         const auto targetDisplay = display;
         dispatch_sync(dispatch_get_main_queue(), ^{ displayHdr = DisplaySupportsHdrOnMain(targetDisplay); });
         hostHdrEnabled = displayHdr && !screenLocked.load();
+        auto* inkWindows = [NSMutableArray<SCWindow*> array];
+        for (SCWindow* window in content.windows) {
+            if (window.windowID == inkWindow && window.owningApplication.processID == getpid())
+                [inkWindows addObject:window];
+        }
         SCContentFilter* filter = nil;
         if (selected && privacyRequested) {
             const auto pid = NSProcessInfo.processInfo.processIdentifier;
@@ -1134,7 +1171,7 @@ CaptureResult Host::RunCapture(uint64_t& recoveryDeadline) {
                 auto* exceptions = [NSMutableArray<SCWindow*> array];
                 NSSet<NSNumber*>* overlayIDs = privacyScreen.windowIDs;
                 for (SCWindow* window in content.windows) {
-                    if (window.owningApplication.processID == pid && ![overlayIDs containsObject:@(window.windowID)]) {
+                    if (window.owningApplication.processID == pid && window.windowID != inkWindow && ![overlayIDs containsObject:@(window.windowID)]) {
                         [exceptions addObject:window];
                     }
                 }
@@ -1188,7 +1225,7 @@ CaptureResult Host::RunCapture(uint64_t& recoveryDeadline) {
         // Up to maxEncodesInFlight (2) surfaces in VideoToolbox + 1 latest in lastImage + 1 free for WindowServer.
         config.queueDepth = maxEncodesInFlight + 2;
         config.showsCursor = showCursor && !paired;
-        if (!filter) filter = [[SCContentFilter alloc] initWithDisplay:selected excludingWindows:@[]];
+        if (!filter) filter = [[SCContentFilter alloc] initWithDisplay:selected excludingWindows:inkWindows];
         auto* output = [OsmiumCaptureOutput new];
         output.host = this;
         output.desktopPairIndex = paired ? 0 : -1;
@@ -1259,7 +1296,7 @@ CaptureResult Host::RunCapture(uint64_t& recoveryDeadline) {
             secondaryOutput.desktopPairIndex = 1;
             secondaryOutput.pairedOutput = output;
             output.pairedOutput = secondaryOutput;
-            auto* secondaryFilter = [[SCContentFilter alloc] initWithDisplay:secondary excludingWindows:@[]];
+            auto* secondaryFilter = [[SCContentFilter alloc] initWithDisplay:secondary excludingWindows:inkWindows];
             secondaryStream = [[SCStream alloc] initWithFilter:secondaryFilter configuration:secondaryConfig delegate:secondaryOutput];
             captureOK = NO;
             if ([secondaryStream addStreamOutput:secondaryOutput type:SCStreamOutputTypeScreen sampleHandlerQueue:samples error:&outputError]) {
@@ -2234,12 +2271,17 @@ void Host::Key(uint16_t vk, bool down, bool extended) {
         const bool repeat = held >= 0;
         if (!repeat) held = MacKey(vk, extended);
         if (held < 0) return;
+        if (held == kVK_CapsLock) {
+            if (!repeat) ToggleCapsLock();
+            return;
+        }
         auto event = CGEventCreateKeyboardEvent(source, held, true);
         if (event && repeat) CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, 1);
         Post(event);
     } else if (held >= 0) {
         const int key = held;
         held = -1;
+        if (key == kVK_CapsLock) return;
         Post(CGEventCreateKeyboardEvent(source, key, false));
     }
 }
@@ -2267,6 +2309,7 @@ void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
     const auto* data = packet.data();
     const auto* hdr = reinterpret_cast<const proto::AppPacketHeader*>(data);
     const auto type = static_cast<Type>(hdr->type);
+    if (osmium::LocalConsent::Blocks(packet[0])) { ReleaseInput(); return; }
     const auto position = videoControls.Observe(*hdr);
     const size_t len = packet.size();
     if (type == Type::AudioPing || type == Type::AudioControl || type == Type::ClientMicAudioFrame) {
@@ -2290,6 +2333,7 @@ void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
             videoFec.Observe(now, transport.GetRoute() == static_cast<int>(TransportRoute::LanIPv4),
                              pong.hdr.reserved, steps * proto::kPingLossStepPermille);
             lastPeerLossSteps.store(steps);
+            if (pong.hdr.reserved) transport.RecordRttMs(pong.hdr.reserved);
             lastPeerRttMs.store(pong.hdr.reserved);
             lastPeerFeedbackMs.store(now);
         }
@@ -2342,6 +2386,9 @@ void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
         reconfigure = visible != showCursor;
         showCursor = visible;
         lastSentCursorShape = 0xFFFF;
+    } else if (type == Type::AuxData && osmium::ink::Envelope(data + sizeof(*hdr), len - sizeof(*hdr))) {
+        if (!screenLocked.load())
+            [annotation receive:data + sizeof(*hdr) length:len - sizeof(*hdr) display:display];
     } else if (type == Type::AuxData && !viewOnly && len > sizeof(*hdr) && len <= sizeof(*hdr) + auxCapacity) {
         std::lock_guard lock(auxMutex);
         if (auxPackets.size() < maxQueuedAuxPackets) {

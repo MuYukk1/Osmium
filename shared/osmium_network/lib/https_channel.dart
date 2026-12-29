@@ -10,7 +10,14 @@ import 'package:crypto/crypto.dart';
 import 'native_http3.dart';
 import 'tls_socket.dart';
 
-final class HttpsChannel extends Stream<dynamic> {
+abstract interface class SignalingSocket implements Stream<dynamic> {
+  int get readyState;
+  String get protocol;
+  void add(dynamic data);
+  Future<void> close([int? code, String? reason]);
+}
+
+final class HttpsChannel extends Stream<dynamic> implements SignalingSocket {
   HttpsChannel._(this._uri, this._http, this._version) {
     _http.connectionTimeout = const Duration(seconds: 5);
     _http.autoUncompress = false;
@@ -26,6 +33,26 @@ final class HttpsChannel extends Stream<dynamic> {
   final _activity = Stopwatch()..start();
   NativeHttp3? _h3;
   WebSocket? _socket;
+  // Connection metadata only. Never export the channel key or remote address.
+  bool _polling = false;
+  int? _getFamily;
+  int? _firstPostFamily;
+  int? _firstPostStatus;
+
+  Map<String, Object> get signalingDiagnostics => {
+    'poll': _polling,
+    'getFamily': ?_getFamily,
+    'firstPostFamily': ?_firstPostFamily,
+    'firstPostStatus': ?_firstPostStatus,
+  };
+
+  static int? _family(HttpClientResponse response) {
+    final type = response.connectionInfo?.remoteAddress.type;
+    if (type == InternetAddressType.IPv4) return 4;
+    if (type == InternetAddressType.IPv6) return 6;
+    return null;
+  }
+
   String get protocol => _socket != null
       ? 'WSS'
       : _h3 == null
@@ -155,6 +182,8 @@ final class HttpsChannel extends Stream<dynamic> {
     );
     if (poll) request.headers.set('X-Osmium-Poll', '1');
     final response = await request.close();
+    _polling = poll;
+    _getFamily ??= _family(response);
     final key = response.headers.value('X-Osmium-Channel');
     final type = _version == null
         ? 'application/octet-stream'
@@ -400,6 +429,10 @@ final class HttpsChannel extends Stream<dynamic> {
     req.contentLength = data.length;
     req.add(data);
     final response = await req.close();
+    if (seq == 1) {
+      _firstPostStatus = response.statusCode;
+      _firstPostFamily = _family(response);
+    }
     if (response.statusCode != 204) {
       throw StateError('Rejected event (HTTP ${response.statusCode})');
     }

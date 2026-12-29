@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:osmium_network/crash_reports.dart';
 import 'package:osmium_network/lan_socket.dart';
 
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
@@ -44,6 +45,7 @@ final accountServiceProvider = Provider<AccountService>((ref) {
     ref.read(secureStorageProvider),
     savedSession: ref.read(savedAccountSessionProvider),
   );
+  CrashReports.bind(svc);
   ref.onDispose(svc.dispose);
   return svc;
 });
@@ -167,6 +169,7 @@ class AppController extends ChangeNotifier {
   Future<void> initialize() async {
     if (_initialized) return;
 
+    final instanceId = settingsRepo.loadSignalingInstanceId();
     final hardwareName = await platformBridge?.getDeviceBrandModel();
     _identity = await settingsRepo.loadOrCreateIdentity(
       defaultDeviceName: hardwareName,
@@ -188,6 +191,7 @@ class AppController extends ChangeNotifier {
     _sessionProfiles = await settingsRepo.loadSessionProfiles();
     _deviceWallpapers = Map.unmodifiable(await wallpaperStore.loadAll());
     _account = await accountService.initialize();
+    final signalingInstanceId = await instanceId;
 
     _sigStateSub = signaling.stateStream.listen((state) {
       _signalingState = state;
@@ -278,6 +282,7 @@ class AppController extends ChangeNotifier {
 
     signaling.start(
       serverUrl: _settings.signalingServerUrl,
+      instanceId: signalingInstanceId,
       deviceId: _identity.deviceId,
       deviceName: _identity.deviceName,
       deviceSecret: _identity.deviceSecret,
@@ -740,6 +745,24 @@ class AppController extends ChangeNotifier {
 
   String _formatQuickLaunchError(int code, String reason) {
     switch (reason.toUpperCase()) {
+      case 'STEAM_MISSING':
+        return OsmiumI18n.current.steamMissing;
+      case 'STEAM_GAME_MISSING':
+        return OsmiumI18n.current.steamGameMissing;
+      case 'STEAM_DISABLED':
+        return OsmiumI18n.current.steamDisabled;
+      case 'STEAM_UNSUPPORTED':
+        return OsmiumI18n.current.steamNotSupported;
+      case 'STEAM_DEVICE_OFFLINE':
+        return OsmiumI18n.current.steamOfflineHost;
+      case 'STEAM_BUSY':
+        return OsmiumI18n.current.steamBusy;
+      case 'STEAM_CLIENT_INVALID':
+        return OsmiumI18n.current.steamInvalidClient;
+      case 'STEAM_RESTART_REQUIRED':
+        return OsmiumI18n.current.steamRestart;
+      case 'STEAM_MODE_REQUIRED':
+        return OsmiumI18n.current.steamChoose;
       case 'DIRECTORY_NOT_FOUND':
       case 'PATH_NOT_FOUND':
         return OsmiumI18n.current.thatFolderDoesnTExistOnTheTargetPcCheckThePath;
@@ -910,6 +933,8 @@ class AppController extends ChangeNotifier {
         appId: app.id,
         exePath: app.exePath,
         appName: app.name,
+        steamMode: app.steamMode,
+        steamAction: app.steamAction,
       );
       if (!sent) {
         return (

@@ -222,6 +222,8 @@ public sealed class AuxTransferChannel : IDisposable
         set;
     }
 
+    internal Func<bool>? GetHostAllowsClipboard { get; set; }
+
     public Func<bool>? GetHostAllowsFileTransfer
     {
         get;
@@ -250,8 +252,8 @@ public sealed class AuxTransferChannel : IDisposable
     internal Action<byte[]>? WorkspaceControlReceived { get; set; }
     internal Func<uint, long, WorkspaceFileSink?>? OpenWorkspaceFile { get; set; }
     internal void EnablePortMappingHost(Func<string, int, CancellationToken, Task<bool>> approve,
-        Func<bool, CancellationToken, Task<bool>>? approveShell) =>
-        _portMappingHost = new PortMappingHost(this, approve, approveShell);
+        Func<bool, CancellationToken, Task<bool>>? approveShell, TerminalAccess? access = null) =>
+        _portMappingHost = new PortMappingHost(this, approve, approveShell, access);
 
     public AuxTransferChannel(
         bool isController,
@@ -455,11 +457,29 @@ public sealed class AuxTransferChannel : IDisposable
         });
     }
 
-    public void CancelAllFileTransfers()
+    public void RefreshClipboardPolicy(bool allowed)
     {
+        if (_disposed) return;
+        if (!allowed) CancelClipboardTransfers(includeContent: true);
+        _fileClipboard?.RefreshPolicy();
+        _contentClipboard?.Check();
+        if (_isController) return;
+
+        uint seq;
+        lock (_configLock) seq = _lastRecvConfigSeq;
+        if (seq != 0) TransmitFeatureConfigAckPacket(seq, GetHostAllowsFileTransfer?.Invoke() == true);
+    }
+
+    public void CancelAllFileTransfers() => CancelClipboardTransfers(includeContent: false);
+
+    private void CancelClipboardTransfers(bool includeContent)
+    {
+        bool ShouldCancel(AuxTransferType type) =>
+            type == AuxTransferType.FileBatch || (includeContent && RequiresClipboardDelivery(type));
+
         foreach (var kv in _outgoing)
         {
-            if (kv.Value.TransferType == AuxTransferType.FileBatch)
+            if (ShouldCancel(kv.Value.TransferType))
             {
                 CancelOutgoing(kv.Key, AuxTransferRejectReason.Cancelled, notifyPeer: true);
             }
@@ -467,7 +487,7 @@ public sealed class AuxTransferChannel : IDisposable
 
         foreach (var kv in _incoming)
         {
-            if (kv.Value.TransferType == AuxTransferType.FileBatch)
+            if (ShouldCancel(kv.Value.TransferType))
             {
                 CancelIncoming(kv.Key, AuxTransferRejectReason.Cancelled, notifyPeer: true);
             }
@@ -1764,9 +1784,12 @@ public sealed class AuxTransferChannel : IDisposable
         packet[offset] = ClipboardCapabilities;
         packet[offset + 1] = (byte)(_contentClipboard?.AutoLimitMb ?? 5);
         if (source != Guid.Empty)
+        {
+            int permission = _isController ? 0 :
+                GetHostAllowsClipboard?.Invoke() == true ? HostClipboardAllowedFlag : HostClipboardDeniedFlag;
             packet[offset + 2] = (byte)((_fileClipboard != null ? ClipboardPasteAckFeature : 0) |
-                (_contentClipboard != null ? WholeClipboardCapability : 0) |
-                (!_isController && _contentClipboard != null ? HostClipboardAllowedFlag : 0));
+                (_contentClipboard != null ? WholeClipboardCapability : 0) | permission);
+        }
         return packet;
     }
 

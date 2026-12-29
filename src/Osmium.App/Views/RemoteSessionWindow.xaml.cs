@@ -335,8 +335,8 @@ public sealed partial class RemoteSessionWindow : Window
         ClearConnectionProgress();
         InitializeNetworkOsd();
         WeakNetworkText.Text = LocalizationService.GetString("Session_WeakNetworkNotice");
-        string dismissLabel = LocalizationService.GetString("Dialog_Close");
-        ToolTipService.SetToolTip(DismissWeakNetworkButton, dismissLabel);
+        string dismissLabel = LocalizationService.GetString("Session_DismissNetworkWarning");
+        DismissWeakNetworkButton.Content = dismissLabel;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(DismissWeakNetworkButton, dismissLabel);
 
         var s = App.Engine.SettingsService.Settings;
@@ -450,6 +450,8 @@ public sealed partial class RemoteSessionWindow : Window
             bool minimized = IsWindowMinimizedOrHidden() ||
                              (_appWindow.Presenter is OverlappedPresenter op &&
                               op.State == OverlappedPresenterState.Minimized);
+            WaitingProgressRing.IsActive = !minimized && !_firstVideoFrameSeen && !_remoteSessionEnded &&
+                WaitingProgressRing.Visibility == Visibility.Visible;
             if (minimized)
             {
                 _isWindowFocused = false;
@@ -659,6 +661,7 @@ public sealed partial class RemoteSessionWindow : Window
             FileTransferMenuItem.Text = LocalizationService.GetString("Session_FileTransferHeader");
             UpdateTransferStatusHintUi();
 
+            InkMenuItem.Text = InkText("Mode");
             MenuSubTools.Text = LocalizationService.GetString("Session_MenuTools");
             SyncPrivacyScreenMenu();
             HostLockedPill.Text = LocalizationService.GetString("Session_ScreenLocked");
@@ -783,9 +786,11 @@ public sealed partial class RemoteSessionWindow : Window
 
         IntPtr panelUnk = ((IWinRTObject)VideoSwapChainPanel).NativeObject.ThisPtr;
 
+        var feedbackLog = _launchArgs.FeedbackLog;
         _startedDel = (w, h, codec, dec) =>
         {
             if (_isClosed || _remoteSessionEnded) return;
+            feedbackLog?.Connected();
             App.Engine.Logging.Info($"Embedded stream active: {w}x{h} {codec} via {dec}");
             DispatcherQueue.TryEnqueue(() => CompleteFirstVideoFrame(w, h));
         };
@@ -793,6 +798,7 @@ public sealed partial class RemoteSessionWindow : Window
         _statsDel = (in OsmiumClientStats stats) =>
         {
             if (_isClosed || _remoteSessionEnded) return;
+            feedbackLog?.Sample(in stats);
             OsmiumClientStats copy = stats;
             long sampleTime = Stopwatch.GetTimestamp();
             long sampleTick = Environment.TickCount64;
@@ -1169,10 +1175,8 @@ public sealed partial class RemoteSessionWindow : Window
             VirtualSpeakerMenuItem.IsChecked = _virtualSpeakerEnabled;
             UpdateMicMenuItem();
             RefreshLocalMicList();
-            SharedClipboardMenuItem.IsChecked = _sharedClipboardEnabled;
-            ClipboardStatus.SetSyncEnabled(_sharedClipboardEnabled && !_lanClipboardDenied, _auxChannel?.HostAllowsClipboard);
-            FileTransferMenuItem.IsChecked = _fileTransferEnabled;
-            if (!_fileTransferEnabled)
+            RefreshSessionClipboardControls();
+            if (!ShareClipboardFiles)
             {
                 Volatile.Read(ref _auxChannel)?.CancelAllFileTransfers();
                 _latestTransferStatusText = string.Empty;

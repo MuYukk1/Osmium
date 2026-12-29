@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -57,6 +58,61 @@ VSOut main(uint vid : SV_VertexID) {
 }
 )";
 
+        constexpr char kTextChromaSource[] = R"(
+float3 SampleYuv(float2 uv);
+
+float3 ToYuv709(float3 rgb) {
+    float luma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+    return float3(luma, (rgb.br - luma) * float2(0.538909, 0.635001));
+}
+
+float3 Chroma709(float2 cbcr) {
+    return float3(1.5748 * cbcr.y, dot(cbcr, float2(-0.187324, -0.468124)), 1.8556 * cbcr.x);
+}
+
+float3 SuppressTextFringing(float3 rgb, float2 uv, float2 texel) {
+    float3 center = ToYuv709(rgb);
+    float chroma = length(center.yz);
+    [branch] if (chroma < 0.004 || chroma > 0.38) return rgb;
+
+    static const float2 taps[8] = {
+        float2(-1, 0), float2(1, 0), float2(-2.5, 0), float2(2.5, 0),
+        float2(-5, -2), float2(-5, 2), float2(5, -2), float2(5, 2)
+    };
+    float4 sum = float4(center, chroma);
+    float low = center.x;
+    float high = center.x;
+    float whiteSupport = center.x - 1.85 * chroma;
+    float blackSupport = 1.0 - center.x - 1.85 * chroma;
+    [unroll] for (int i = 0; i < 8; ++i) {
+        float3 p = SampleYuv(uv + texel * taps[i]);
+        float c = length(p.yz);
+        sum += float4(p, c);
+        low = min(low, p.x);
+        high = max(high, p.x);
+        whiteSupport = max(whiteSupport, p.x - 1.85 * c);
+        blackSupport = max(blackSupport, 1.0 - p.x - 1.85 * c);
+        [branch] if (i == 1 && high - low < 0.03) return rgb;
+    }
+    float rangeY = high - low;
+    float contrast = smoothstep(0.15, 0.45, rangeY);
+    float neutral = smoothstep(0.74, 0.92, max(whiteSupport, blackSupport));
+    sum *= 1.0 / 9.0;
+    float bias = length(sum.yz);
+    bool darkOnLight = whiteSupport >= blackSupport;
+    float ink = max(darkOnLight ? 1.0 - sum.x : sum.x, 0.04);
+    float coherence = bias / max(sum.w, 0.001);
+    float cancellation = 1.0 - smoothstep(0.76, 0.96, coherence);
+    float coloredInk = smoothstep(0.16, 0.30, bias / ink);
+    float weight = contrast * neutral * cancellation * (1.0 - coloredInk)
+        * (1.0 - smoothstep(0.06, 0.11, bias)) * (1.0 - smoothstep(0.26, 0.38, chroma));
+    float coverage = darkOnLight ? 1.0 - center.x : center.x;
+    float tint = 1.0 - smoothstep(0.48, 0.61, rangeY);
+    float2 inkChroma = sum.yz * min(4.0, coverage / ink) * tint;
+    return lerp(rgb, saturate(center.xxx + Chroma709(inkChroma)), weight);
+}
+)";
+
         const char* kQuadPsSource = R"(
 cbuffer CbQuad : register(b0) {
     uint quadMode;
@@ -67,6 +123,10 @@ cbuffer CbQuad : register(b0) {
 };
 Texture2D tex0 : register(t0);
 SamplerState samp0 : register(s0);
+
+float3 SampleYuv(float2 uv) {
+    return ToYuv709(tex0.SampleLevel(samp0, uv, 0).rgb);
+}
 
 float3 SrgbToLinear(float3 s) {
     s = saturate(s);
@@ -123,6 +183,9 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         if (quadMode == 1) return float4(lin709 / 80.0, 1.0);
         return float4(LinearToSrgb(RollOffHighlights(lin709 / 203.0)), 1.0);
     }
+    uint width, height;
+    tex0.GetDimensions(width, height);
+    raw = SuppressTextFringing(raw, uv, 1.0 / float2(width, height));
     if (quadMode == 3) {
         return float4(SrgbToLinear(raw) * (max(sdrRefNits, 80.0) / 80.0), 1.0);
     }
@@ -152,6 +215,14 @@ cbuffer CbYuv : register(b0) {
 Texture2DArray texY : register(t0);
 Texture2DArray texUV : register(t1);
 SamplerState samp0 : register(s0);
+
+float3 SampleYuv(float2 uv) {
+    float2 pos = clamp(uv, uvMinY, uvMaxY);
+    float2 chroma = clamp(uv + float2(chromaOffsetX, 0), uvMinC, uvMaxC);
+    float y = texY.SampleLevel(samp0, float3(pos, 0), 0).r;
+    float2 cbcr = texUV.SampleLevel(samp0, float3(chroma, 0), 0).rg;
+    return float3((y - yOffset) * yScale, (cbcr - uvOffset) * uvScale);
+}
 
 float3 SrgbToLinear(float3 s) {
     s = saturate(s);
@@ -199,23 +270,14 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
     if (quarterTurns == 2) uv = 1 - uv;
     if (quarterTurns == 3) uv = float2(1 - uv.y, uv.x);
     float2 uvScaled = uv * uvScaleFrac;
-    float yRaw = texY.Sample(samp0, float3(clamp(uvScaled, uvMinY, uvMaxY), 0.0)).r;
-    float2 uvChroma = float2(uvScaled.x + chromaOffsetX, uvScaled.y);
-    float2 cbcrRaw = texUV.Sample(samp0, float3(clamp(uvChroma, uvMinC, uvMaxC), 0.0)).rg;
-
-    float y = (yRaw - yOffset) * yScale;
-    float cb = (cbcrRaw.x - uvOffset) * uvScale;
-    float cr = (cbcrRaw.y - uvOffset) * uvScale;
-
+    float3 yuv = SampleYuv(uvScaled);
     float3 raw;
     if (colorSpace == 1) {
-        raw.r = y + 1.474600 * cr;
-        raw.g = y - 0.164553 * cb - 0.571353 * cr;
-        raw.b = y + 1.881400 * cb;
+        raw.r = yuv.x + 1.474600 * yuv.z;
+        raw.g = yuv.x - 0.164553 * yuv.y - 0.571353 * yuv.z;
+        raw.b = yuv.x + 1.881400 * yuv.y;
     } else {
-        raw.r = y + 1.574800 * cr;
-        raw.g = y - 0.187324 * cb - 0.468124 * cr;
-        raw.b = y + 1.855600 * cb;
+        raw = yuv.xxx + Chroma709(yuv.yz);
     }
     raw = saturate(raw);
 
@@ -228,6 +290,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         if (quadMode == 1) return float4(lin709 / 80.0, 1.0);
         return float4(LinearToSrgb(RollOffHighlights(lin709 / 203.0)), 1.0);
     }
+    raw = SuppressTextFringing(raw, uvScaled, 2.0 * uvMinY);
     if (quadMode == 3) {
         return float4(SrgbToLinear(raw) * (max(sdrRefNits, 80.0) / 80.0), 1.0);
     }
@@ -265,20 +328,24 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         };
         static_assert((sizeof(CbYuvData) % 16) == 0, "CbYuvData must be 16-byte aligned");
 
+        std::vector<uint8_t> CompileVideoPixelShader(const char* body)
+        {
+            const auto source = std::string(kTextChromaSource) + body;
+            ComPtr<ID3DBlob> blob, err;
+            const HRESULT hr = D3DCompile(source.data(), source.size(), nullptr, nullptr, nullptr,
+                                          "main", "ps_5_0", 0, 0, &blob, &err);
+            if (FAILED(hr) || !blob)
+            {
+                OSM_LOG_ERROR("Video pixel shader compilation failed (hr=0x%08X)", static_cast<uint32_t>(hr));
+                return {};
+            }
+            const auto* bytes = static_cast<const uint8_t*>(blob->GetBufferPointer());
+            return {bytes, bytes + blob->GetBufferSize()};
+        }
+
         const std::vector<uint8_t>& GetYuvPsBytecode()
         {
-            static std::vector<uint8_t> bytecode;
-            static std::once_flag once;
-            std::call_once(once, []()
-            {
-                ComPtr<ID3DBlob> blob, err;
-                if (SUCCEEDED(D3DCompile(kYuvPsSource, strlen(kYuvPsSource), nullptr, nullptr, nullptr,
-                    "main", "ps_5_0", 0, 0, &blob, &err)) && blob)
-                {
-                    const auto* p = static_cast<const uint8_t*>(blob->GetBufferPointer());
-                    bytecode.assign(p, p + blob->GetBufferSize());
-                }
-            });
+            static const auto bytecode = CompileVideoPixelShader(kYuvPsSource);
             return bytecode;
         }
 
@@ -301,18 +368,7 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
 
         const std::vector<uint8_t>& GetQuadPsBytecode()
         {
-            static std::vector<uint8_t> bytecode;
-            static std::once_flag once;
-            std::call_once(once, []()
-            {
-                ComPtr<ID3DBlob> blob, err;
-                if (SUCCEEDED(D3DCompile(kQuadPsSource, strlen(kQuadPsSource), nullptr, nullptr, nullptr,
-                    "main", "ps_5_0", 0, 0, &blob, &err)) && blob)
-                {
-                    const auto* p = static_cast<const uint8_t*>(blob->GetBufferPointer());
-                    bytecode.assign(p, p + blob->GetBufferSize());
-                }
-            });
+            static const auto bytecode = CompileVideoPixelShader(kQuadPsSource);
             return bytecode;
         }
 
@@ -379,6 +435,11 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         ClearHwViewCaches();
         if (m_CodecCtx) avcodec_free_context(&m_CodecCtx);
         if (m_HwDeviceCtx) av_buffer_unref(&m_HwDeviceCtx);
+        if (m_HwDecodeContext && m_HwDecodeContext.Get() != m_Context.Get())
+        {
+            m_HwDecodeContext->ClearState();
+            m_HwDecodeContext->Flush();
+        }
         m_HwDecodeContext.Reset();
         m_HwDecodeDevice.Reset();
         m_DecodeOnSeparateGpu = false;
@@ -459,6 +520,11 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         m_HasPresented = false;
         m_NonblockingPresent = true;
         m_Factory.Reset();
+        if (m_Context)
+        {
+            m_Context->ClearState();
+            m_Context->Flush();
+        }
         m_Context.Reset();
         m_Device.Reset();
     }
@@ -601,6 +667,11 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_TARGET {
         m_HasPresented = false;
         m_NonblockingPresent = true;
         m_Factory.Reset();
+        if (m_Context)
+        {
+            m_Context->ClearState();
+            m_Context->Flush();
+        }
         m_Context.Reset();
         m_Device.Reset();
         m_SwapChainIsHdr = false;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:osmium_network/https_channel.dart';
+import 'package:osmium_network/mainland_p2p_monitor.dart' show P2pRelayAdmission;
 import 'package:osmium_network/socket_timeout.dart' show openVerifiedRelaySocket;
 
 import '../signaling/signaling_client.dart';
@@ -15,6 +16,7 @@ typedef OpenRelayRoute = Future<bool> Function(
   bool Function() cancelled,
   void Function(String reason) connectionLost,
   CommitRelay? commit,
+  bool Function()? beforeProof,
 );
 
 /// Follows allocations while keeping the existing native transport and keys.
@@ -26,6 +28,7 @@ class CommunityRelayConnection {
   final OpenRelayRoute open;
   final void Function(bool defer) closeSocket;
   final _initial = Completer<bool>();
+  P2pRelayAdmission? _admission;
   final _seen = <String>{};
   StreamSubscription<RelayFallbackEvent>? _subscription;
   StreamSubscription<RelayQueueStatus>? _queueSubscription;
@@ -38,7 +41,8 @@ class CommunityRelayConnection {
   Object? _activeRoute, _pendingRoute;
   bool _closed = false;
 
-  Future<bool> start(RelayFallbackEvent first, {RelayWaitSink? progress}) {
+  Future<bool> start(RelayFallbackEvent first, {RelayWaitSink? progress, bool Function()? canOpen}) {
+    if (canOpen != null) _admission = P2pRelayAdmission(canOpen, close);
     var deadlineMs = 0;
     void armDeadline(Duration limit) {
       deadlineMs = relayNowMs + limit.inMilliseconds;
@@ -114,7 +118,7 @@ class CommunityRelayConnection {
       if (!_wasConnected) close();
       return false;
     }
-    if (route.routeId.isEmpty || !_seen.add(route.routeId)) return false;
+    if (route.routeId.isEmpty || !_seen.add(route.routeId) || _admission?.watch() == false) return false;
     final attempt = Object();
     void activate() {
       _activeRoute = attempt;
@@ -138,7 +142,7 @@ class CommunityRelayConnection {
     }
     var lost = false;
     void failed(String reason) {
-      if (cancelled() || lost) return;
+      if (cancelled() || lost || _admission?.watch() == false) return;
       lost = true;
       signaling.sendRelayRouteStatus(route, 'failed', reason: reason);
       if (_pendingRoute == attempt) {
@@ -160,7 +164,7 @@ class CommunityRelayConnection {
           endpoint.path == (audio ? '/relay-audio' : '/relay')) {
         try {
           ready = await open(
-            route, cancelled, failed, route.replacement ? commit : null,
+            route, cancelled, failed, route.replacement ? commit : null, _admission?.beginVerification,
           );
         } catch (_) {}
       }
@@ -169,6 +173,8 @@ class CommunityRelayConnection {
         failed('unknown');
         return;
       }
+      _admission?.stop();
+      _admission = null;
       _wasConnected = true;
       if (route.replacement) signaling.activatePreparedRelay(route);
       signaling.sendRelayRouteStatus(route, 'ready');
@@ -181,6 +187,7 @@ class CommunityRelayConnection {
   void close() {
     if (_closed) return;
     _closed = true;
+    _admission?.stop();
     _deadline?.cancel();
     _stopRecovery();
     unawaited(_subscription?.cancel());
@@ -249,6 +256,7 @@ Future<({Stream<dynamic> stream, bool? flowControl})?> openRelayInbound(
   HttpsChannel socket,
   RelayFallbackEvent? route, {
   Future<bool> Function()? commit,
+  bool Function()? beforeProof,
 }) async {
   if (route == null || route.routeId.isEmpty) return null;
   final messages = StreamIterator<dynamic>(socket);
@@ -266,8 +274,11 @@ Future<({Stream<dynamic> stream, bool? flowControl})?> openRelayInbound(
     if (message['type'] != 'relay_auth_challenge' ||
         message['routeId'] != route.routeId ||
         proof is! String ||
-        !RegExp(r'^[0-9a-f]{64}$').hasMatch(proof) ||
-        !await signaling.verifyRelayProof(route, proof)) {
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(proof)) {
+      throw const FormatException('Relay proof rejected');
+    }
+    if (beforeProof?.call() == false) return null;
+    if (!await signaling.verifyRelayProof(route, proof)) {
       throw const FormatException('Relay proof rejected');
     }
     bool? flowControl;

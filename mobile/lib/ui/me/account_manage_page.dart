@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:osmium_network/apple_authorization.dart';
+import 'package:osmium_network/hardware_keys.dart';
+import 'package:osmium_mobile/services/account/account_service.dart';
+import 'package:osmium_mobile/ui/auth/factor_dialogs.dart';
+import 'package:osmium_mobile/ui/auth/phone_approvals.dart';
 import 'package:flutter/material.dart';
 import 'package:osmium_message_center/osmium_message_center.dart';
 import 'package:flutter/services.dart';
@@ -154,6 +159,9 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
 
   String _oauthProviderLabel(String provider) => switch (provider) {
     'google' => 'Google',
+    'github' => 'GitHub',
+    'microsoft' => 'Microsoft',
+    'apple' => 'Apple',
     'qq' => 'QQ',
     'wechat' => context.l10n.wechat,
     _ => provider,
@@ -228,7 +236,8 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
 
     final res = await ref.read(appControllerProvider).startOAuthBind(provider);
     if (!mounted) return;
-    if (!res.ok || res.data == null || res.data!.authorizeUrl.isEmpty) {
+    if (!res.ok || res.data == null ||
+        (!res.data!.usesNativeApple && res.data!.authorizeUrl.isEmpty)) {
       setState(() {
         _oauthBindBusy = false;
         _accountError = res.message.isNotEmpty
@@ -241,6 +250,27 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     final session = res.data!;
     _stopOAuthBindPolling(cancelRemote: false);
     _oauthBindSession = session;
+
+    if (session.usesNativeApple) {
+      final service = ref.read(accountServiceProvider);
+      final outcome = await service.authorizeNativeApple(
+        session,
+        stillActive: () => mounted && _oauthBindSession == session,
+      );
+      if (!mounted || _oauthBindSession != session) return;
+      if (outcome == AppleAuthorizationResult.submitted) {
+        await _pollOAuthBindOnce();
+        if (!mounted || _oauthBindSession != session) return;
+      }
+      _stopOAuthBindPolling(cancelRemote: true);
+      setState(() {
+        _oauthBindBusy = false;
+        if (outcome != AppleAuthorizationResult.cancelled) {
+          _accountError = context.l10n.authorizationWasnTCompletedPleaseTryAgain;
+        }
+      });
+      return;
+    }
 
     final bridge = ref.read(platformBridgeProvider);
     final opened = await bridge.openExternalUrl(session.authorizeUrl);
@@ -758,6 +788,36 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     return '${dt.year}-${pad2(dt.month)}-${pad2(dt.day)}';
   }
 
+  bool _factorBusy = false;
+
+  Future<void> _manageSecurity({required bool phone}) async {
+    if (_factorBusy) return;
+    final service = ref.read(accountServiceProvider);
+    if (!service.supportsDeviceKeys || !service.isLoggedIn || service.session?.locked != false) return;
+    final identity = ref.read(appControllerProvider).identity;
+    final owner = service.session?.userId;
+    final l = context.l10n;
+    setState(() => _factorBusy = true);
+    try {
+      if (phone) {
+        await manageApprovalPhone(context, service, identity, ref.read(phoneApprovalsProvider));
+      } else {
+        await addHardwareKey(context, service, identity.deviceName);
+      }
+    } on HardwareKeyCancelled {
+      return;
+    } catch (error) {
+      if (!mounted || owner != service.session?.userId) return;
+      await showMiuixAlertDialog(
+        context: context,
+        title: phone ? l.factorPhoneTitle : l.hardwareKeyTitle,
+        message: error is FormatException ? error.message : phone ? l.factorFailed : l.hardwareKeyFailed,
+      );
+    } finally {
+      if (mounted) setState(() => _factorBusy = false);
+    }
+  }
+
   void _openLoginKeysDialog() {
     final app = ref.read(appControllerProvider);
     final acct = app.account;
@@ -801,6 +861,39 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
       }
     } finally {
       if (mounted) setState(() => _loginKeysLoading = false);
+    }
+  }
+
+  Future<void> _renameHardwareKey(LoginKeyItemDto item) async {
+    final service = ref.read(accountServiceProvider);
+    final owner = service.feedbackUserId;
+    if (owner == null || _deletingKeyIds.contains(item.id)) return;
+    final label = await showMiuixInputDialog(
+      context: context,
+      title: context.l10n.rename,
+      initialValue: item.name,
+      hintText: context.l10n.hardwareKeyLabel,
+      validator: (value) => value.trim().isEmpty || value.trim().length > 40
+          ? context.l10n.hardwareKeyNameLimit
+          : null,
+    );
+    if (!mounted || label == null || label.trim() == item.name ||
+        owner != service.feedbackUserId) {
+      return;
+    }
+    setState(() {
+      _deletingKeyIds.add(item.id);
+      _loginKeysError = null;
+    });
+    try {
+      await service.renameHardwareKey(item.id, label);
+      if (mounted && service.feedbackUserId == owner) await _reloadLoginKeys();
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _loginKeysError = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _loginKeysError = context.l10n.factorFailed);
+    } finally {
+      if (mounted) setState(() => _deletingKeyIds.remove(item.id));
     }
   }
 
@@ -1187,6 +1280,11 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     final canManageEmail = !acct.hasEmail || profileComplete;
     final canSetPassword = acct.hasEmail && !acct.hasPassword;
     final oauthBindings = app.oauthBindings;
+    final visibleProviders = oauthBindings == null
+        ? const <String>[]
+        : const ['google', 'github', 'microsoft', 'apple', 'qq', 'wechat']
+            .where(oauthBindings.isVisible)
+            .toList(growable: false);
 
     final page = AppBackgroundScaffold(
       backgroundColor: OsmiumColors.pageBg(isDark),
@@ -1381,6 +1479,22 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
                                 enabled: !acct.locked,
                                 onTap: _openLoginKeysDialog,
                               ),
+                              if (app.accountService.supportsDeviceKeys) ...[
+                                const MobileDivider(indent: 52),
+                                MobileListTile(
+                                  icon: Icons.fingerprint_rounded,
+                                  title: context.l10n.hardwareKeyCreate,
+                                  enabled: !acct.locked && !_factorBusy,
+                                  onTap: () => _manageSecurity(phone: false),
+                                ),
+                                const MobileDivider(indent: 52),
+                                MobileListTile(
+                                  icon: Icons.phonelink_lock_rounded,
+                                  title: context.l10n.factorPhoneTitle,
+                                  enabled: !acct.locked && !_factorBusy,
+                                  onTap: () => _manageSecurity(phone: true),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -1407,25 +1521,18 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
                           MobileCard(
                             child: Column(
                               children: [
-                                for (final provider in const [
-                                  'google',
-                                  'qq',
-                                  'wechat',
-                                ])
-                                  if (oauthBindings.isVisible(provider)) ...[
-                                    if (provider != 'google' &&
-                                        oauthBindings.isVisible('google'))
-                                      const MobileDivider(indent: 52),
-                                    _buildOAuthTile(
-                                      provider: provider,
-                                      isBound: oauthBindings.isBound(provider),
-                                      isAvailable: oauthBindings.isAvailable(
-                                        provider,
-                                      ),
-                                      profileComplete: profileComplete,
-                                      acct: acct,
+                                for (final (index, provider) in visibleProviders.indexed) ...[
+                                  if (index > 0) const MobileDivider(indent: 52),
+                                  _buildOAuthTile(
+                                    provider: provider,
+                                    isBound: oauthBindings.isBound(provider),
+                                    isAvailable: oauthBindings.isAvailable(
+                                      provider,
                                     ),
-                                  ],
+                                    profileComplete: profileComplete,
+                                    acct: acct,
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -1489,12 +1596,18 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
         (isBound || isAvailable);
     final Widget brandIcon = switch (provider) {
       'google' => const GoogleBrandIcon(size: 20),
+      'github' => const GitHubBrandIcon(),
+      'microsoft' => const MicrosoftBrandIcon(),
+      'apple' => Icon(Icons.apple, size: 24, color: Theme.of(context).colorScheme.onSurface),
       'qq' => const QqBrandIcon(size: 20),
       'wechat' => const WechatBrandIcon(size: 20),
       _ => const Icon(Icons.link_rounded, size: 20),
     };
     final title = switch (provider) {
       'google' => context.l10n.googleAccount,
+      'github' => context.l10n.githubAccount,
+      'microsoft' => context.l10n.microsoftAccount,
+      'apple' => context.l10n.appleAccount,
       'qq' => context.l10n.qqAccount,
       'wechat' => context.l10n.wechatAccount,
       _ => provider,
@@ -2135,6 +2248,17 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
             ),
           ),
           const SizedBox(width: 8),
+          if (item.keyPrefix == 'Passkey' &&
+              ref.read(accountServiceProvider).supportsDeviceKeys && !deleting)
+            Tooltip(
+              message: context.l10n.rename,
+              child: MiuixIconButton(
+                minWidth: 38,
+                minHeight: 38,
+                onPressed: () => _renameHardwareKey(item),
+                child: Icon(Icons.edit_outlined, size: 19, color: colors.primary),
+              ),
+            ),
           MiuixTextButton(
             deleting ? '…' : context.l10n.remove,
             enabled: !deleting,

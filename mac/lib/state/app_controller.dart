@@ -5,6 +5,7 @@ import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:osmium_network/crash_reports.dart';
 
 import '../core/strings.dart';
 import '../core/constants/osmium_constants.dart';
@@ -62,6 +63,7 @@ final accountServiceProvider = Provider<AccountService>((ref) {
     ref.read(secureStorageProvider),
     savedSession: ref.read(savedAccountSessionProvider),
   );
+  CrashReports.bind(svc);
   ref.onDispose(svc.dispose);
   return svc;
 });
@@ -199,6 +201,7 @@ class AppController extends ChangeNotifier {
     engine,
     platformBridge,
     () => _settings,
+    feedbackJournal: () => accountService.openFeedbackJournal(host: true),
     persistCode: (code) async {
       await secureStorage.saveTemporaryCode(code);
       if (!unattendedMode.isLoginWindow) {
@@ -734,7 +737,10 @@ class AppController extends ChangeNotifier {
       final prevUserId = _account?.userId;
       final prevLtoken = _account?.ltoken;
       _account = session;
-      if (prevUserId != session?.userId) _resetAccountLists();
+      if (prevUserId != session?.userId) {
+        host.terminals.clear();
+        _resetAccountLists();
+      }
       if (session != null && session.assignedDeviceId != null) {
         final normAssigned = DeviceIdentity.normalizeDeviceId(
           session.assignedDeviceId!,
@@ -1140,7 +1146,21 @@ class AppController extends ChangeNotifier {
         OsmiumSettings.fromJson({..._settings.toJson(), ...changed}),
       );
 
-  Future<void> updateSettings(OsmiumSettings next) async {
+  Future<void> setSessionClipboardAllowed(bool allowed) async {
+    if (_settings.allowSessionClipboard == allowed || (allowed && host.controllerRequest != null)) return;
+    await _applyUserSettings(_settings.copyWith(allowSessionClipboard: allowed));
+  }
+
+  Future<void> updateSettings(OsmiumSettings next) {
+    final locked = host.controllerRequest != null;
+    return _applyUserSettings(next.copyWith(
+      allowSessionClipboard: _settings.allowSessionClipboard,
+      hostAllowClipboard: locked ? _settings.hostAllowClipboard : next.hostAllowClipboard,
+      hostAllowFileTransfer: locked ? _settings.hostAllowFileTransfer : next.hostAllowFileTransfer,
+    ));
+  }
+
+  Future<void> _applyUserSettings(OsmiumSettings next) async {
     if (next.allowCaptureSettingsWhileControlled != _settings.allowCaptureSettingsWhileControlled &&
         (host.streaming || host.controllerName != null)) {
       next = next.copyWith(
@@ -1182,8 +1202,13 @@ class AppController extends ChangeNotifier {
             effective.standaloneFileTransferEnabled ||
         _settings.standaloneFileTransferExplicit !=
             effective.standaloneFileTransferExplicit;
+    final clipboardPolicyChanged =
+        _settings.allowHostClipboard != effective.allowHostClipboard ||
+        _settings.allowHostClipboardFiles != effective.allowHostClipboardFiles;
     _settings = effective;
+    if (clipboardPolicyChanged) host.refreshClipboardPolicy();
     if (hostInputChanged && !effective.hostAllowInputControl) {
+      host.terminals.clear();
       host.revokeInput();
     }
     if (standaloneRootChanged) {
@@ -1376,6 +1401,24 @@ class AppController extends ChangeNotifier {
 
   String _formatQuickLaunchError(int code, String reason) {
     switch (reason.toUpperCase()) {
+      case 'STEAM_MISSING':
+        return appStrings.steamMissing;
+      case 'STEAM_GAME_MISSING':
+        return appStrings.steamGameMissing;
+      case 'STEAM_DISABLED':
+        return appStrings.steamDisabled;
+      case 'STEAM_UNSUPPORTED':
+        return appStrings.steamNotSupported;
+      case 'STEAM_DEVICE_OFFLINE':
+        return appStrings.steamOfflineHost;
+      case 'STEAM_BUSY':
+        return appStrings.steamBusy;
+      case 'STEAM_CLIENT_INVALID':
+        return appStrings.steamInvalidClient;
+      case 'STEAM_RESTART_REQUIRED':
+        return appStrings.steamRestart;
+      case 'STEAM_MODE_REQUIRED':
+        return appStrings.steamChoose;
       case 'DIRECTORY_NOT_FOUND':
       case 'PATH_NOT_FOUND':
         return appStrings.remoteDirectoryMissing;
@@ -1565,6 +1608,8 @@ class AppController extends ChangeNotifier {
         appId: app.id,
         exePath: app.exePath,
         appName: app.name,
+        steamMode: app.steamMode,
+        steamAction: app.steamAction,
       );
       if (!sent) {
         return (

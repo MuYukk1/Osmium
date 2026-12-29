@@ -30,6 +30,9 @@
                                      PointerMoved="VideoInputSurface_PointerMoved"
                                      PointerWheelChanged="VideoInputSurface_PointerWheelChanged" />
 
+            <Canvas x:Name="InkLayer" Background="Transparent" Visibility="Collapsed" ManipulationMode="None"
+                    PointerPressed="InkLayer_Pressed" PointerMoved="InkLayer_Moved" PointerReleased="InkLayer_Released"
+                    PointerCanceled="InkLayer_Cancelled" PointerCaptureLost="InkLayer_Cancelled"/>
             <Border x:Name="WaitingVideoOverlay"
                     Background="#CC0B0D12"
                     IsHitTestVisible="False">
@@ -98,13 +101,10 @@
                                TextAlignment="Center"
                                TextWrapping="Wrap" />
                     <Button x:Name="DismissWeakNetworkButton" Grid.Column="1"
-                            Margin="0,2,2,2" Width="32" Height="32" Padding="0"
-                            Background="Transparent" BorderThickness="0"
+                            Margin="0,2,2,2" MinHeight="32" Padding="8,4"
+                            RequestedTheme="Dark" Foreground="#FFFFD890" FontSize="12"
                             AllowFocusOnInteraction="False" IsTabStop="False"
-                            Click="DismissWeakNetwork_Click">
-                        <FontIcon FontFamily="{StaticResource FluentIconsFont}"
-                                  Glyph="&#xE711;" Foreground="#FFFFD890" FontSize="12" />
-                    </Button>
+                            Click="DismissWeakNetwork_Click" />
                 </Grid>
             </StackPanel>
 
@@ -241,6 +241,14 @@
                 </Grid>
             </controls:CursorLockGrid>
 
+            <Border x:Name="InkDock" HorizontalAlignment="Center" VerticalAlignment="Top"
+                    CornerRadius="23" Background="#F51A2130" BorderThickness="1" BorderBrush="#30FFFFFF"
+                    Visibility="Collapsed" Padding="5" Margin="12">
+                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled" ZoomMode="Disabled">
+                    <StackPanel x:Name="InkActions" Orientation="Horizontal" Spacing="3"/>
+                </ScrollViewer>
+            </Border>
             <Button x:Name="FullscreenBarRevealButton"
                     Width="34" Height="26" Padding="0"
                     HorizontalAlignment="Right" VerticalAlignment="Top"
@@ -550,6 +558,11 @@
                                 <MenuFlyoutSubItem x:Name="MenuSubLocalMic" />
                             </MenuFlyoutSubItem>
 
+                            <MenuFlyoutItem x:Name="InkMenuItem" Click="StartInk_Click">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xE70F;"/>
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
                             <MenuFlyoutSubItem x:Name="MenuSubClipboardTransfer">
                                 <MenuFlyoutSubItem.Icon>
                                     <FontIcon FontFamily="{StaticResource FluentIconsFont}" Glyph="&#xF4C8;" />

@@ -12,16 +12,13 @@ internal enum StartupUpdateResult { Legacy, Checked, HandedOff, RecoveryFailed }
 
 internal static partial class StartupWindowsUpdate
 {
-    private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(10);
     private static readonly string Root = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
     private static readonly string Updater = Path.Combine(Root, "updater", "Osmium.Updater.exe");
     private static string ArchitectureName => RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
 
     public static string? StartupFailure { get; private set; }
-    public static PendingUpdate? StartupOffer { get; private set; }
+    public static WindowsUpdatePlan? StartupOffer { get; private set; }
     public static bool RetryRequired { get; private set; }
-
-    internal static string VersionOf(PendingUpdate offer) => ReleaseIndex.Verify(offer.Envelope, ArchitectureName).Version;
 
     public static bool HasSignedUpdater
     {
@@ -68,81 +65,67 @@ internal static partial class StartupWindowsUpdate
     {
         string state = ReleaseIndex.StateDirectory(Root);
         if (WindowsUpdateLocation.IsLocked(UpdateHandoff.LockPath(state))) return StartupUpdateResult.HandedOff;
-
         if (skipUpdate && !retryRequired) return StartupUpdateResult.Checked;
-        if (!HasSignedUpdater) return StartupUpdateResult.Legacy;
-        Uri origin = AccountService.ResolveServiceBaseUri(ReadSignalingServer(Root));
+        var origin = AccountService.ResolveServiceBaseUri(ReadSignalingServer(Root));
         if (origin.Scheme != Uri.UriSchemeHttps) return StartupUpdateResult.Legacy;
-        string arch = ArchitectureName;
-        string pending = UpdateHandoff.PendingPath(state);
-        ReleaseIndex.RequirePlainPath(pending);
-        if (retryRequired)
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var result = GetOfferAsync(origin, null, deadline.Token).GetAwaiter().GetResult();
+        if (result.Plan == null)
+            return result.Manual == null ? StartupUpdateResult.Checked : StartupUpdateResult.Legacy;
+        if (launchAtStartup && ServiceAutoStartHelper.IsServiceHostStreaming()) return StartupUpdateResult.Legacy;
+        if (launchAtStartup && result.Plan.Chunks is { } package && !retryRequired)
         {
-            if (ReadPending(state, arch, origin) is { } retry && IsNewerRelease(retry, arch))
+            UpdateHandoff.SaveAsync(state, package, CancellationToken.None).GetAwaiter().GetResult();
+            StartUpdaterAsync("--update", true, CancellationToken.None).GetAwaiter().GetResult();
+            return StartupUpdateResult.HandedOff;
+        }
+        StartupOffer = result.Plan;
+        RetryRequired = retryRequired && result.Plan.Chunks != null;
+        return StartupUpdateResult.Checked;
+    }
+
+    internal static async Task<(WindowsUpdatePlan? Plan, UpdateRelease? Manual)> GetOfferAsync(
+        Uri origin, string? language, CancellationToken token, bool inspectOnly = false)
+    {
+        if (origin.Scheme != Uri.UriSchemeHttps || origin.UserInfo.Length != 0) throw new NotSupportedException();
+        string arch = ArchitectureName;
+        string locale = Uri.EscapeDataString(language ?? System.Globalization.CultureInfo.CurrentUICulture.Name);
+        var endpoint = new Uri(origin, $"/api/update?platform=windows&arch={arch}&lang={locale}");
+        var release = await UpdateService.ReadAsync(endpoint, AppVersionInfo.Current, token).ConfigureAwait(false);
+        if (release == null) return default;
+        if (release.ChunkUpdates && HasSignedUpdater)
+        {
+            try
             {
-                StartupOffer = new PendingUpdate(origin.GetLeftPart(UriPartial.Authority), retry);
-                RetryRequired = true;
+                var envelope = await CheckSignedReleaseAsync(origin, arch, token).ConfigureAwait(false);
+                if (envelope != null && IsNewerRelease(envelope, arch))
+                {
+                    var package = new PendingUpdate(origin.GetLeftPart(UriPartial.Authority), envelope);
+                    return (new WindowsUpdatePlan(ReleaseIndex.Verify(envelope, arch).Version, package, null), null);
+                }
             }
-            return StartupUpdateResult.Checked;
+            catch (NotSupportedException) { }
+            catch (Exception error) when (error is HttpRequestException or IOException or CryptographicException
+                or JsonException or FormatException or InvalidDataException) { }
         }
-        if (File.Exists(pending))
+        else if (!inspectOnly && !release.ChunkUpdates && ReleaseIndex.IsConfigured)
         {
-            var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(pending);
-            if (age >= TimeSpan.Zero && age < RetryDelay &&
-                ReadPending(state, arch, origin) is { } previous && IsNewerRelease(previous, arch))
-                return StartupUpdateResult.Legacy;
+            await DiscardPendingOfferAsync(origin, arch).ConfigureAwait(false);
         }
-
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        UpdateEnvelope? envelope;
-        try { envelope = CheckSignedReleaseAsync(origin, arch, deadline.Token).GetAwaiter().GetResult(); }
-        catch (NotSupportedException) { return StartupUpdateResult.Legacy; }
-        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or CryptographicException or JsonException or FormatException or InvalidDataException)
-        {
-            envelope = ReadPending(state, arch, origin);
-            if (envelope == null) return StartupUpdateResult.Checked;
-        }
-        if (envelope == null)
-        {
-            if (File.Exists(pending)) File.Delete(pending);
-            return StartupUpdateResult.Checked;
-        }
-
-        if (!IsNewerRelease(envelope, arch)) return StartupUpdateResult.Checked;
-        var offer = new PendingUpdate(origin.GetLeftPart(UriPartial.Authority), envelope);
-        if (!launchAtStartup)
-        {
-            StartupOffer = offer;
-            return StartupUpdateResult.Checked;
-        }
-        UpdateHandoff.SaveAsync(state, offer, CancellationToken.None).GetAwaiter().GetResult();
-        StartUpdaterAsync("--update", true, CancellationToken.None).GetAwaiter().GetResult();
-        return StartupUpdateResult.HandedOff;
+        if (AppVersionInfo.ParseFourPart(release.Version) <= AppVersionInfo.ParseFourPart(AppVersionInfo.Current))
+            return default;
+        if (release.InstallerOffer == null) return (null, release);
+        var installer = VerifyInstaller(release, release.InstallerOffer);
+        return (new WindowsUpdatePlan(installer.Version, null, installer), null);
     }
 
-    internal static async Task<PendingUpdate?> GetOfferAsync(Uri origin, CancellationToken token)
+    internal static async Task<RemoteUpdateStatus> HandoffAsync(WindowsUpdatePlan plan, bool atStartup,
+        Func<bool, RemoteUpdateStatus?>? getBlockedStatus, IProgress<UpdateProgress>? progress, CancellationToken token,
+        Func<Task<bool>>? beginRemoteDownload = null)
     {
-        if (!HasSignedUpdater || origin.Scheme != Uri.UriSchemeHttps) throw new NotSupportedException();
-        string arch = ArchitectureName;
-        var envelope = await CheckSignedReleaseAsync(origin, arch, token);
-        return envelope != null && IsNewerRelease(envelope, arch)
-            ? new PendingUpdate(origin.GetLeftPart(UriPartial.Authority), envelope)
-            : null;
-    }
-
-    public static async Task<RemoteUpdateStatus> TryStartRemoteUpdateAsync(Uri origin,
-        Func<bool, RemoteUpdateStatus?> getBlockedStatus, bool launchAtStartup, CancellationToken token)
-    {
-        if (WindowsUpdateLocation.IsInstalling(Root)) return RemoteUpdateStatus.Busy;
-        var offer = await GetOfferAsync(origin, token);
-        if (getBlockedStatus(false) is { } blocked) return blocked;
-        if (offer == null) return RemoteUpdateStatus.Current;
-        return await HandoffAsync(offer, launchAtStartup, getBlockedStatus, null, token);
-    }
-
-    internal static async Task<RemoteUpdateStatus> HandoffAsync(PendingUpdate offer, bool atStartup,
-        Func<bool, RemoteUpdateStatus?>? getBlockedStatus, IProgress<UpdateProgress>? progress, CancellationToken token)
-    {
+        if (plan.Installer is { } installer)
+            return await LaunchInstallerAsync(installer, getBlockedStatus, progress, token, beginRemoteDownload);
+        var offer = plan.Chunks ?? throw new InvalidDataException();
         var release = ReleaseIndex.Verify(offer.Envelope, ArchitectureName);
         if (WindowsUpdateLocation.IsInstalling(Root)) return RemoteUpdateStatus.Busy;
         string state = ReleaseIndex.StateDirectory(Root);

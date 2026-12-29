@@ -220,11 +220,11 @@ public sealed class ServiceBootHostSupervisor : IDisposable
 
     private static bool CloseHandle(IntPtr handle) => PInvoke.CloseHandle((HANDLE)handle);
 
-    public void Start()
+    public void Start(Func<bool> installerActive)
     {
         if (_cts != null) return;
         _cts = new CancellationTokenSource();
-        _workerThread = new Thread(() => MonitorLoop(_cts.Token))
+        _workerThread = new Thread(() => MonitorLoop(_cts.Token, installerActive))
         {
             IsBackground = true,
             Name = "OsmiumBootHostSupervisor"
@@ -232,7 +232,7 @@ public sealed class ServiceBootHostSupervisor : IDisposable
         _workerThread.Start();
     }
 
-    private void MonitorLoop(CancellationToken ct)
+    private void MonitorLoop(CancellationToken ct, Func<bool> installerActive)
     {
         IntPtr stopEvt = ServiceAutoStartHelper.CreateSharedEvent(
             ServiceAutoStartHelper.ServiceHostStopEventName,
@@ -253,6 +253,7 @@ public sealed class ServiceBootHostSupervisor : IDisposable
             {
                 try
                 {
+                    if (installerActive()) break;
                     bool enabled = ServiceAutoStartHelper.IsServiceAutoStartEnabled();
                     if (!enabled)
                     {
@@ -282,6 +283,7 @@ public sealed class ServiceBootHostSupervisor : IDisposable
                                     ServiceAutoStartHelper.SetNativeEventState(stopEvt, false);
                                     ServiceAutoStartHelper.SetNativeEventState(yieldEvt, false);
                                     ServiceAutoStartHelper.SetNativeEventState(forceYieldEvt, false);
+                                    if (ct.IsCancellationRequested || installerActive()) break;
                                     LaunchChildHostInSession(activeSid);
                                 }
                             }

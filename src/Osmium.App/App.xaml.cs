@@ -143,7 +143,7 @@ public partial class App : Application
         LocalizationService.Initialize(Engine.SettingsService.Settings.Language);
         try
         {
-            if (StartupWindowsUpdate.HasSignedUpdater) Engine.Signaling.RemoteUpdateRequested = QueueRemoteUpdate;
+            Engine.Signaling.RemoteUpdateRequested = QueueRemoteUpdate;
             if (StartupWindowsUpdate.StartupFailure is { } failure)
                 Engine.Logging.Warn($"Startup update skipped: {failure}");
             Engine.Initialize(LocalizationService.GetString("Set_KeepAwake"));
@@ -157,6 +157,7 @@ public partial class App : Application
         Engine.Coordinator.OnClipboardThread = DispatchClipboardAsync;
         Engine.Coordinator.Localizer = (key, args) => LocalizationService.Format(key, args);
         Engine.AccountService.Localizer = (key, args) => LocalizationService.Format(key, args);
+        CrashReports.Start(Engine.AccountService);
 
         if (Engine.SettingsService.Settings.UiTheme == AppThemePreference.Light)
             RequestedTheme = ApplicationTheme.Light;
@@ -464,8 +465,9 @@ public partial class App : Application
     private void OnAppUnhandledException(object sender, Microsoft.UI.Xaml.UnhandledExceptionEventArgs e)
     {
         e.Handled = true;
-        Program.ReportFatalError("WinUI.UnhandledException", e.Exception, showDialog: true,
-            startup: MainWindowInstance == null);
+        string? message = e.Message;
+        Program.ReportFatalError("WinUI.UnhandledException", e.Exception ?? new Exception(message), showDialog: true,
+            startup: MainWindowInstance == null, platformMessage: message);
         Environment.Exit(-1);
     }
 }

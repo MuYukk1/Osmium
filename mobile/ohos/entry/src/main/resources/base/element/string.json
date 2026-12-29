@@ -27,6 +27,14 @@
     {
       "name": "captcha_title",
       "value": "Security verification"
+    },
+    {
+      "name": "feedback_title",
+      "value": "Feedback"
+    },
+    {
+      "name": "feedback_suggest",
+      "value": "Suggestions"
     }
   ]
 }

@@ -28,6 +28,7 @@ internal sealed class WindowsUpdateWindow : Window
     private readonly CancellationToken _lifetime;
     private CancellationTokenSource? _operation;
     private UpdateDecision _cancelAction = UpdateDecision.Cancel;
+    private bool _installingFullPackage;
 
     public WindowsUpdateWindow(string version, ElementTheme theme, bool startup, CancellationToken lifetime,
         Func<IProgress<UpdateProgress>, CancellationToken, Task<RemoteUpdateStatus>> run)
@@ -175,6 +176,10 @@ internal sealed class WindowsUpdateWindow : Window
         catch (Exception error)
         {
             if (operation.IsCancellationRequested) _completion.TrySetResult(_cancelAction);
+            else if (_installingFullPackage && error is InvalidDataException or System.Security.Cryptography.CryptographicException)
+                ShowFailure(LocalizationService.GetString("FastUpdate_InstallerInvalid"));
+            else if (error is System.ComponentModel.Win32Exception { NativeErrorCode: 1223 })
+                ShowFailure(LocalizationService.GetString("FastUpdate_InstallerPermission"));
             else ShowFailure(LocalizationService.Format("FastUpdate_Failed", $"0x{error.HResult:X8}"));
         }
         finally { _operation = null; }
@@ -208,6 +213,8 @@ internal sealed class WindowsUpdateWindow : Window
                 _dispatcher.TryEnqueue(() =>
                 {
                     if (!ReferenceEquals(window._operation, operation) || operation.IsCancellationRequested) return;
+                    window._installingFullPackage = value.Stage is UpdateStage.DownloadInstaller or UpdateStage.CheckInstaller
+                        or UpdateStage.LaunchInstaller;
                     window._stage.Text = LocalizationService.GetString("FastUpdate_" + value.Stage);
                     window._bar.IsIndeterminate = value.Total <= 0;
                     window._bar.Value = value.Total > 0 ? Math.Clamp(100d * value.Current / value.Total, 0, 100) : 0;

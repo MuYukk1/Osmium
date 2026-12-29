@@ -48,6 +48,8 @@ public sealed partial class SettingsService
     public event Action<string>? TemporaryAccessCodeChanged;
     public event Action<string>? DeviceIdChanged;
     public event Action? OsdPositionLockChanged;
+    public event Action? SessionClipboardPolicyChanged;
+    public bool SessionClipboardAllowed => !IsServiceHostMode && Settings.AllowSessionClipboard;
     internal event Action<bool>? KeepAwakeSaved;
 
     public bool HasStoredIdentity => File.Exists(_identityPath) || File.Exists(_legacyIdentityPath);
@@ -89,11 +91,16 @@ public sealed partial class SettingsService
                 try
                 {
                     string json = File.ReadAllText(_settingsPath);
-                    Settings = JsonSerializer.Deserialize<OsmiumSettings>(json, JsonOptions) ?? new OsmiumSettings();
+                    Settings = JsonSerializer.Deserialize<OsmiumSettings>(json, JsonOptions) ?? throw new InvalidDataException();
                 }
                 catch when (!forManagement)
                 {
-                    Settings = new OsmiumSettings();
+                    Settings = new OsmiumSettings
+                    {
+                        AllowSessionClipboard = false,
+                        EnableSharedClipboard = false,
+                        EnableFileTransfer = false
+                    };
                 }
             }
             else
@@ -540,6 +547,20 @@ public sealed partial class SettingsService
             if (sizes.GetValueOrDefault(deviceId) == size) return;
             sizes[deviceId] = size;
             SaveSettings();
+        }
+    }
+
+    public void SetSessionClipboardAllowed(bool allowed)
+    {
+        if (IsServiceHostMode || Settings.AllowSessionClipboard == allowed) return;
+        Settings.AllowSessionClipboard = allowed;
+        try
+        {
+            SaveSettings();
+        }
+        finally
+        {
+            SessionClipboardPolicyChanged?.Invoke();
         }
     }
 

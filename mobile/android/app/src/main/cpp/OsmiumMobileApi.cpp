@@ -38,6 +38,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -121,6 +122,17 @@ namespace
 
     struct MobileSessionContext
     {
+        const uint64_t sessionStartMs = MobileTransport::NowMillis();
+        // RecvLoop records each milestone once. DecodeLoop reports them on first output.
+        std::atomic<uint32_t> firstVideoChunkMs{UINT32_MAX};
+        std::atomic<uint32_t> firstKeyframeMs{UINT32_MAX};
+
+        uint32_t SessionElapsedMs(uint64_t nowMs) const
+        {
+            if (!nowMs || nowMs < sessionStartMs) return UINT32_MAX;
+            return static_cast<uint32_t>(std::min<uint64_t>(nowMs - sessionStartMs, UINT32_MAX - 1));
+        }
+
         MobileTransport* transport = nullptr;
         std::atomic<MobileTransport*> audioTransport{nullptr};
         std::mutex audioAttachMutex;
@@ -143,6 +155,9 @@ namespace
         std::mutex frameQueueMutex;
         std::condition_variable frameQueueCv;
         std::deque<AssembledVideoFrame> frameQueue;
+#if defined(__ANDROID__)
+        std::optional<osmium::proto::VideoChunkHeader> decoderHint; // guarded by frameQueueMutex
+#endif
         osmium::VideoDecodeGate<AssembledVideoFrame> decodeGate;
 
         std::mutex eventMutex;
@@ -291,7 +306,7 @@ namespace
             {
                 return;
             }
-            const uint64_t rttMs = transport ? static_cast<uint64_t>(transport->GetRttMs()) : 0ULL;
+            const uint64_t rttMs = transport ? static_cast<uint64_t>(transport->GetLastRttMs()) : 0ULL;
             uint64_t effectiveGap = minGapMs;
             if (minGapMs > 0)
             {
@@ -342,6 +357,9 @@ namespace
             {
                 std::lock_guard<std::mutex> lock(frameQueueMutex);
                 frameQueue.clear();
+#if defined(__ANDROID__)
+                decoderHint.reset();
+#endif
                 decodeGate.Reset();
             }
             resetReassembler.store(true, std::memory_order_release);
@@ -374,9 +392,8 @@ namespace
     void RecvLoop(MobileSessionContext* ctx)
     {
         RaiseThreadPriority(-10);
-        uint64_t lastPingMs = 0;
+        osmium::relaypath::VideoPingSampler videoPing;
         uint64_t lastMuxAudioPingMs = 0;
-        uint64_t lastReportedRttSeq = 0;
         uint64_t lastStatsMs = MobileTransport::NowMillis();
         uint64_t lastStalePurgeMs = lastStatsMs;
         uint64_t lastKeyNackCheckMs = lastStatsMs;
@@ -402,7 +419,7 @@ namespace
                 lastKeyNackCheckMs = nowMs;
                 osmium::proto::VideoKeyChunkNackPayload nack{};
                 bool firstAttempt = false;
-                const uint32_t rttMs = ctx->transport->GetRttMs();
+                const uint32_t rttMs = ctx->transport->GetLastRttMs();
                 const bool lan = ctx->transport->GetRoute() == static_cast<int32_t>(TransportRoute::LanIPv4);
                 const size_t nackBytes = ctx->reassembler.CollectKeyframeNack(nowMs, rttMs, nack, firstAttempt, lan);
                 if (nackBytes > 0)
@@ -419,30 +436,9 @@ namespace
                 }
             }
 
-            // Send Ping every 250ms; only attach RTT when a fresh Pong updated it so
-            // transient Wi-Fi stalls are never echoed multiple times to Host congestion control.
-            if (nowMs - lastPingMs >= osmium::relaypath::P2pPathQuality::kPingIntervalMs)
-            {
-                const uint32_t lossX100 = (std::max)(0, ctx->transport->GetCongestionFeedbackLossX100());
-                const uint8_t lossSteps = static_cast<uint8_t>(std::min<uint32_t>(63U, (lossX100 + 19U) / 20U));
-                const uint64_t rttSeq = ctx->transport->GetRttSampleSeq();
-                const uint32_t rttMs = ctx->transport->GetRttMs();
-                const bool hasFreshRtt = rttMs != 0 && rttSeq != lastReportedRttSeq;
-                lastReportedRttSeq = rttSeq;
-                osmium::proto::PingPongPayload ping{};
-                ping.hdr.type = static_cast<uint8_t>(osmium::proto::AppPacketType::Ping);
-                if (hasFreshRtt || lossSteps > 0)
-                {
-                    ping.hdr.flags = osmium::proto::kPingFlagHasTelemetry | static_cast<uint8_t>(lossSteps << 1);
-                    ping.hdr.reserved = hasFreshRtt
-                        ? static_cast<uint16_t>(std::min(rttMs, 65535U))
-                        : 0;
-                }
-                ping.timestampUs = MobileTransport::NowMicros();
-                ctx->transport->SendEncrypted(osmium::proto::AppPacketType::Ping, &ping, sizeof(ping));
-                ctx->transport->RecordVideoPing(ping.timestampUs, ctx->lastVideoChunkMs.load(std::memory_order_relaxed));
-                lastPingMs = nowMs;
-            }
+            if (videoPing.Due(nowMs))
+                videoPing.Send(*ctx->transport, nowMs, MobileTransport::NowMicros(),
+                               ctx->receivedFrames.load(std::memory_order_relaxed));
 
             if (!ctx->audioTransport.load(std::memory_order_acquire) &&
                 nowMs - lastMuxAudioPingMs >= 300ULL)
@@ -497,7 +493,7 @@ namespace
             if (nowMs - lastStalePurgeMs >= 40ULL)
             {
                 lastStalePurgeMs = nowMs;
-                if (ctx->reassembler.PurgeStale(nowMs, ctx->transport->GetRttMs()))
+                if (ctx->reassembler.PurgeStale(nowMs, ctx->transport->GetLastRttMs()))
                 {
                     ctx->droppedFrames.fetch_add(1, std::memory_order_relaxed);
                 }
@@ -538,6 +534,24 @@ namespace
                     plain.size() > sizeof(osmium::proto::VideoFecHeader);
                 if (isVideoData || isVideoParity)
                 {
+                    if (isVideoData && ctx->firstVideoChunkMs.load(std::memory_order_relaxed) == UINT32_MAX)
+                    {
+                        ctx->firstVideoChunkMs.store(ctx->SessionElapsedMs(MobileTransport::NowMillis()),
+                                                     std::memory_order_relaxed);
+#if defined(__ANDROID__)
+                        // Copy only the first video header. Vendor codec calls
+                        // must not block the receiver or the reassembly queue.
+                        const auto* header = reinterpret_cast<const osmium::proto::VideoChunkHeader*>(plain.data());
+                        if (header->isKeyFrame && header->totalChunks > 1)
+                        {
+                            {
+                                std::lock_guard<std::mutex> lock(ctx->frameQueueMutex);
+                                ctx->decoderHint = *header;
+                            }
+                            ctx->frameQueueCv.notify_one();
+                        }
+#endif
+                    }
                     const bool logVideo = ctx->diagnostics.enabled.load(std::memory_order_relaxed);
                     if (logVideo)
                     {
@@ -561,6 +575,9 @@ namespace
                               frame);
                     if (assembled)
                     {
+                        if (frame.isKeyFrame && ctx->firstKeyframeMs.load(std::memory_order_relaxed) == UINT32_MAX)
+                            ctx->firstKeyframeMs.store(ctx->SessionElapsedMs(MobileTransport::NowMillis()),
+                                                       std::memory_order_relaxed);
                         if (logVideo && frame.isKeyFrame)
                             ctx->diagnostics.completedKeyframes.fetch_add(1, std::memory_order_relaxed);
                         ctx->receivedFrames.fetch_add(1, std::memory_order_relaxed);
@@ -834,6 +851,12 @@ namespace
     void DecodeLoop(MobileSessionContext* ctx)
     {
         RaiseThreadPriority(-6);
+#if defined(__ANDROID__)
+        if (!ctx->stopFlag.load(std::memory_order_acquire) &&
+            ctx->firstVideoChunkMs.load(std::memory_order_relaxed) == UINT32_MAX)
+            ctx->decoder.PrecreateCodec(ctx->config.codecPreference);
+#endif
+        uint32_t firstDecodeMs = UINT32_MAX;
         uint64_t lastWatchdogRecoverMs = 0;
         uint32_t watchdogRecoverCount = 0;
         uint64_t lastSurfaceRebindReqMs = 0;
@@ -897,7 +920,24 @@ namespace
                 ctx->diagnostics.renderedFrames.fetch_add(rendered, std::memory_order_relaxed);
             if (!ctx->firstFrameRendered.exchange(true, std::memory_order_acq_rel))
             {
-                ctx->PushEvent(1, 0, nullptr, 0);
+                // Keep the original four offsets first. Android appends the
+                // codec startup milestones for the instance that rendered.
+#if defined(__ANDROID__)
+                const auto codec = ctx->decoder.GetStartupTiming();
+#endif
+                const uint32_t timing[] = {
+                    ctx->firstVideoChunkMs.load(std::memory_order_relaxed),
+                    ctx->firstKeyframeMs.load(std::memory_order_relaxed),
+                    firstDecodeMs,
+                    ctx->SessionElapsedMs(nowMs),
+#if defined(__ANDROID__)
+                    ctx->SessionElapsedMs(codec.createMs),
+                    ctx->SessionElapsedMs(codec.createdMs),
+                    ctx->SessionElapsedMs(codec.readyMs),
+                    ctx->SessionElapsedMs(codec.firstInputMs),
+#endif
+                };
+                ctx->PushEvent(1, 0, reinterpret_cast<const uint8_t*>(timing), sizeof(timing));
             }
         };
 
@@ -910,7 +950,7 @@ namespace
             uint32_t queuedHead = 0;
             uint64_t queueSpanMs = 0;
             uint32_t gateDropped = 0;
-            const uint64_t rttMs = static_cast<uint64_t>(ctx->transport->GetRttMs());
+            const uint64_t rttMs = static_cast<uint64_t>(ctx->transport->GetLastRttMs());
             const uint64_t reorderGraceMs =
                 std::clamp<uint64_t>(rttMs / 2ULL + 25ULL, 25ULL, 140ULL);
             const int waitMs = ctx->decoder.HasInFlightFrames() ? pendingPollMs : 30;
@@ -919,8 +959,27 @@ namespace
                 ctx->frameQueueCv.wait_for(
                     lock,
                     std::chrono::milliseconds(waitMs),
-                    [ctx] { return !ctx->frameQueue.empty() || ctx->stopFlag.load(std::memory_order_acquire); });
+                    [ctx] {
+#if defined(__ANDROID__)
+                        if (ctx->decoderHint) return true;
+#endif
+                        return !ctx->frameQueue.empty() || ctx->stopFlag.load(std::memory_order_acquire);
+                    });
                 if (ctx->stopFlag.load(std::memory_order_acquire)) break;
+#if defined(__ANDROID__)
+                if (ctx->decoderHint)
+                {
+                    const auto hint = *ctx->decoderHint;
+                    ctx->decoderHint.reset();
+                    // A complete queued frame takes priority over preparation.
+                    if (ctx->frameQueue.empty() && !ctx->recoverDecoder.load())
+                    {
+                        lock.unlock();
+                        ctx->decoder.PrepareKeyframe(hint);
+                        continue;
+                    }
+                }
+#endif
                 hasFrame = ctx->decodeGate.SelectNext(
                     ctx->frameQueue, MobileTransport::NowMillis(), gateDropped, frame, reorderGraceMs);
                 gateWaiting = ctx->decodeGate.waitingForKeyframe;
@@ -1059,6 +1118,8 @@ namespace
 #endif
             if (ctx->diagnostics.enabled.load(std::memory_order_relaxed))
                 ctx->diagnostics.framesPassedToDecoder.fetch_add(1, std::memory_order_relaxed);
+            if (firstDecodeMs == UINT32_MAX)
+                firstDecodeMs = ctx->SessionElapsedMs(MobileTransport::NowMillis());
 #if defined(__ANDROID__) || defined(OSMIUM_OHOS_CLIENT)
             const uint32_t rendered = ctx->decoder.DecodeAndRender(
                 frame, decUs, queuedAfterPop > 0, &renderedCaptureUs, &h264DecodeFailure);
@@ -1316,6 +1377,15 @@ extern "C"
             outEndpoint[epCap - 1] = '\0';
         }
         return 1;
+    }
+
+    int32_t OsmiumMobile_ReadPunchTiming(void* transport, char* output, int32_t capacity)
+    {
+        if (!transport || !output || capacity <= 0) return 0;
+        const auto& timing = static_cast<MobileTransport*>(transport)->LastPunchTiming();
+        if (timing.empty() || timing.size() >= static_cast<size_t>(capacity)) return 0;
+        std::memcpy(output, timing.c_str(), timing.size() + 1);
+        return static_cast<int32_t>(timing.size());
     }
 
     void OsmiumMobile_ConfigureMainlandP2p(void* transport, int32_t hint)
@@ -1663,6 +1733,9 @@ extern "C"
             {
                 std::lock_guard<std::mutex> lock(ctx->frameQueueMutex);
                 ctx->frameQueue.clear();
+#if defined(__ANDROID__)
+                ctx->decoderHint.reset();
+#endif
                 ctx->decodeGate.Reset();
             }
             ctx->resetReassembler.store(true, std::memory_order_release);
@@ -1713,7 +1786,7 @@ extern "C"
         auto* ctx = static_cast<MobileSessionContext*>(session);
         std::memset(outStats, 0, sizeof(*outStats));
         outStats->fps = ctx->fps.load(std::memory_order_relaxed);
-        outStats->rttMs = ctx->transport ? ctx->transport->GetRttMs() : 0;
+        outStats->rttMs = ctx->transport ? ctx->transport->GetLastRttMs() : 0;
         outStats->bitrateKbps = ctx->bitrateKbps.load(std::memory_order_relaxed);
         outStats->packetLossPercentX100 = ctx->transport ? ctx->transport->GetPacketLossPercentX100() : 0;
         outStats->decodeTimeUs = ctx->decodeTimeUs.load(std::memory_order_relaxed);

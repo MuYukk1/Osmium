@@ -5,6 +5,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
 
+import 'package:osmium_network/feedback.dart';
 import 'package:osmium_network/https_channel.dart';
 import 'package:flutter/foundation.dart';
 import 'package:osmium_network/lan_channel.dart';
@@ -23,6 +24,8 @@ import 'host_file_workspace.dart';
 import 'community_relay_connection.dart';
 import 'host_capture_config.dart';
 import 'host_port_mapping.dart';
+import 'host_terminals.dart';
+import 'posix_terminal.dart';
 import 'relay_packets.dart';
 import 'session_clipboard.dart';
 import 'standalone_file_channel.dart';
@@ -83,6 +86,7 @@ class HostSessionController extends ChangeNotifier {
     this._platform,
     this._settings, {
     this._persistCode,
+    this.feedbackJournal,
     List<String> Function()? standaloneFileRoots,
     Future<(int, String)?> Function(String? stun, int port)? createTransport,
     Future<(int, String)?> Function()? createLocalTransport,
@@ -194,6 +198,10 @@ class HostSessionController extends ChangeNotifier {
   final Map<String, _ExtendedDisplayRuntime> _extendedDisplays = {};
   bool _enabled = false, _changing = false, _disposed = false;
   bool _inputEnabled = false;
+  late final terminals = HostTerminals(
+    () => _settings().terminalIdleMinutes,
+    () => !_disposed && _enabled && _inputEnabled && _settings().allowRemoteControl && _settings().hostAllowInputControl,
+  );
   _HostAuthorization _authorization = Platform.isMacOS
       ? _HostAuthorization.systemSettings
       : Platform.isLinux
@@ -210,6 +218,7 @@ class HostSessionController extends ChangeNotifier {
   String? _error;
 
   final Future<void> Function(String)? _persistCode;
+  final FeedbackJournal? Function()? feedbackJournal;
   Future<void> _codeWrite = Future.value();
 
   void initializeTemporaryCode(String saved) {
@@ -305,20 +314,21 @@ class HostSessionController extends ChangeNotifier {
   Future<bool> Function(IncomingConnectEvent request, bool viewOnly)? confirmIncoming;
   Future<bool> Function(IncomingConnectEvent request, String address, int port)?
   confirmPortMapping;
-  Future<bool> Function(IncomingConnectEvent request)? confirmShell;
+  Future<bool> Function(IncomingConnectEvent request, Future<void> closed)? confirmShell;
+  Future<bool> Function(IncomingConnectEvent request, Future<void> closed)? confirmSystemTerminal;
   String? get sessionId => _attempt?.request.sessionId;
   bool get streaming => _attempt?.streaming == true;
   bool get windowLocked => _attempt?.lockWindow == true;
   DateTime? get streamingSince => _attempt?.streamingSince;
   bool get canSendClipboard =>
-      streaming && _attempt?.aux?.canSendClipboard == true;
+      streaming && _settings().allowHostClipboard && _attempt?.aux?.canSendClipboard == true;
   SessionClipboard? get clipboard => streaming ? _attempt?.clipboard : null;
   bool Function()? shouldWatchClipboard;
   void Function(IncomingConnectEvent request)? onDesktopStarted;
   void Function(String sessionId, bool interrupted)? onDesktopEnded;
 
-  bool get clipboardSharingPaused => !_settings().hostAllowClipboard;
-  bool get canSendFile => streaming && _attempt?.aux?.canSendFile == true;
+  bool get clipboardSharingPaused => !_settings().allowHostClipboard;
+  bool get canSendFile => streaming && _settings().allowHostClipboardFiles && _attempt?.aux?.canSendFile == true;
   AuxTransferProgressEvent? get transfer => _attempt?.transfer;
 
   bool get isVirtualDisplaySupported => _engine.isVirtualDisplaySupported;
@@ -1307,8 +1317,9 @@ class HostSessionController extends ChangeNotifier {
       final route = await bridge;
       retry.cancel();
       if (!attempt.active || route == null) return;
-      if (route.mainlandP2p) {
-        _engine.mainlandP2pMonitor?.configure(transport, route.p2pQualityHint!);
+      final qualityHint = route.p2pQualityHint;
+      if (qualityHint != null && !fileOnly && !relayOnly) {
+        _engine.mainlandP2pMonitor?.configure(transport, qualityHint);
       }
       _engine.setTransportPunchHint(
         transport: transport,
@@ -1528,6 +1539,7 @@ class HostSessionController extends ChangeNotifier {
         if (!attempt.streaming && status == 1) {
           _markStreaming(attempt);
         }
+        attempt.feedback?.sample(_engine.getTransportRoute(attempt.transport));
         if (attempt.streaming &&
             clock.elapsedMilliseconds - lastConfirm >= 2000 &&
             clock.elapsedMilliseconds <= 15000) {
@@ -1553,6 +1565,7 @@ class HostSessionController extends ChangeNotifier {
         }
       }
     } finally {
+      attempt.feedback?.finish(interrupted: attempt.interrupted);
       final lockScreen =
           Platform.isMacOS &&
           attempt.streaming &&
@@ -1688,10 +1701,12 @@ class HostSessionController extends ChangeNotifier {
         },
       ));
       while (active() && _engine.hostStatus(handle) >= 0) {
+        attempt.feedback?.sample(1);
         await Future<void>.delayed(const Duration(milliseconds: 200));
       }
       if (active() && _engine.hostStatus(handle) == -3) attempt.interrupted = true;
     } finally {
+      attempt.feedback?.finish(interrupted: attempt.interrupted);
       setup.cancel();
       if (attempt.active) attempt.cancelled.complete();
       link.close();
@@ -1714,10 +1729,25 @@ class HostSessionController extends ChangeNotifier {
     }
   }
 
+  void refreshClipboardPolicy() {
+    final attempt = _attempt;
+    if (attempt == null || !attempt.active) return;
+    final aux = attempt.aux;
+    if (aux != null) _sendClipboardPolicy(aux);
+  }
+
+  void _sendClipboardPolicy(AuxTransferChannel aux) {
+    final settings = _settings();
+    aux.sendFeatureConfig(
+      sharedClipboard: settings.allowHostClipboard,
+      fileTransfer: settings.allowHostClipboardFiles,
+      clipboardInlineLimitBytes: settings.clipboardInlineLimitBytes,
+    );
+  }
+
   void _attachHostAux(_HostAttempt attempt, Pointer<Void> handle, {required bool reliable}) {
     final request = attempt.request;
     final lan = attempt.lan != null;
-    final settings = _settings();
     final aux = attempt.aux = AuxTransferChannel(
       isHost: true,
       clipboardOnly: lan,
@@ -1725,7 +1755,7 @@ class HostSessionController extends ChangeNotifier {
           attempt.active && _engine.sendHostAux(handle, bytes),
       reliableUnderlyingTransport: reliable,
     );
-    if (request.encrypted && !lan) {
+    if (request.encrypted || lan) {
       attempt.portMapping = HostPortMapping(
         aux,
         (address, port) async {
@@ -1733,6 +1763,21 @@ class HostSessionController extends ChangeNotifier {
           if (confirm == null || !attempt.active) return false;
           return await confirm(request, address, port) && attempt.active;
         },
+        pool: terminals,
+        owner: _owner(attempt),
+        terminalOnly: lan,
+        requestAdmin: (released, current) async {
+          final confirm = confirmSystemTerminal;
+          if (!current() || confirm == null) return false;
+          return PosixTerminal.confirmLocally(() async {
+            final accepted = await confirm(request, released)
+                .timeout(const Duration(seconds: 55), onTimeout: () => false);
+            if (!accepted || !current()) return false;
+            return PosixTerminal.openSystemTerminal();
+          });
+        },
+        terminalAllowed: () => !_disposed && _enabled && _inputEnabled && attempt.active && attempt.streaming &&
+            _attempt == attempt && !attempt.interrupted && !attempt.lockWindow && _settings().hostAllowInputControl,
         approveShell: Platform.isLinux || Platform.isMacOS
             ? () async {
                 final confirm = confirmShell;
@@ -1742,7 +1787,10 @@ class HostSessionController extends ChangeNotifier {
                     !_settings().hostAllowInputControl) {
                   return false;
                 }
-                return await confirm(request) &&
+                return await PosixTerminal.confirmLocally(
+                  () => confirm(request, attempt.cancelled.future)
+                      .timeout(const Duration(seconds: 55), onTimeout: () => false),
+                ) &&
                     attempt.active &&
                     attempt.streaming &&
                     _settings().hostAllowInputControl;
@@ -1750,15 +1798,11 @@ class HostSessionController extends ChangeNotifier {
             : null,
       );
     }
-    aux.sendFeatureConfig(
-      sharedClipboard: settings.hostAllowClipboard,
-      fileTransfer: settings.hostAllowFileTransfer,
-      clipboardInlineLimitBytes: settings.clipboardInlineLimitBytes,
-    );
+    _sendClipboardPolicy(aux);
     attempt.clipboard = SessionClipboard(
       platform: _platform,
       channel: aux,
-      canShare: () => attempt.active && attempt.streaming,
+      canShare: () => attempt.active && attempt.streaming && _settings().allowHostClipboard,
       canWatch: () => shouldWatchClipboard?.call() ?? true,
       onChanged: () {
         if (attempt.active) _changed();
@@ -1778,13 +1822,8 @@ class HostSessionController extends ChangeNotifier {
 
     aux.pollHostPackets = () {
       if (!attempt.active) return;
-      final current = _settings();
       final old = (aux.canSendClipboard, aux.canSendFile);
-      aux.sendFeatureConfig(
-        sharedClipboard: current.hostAllowClipboard,
-        fileTransfer: current.hostAllowFileTransfer,
-        clipboardInlineLimitBytes: current.clipboardInlineLimitBytes,
-      );
+      _sendClipboardPolicy(aux);
       if (!drainingAux) drainAux();
       final reports = _engine.pollHostGamepads(handle);
       if (reports.isNotEmpty) {
@@ -1807,6 +1846,7 @@ class HostSessionController extends ChangeNotifier {
     final request = attempt.request;
     attempt.streaming = true;
     attempt.streamingSince = DateTime.now();
+    attempt.feedback = feedbackJournal?.call()?..mark(5);
     onDesktopStarted?.call(request);
     final aux = attempt.aux;
     if (Platform.isMacOS && aux != null && request.encrypted) {
@@ -2163,8 +2203,9 @@ class HostSessionController extends ChangeNotifier {
       final route = await bridge;
       retry.cancel();
       if (!rt.active || route == null) return;
-      if (route.mainlandP2p) {
-        _engine.mainlandP2pMonitor?.configure(transport, route.p2pQualityHint!);
+      final qualityHint = route.p2pQualityHint;
+      if (qualityHint != null && !relayOnly) {
+        _engine.mainlandP2pMonitor?.configure(transport, qualityHint);
       }
       _engine.setTransportPunchHint(
         transport: transport,
@@ -2351,9 +2392,11 @@ class HostSessionController extends ChangeNotifier {
         if (status < 0) break;
         if (!rt.streaming && status == 1) {
           rt.streaming = true;
+          rt.feedback = feedbackJournal?.call()?..mark(5);
           rt.info = rt.info.copyWith(streaming: true);
           _changed();
         }
+        rt.feedback?.sample(_engine.getTransportRoute(rt.transport));
         if (rt.streaming &&
             clock.elapsedMilliseconds - lastConfirm >= 2000 &&
             clock.elapsedMilliseconds <= 15000) {
@@ -2381,6 +2424,7 @@ class HostSessionController extends ChangeNotifier {
         );
       }
     } finally {
+      rt.feedback?.finish();
       if (rt.active) {
         if (authenticated && rt.notifyPeerOnCleanup) {
           _signaling.sendSessionEnd(
@@ -2426,7 +2470,7 @@ class HostSessionController extends ChangeNotifier {
         offer.routeId.isEmpty || offer.relayToken.isEmpty) {
       return;
     }
-    final relay = attempt.relay = _HostRelay(_engine, transport, _signaling);
+    final relay = attempt.relay = _HostRelay(_engine, transport, _signaling, requirePeerReady: true);
     unawaited(() async {
       var ready = false;
       try {
@@ -2445,6 +2489,7 @@ class HostSessionController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    terminals.clear();
     _enabled = false;
     unawaited(_portalPermissionChanges?.cancel());
     if (_usesLinuxAuthorization) unawaited(_releaseRemotePermissions());
@@ -2476,6 +2521,7 @@ class _ExtendedDisplayRuntime implements _ActiveSignal {
   final bool viewOnly;
   final int slotId;
   ExtendedDisplaySessionInfo info;
+  FeedbackJournal? feedback;
   final cancelled = Completer<void>();
   @override
   bool get active => !cancelled.isCompleted;
@@ -2515,6 +2561,7 @@ class _HostAttempt implements _ActiveSignal {
   final bool viewOnly;
   final cancelled = Completer<void>();
   final released = Completer<bool>();
+  FeedbackJournal? feedback;
   bool handshakeStarted = false;
   @override
   bool get active => !cancelled.isCompleted;
@@ -2637,7 +2684,8 @@ Future<void> _stopHost(int address) => Isolate.run(
 );
 
 class _HostRelay {
-  _HostRelay(this.engine, this.transport, this._signaling);
+  _HostRelay(this.engine, this.transport, this._signaling, {this.requirePeerReady = false});
+  final bool requirePeerReady;
   final SignalingClient _signaling;
   final OsmiumEngine engine;
   final Pointer<Void> transport;
@@ -2659,6 +2707,7 @@ class _HostRelay {
       cancelled,
       lost,
       commit,
+      _,
     ) {
       final audio = offer.channel == 'audio';
       final ticket = audio ? offer.audioRelayToken : offer.relayToken;
@@ -2728,6 +2777,7 @@ class _HostRelay {
 
       final inbound = await openRelayInbound(
         _signaling, ws, allocation,
+        beforeProof: () => !closed(),
         commit: commit == null ? null : () => commit(
           () => !closed() && ws.readyState == HttpsChannel.open && bindNative(),
         ),
@@ -2819,7 +2869,7 @@ class _HostRelay {
         } catch (_) {}
       });
       var paired = await attempt.race(ready.future, const Duration(seconds: 12));
-      if (paired == null && attempt.active && !closed() && identical(_ws, ws)) {
+      if (paired == null && !requirePeerReady && attempt.active && !closed() && identical(_ws, ws)) {
         debugPrint('[OsmiumRelay] host peer not ready after 12s; keeping route open');
         mediaAllowed = true;
         paired = bindNative();

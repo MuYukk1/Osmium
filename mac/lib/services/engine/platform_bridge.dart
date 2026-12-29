@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:osmium_network/feedback.dart';
 
 import '../../core/constants/osmium_constants.dart';
 import '../storage/unattended_host_snapshot.dart';
@@ -206,6 +207,16 @@ class PlatformBridge {
     final res = await _invoke<String>('getInitialDeepLink');
     return (res == null || res.isEmpty) ? null : res;
   }
+
+  Future<bool> openFeedbackWebView(FeedbackEntry entry, String title) async =>
+      await _invoke<bool>('openFeedbackWebView', {
+        'title': title,
+        'ticket': entry.ticket ?? '',
+        'target': entry.target.name,
+        'payload': entry.payload ?? Uint8List(0),
+      }) ?? false;
+
+  Future<void> closeFeedbackWebView() => _invoke<void>('closeFeedbackWebView');
 
   Future<bool> openExternalUrl(String url) async {
     if (url.trim().isEmpty) return false;

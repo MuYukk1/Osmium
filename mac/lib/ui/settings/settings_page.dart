@@ -7,8 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_glass/macos_glass.dart';
+import 'package:osmium_network/crash_reports.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:osmium_network/cloud_providers.dart';
+import 'package:osmium_network/terminal_manager.dart';
+import 'package:osmium_network/terminal_wire.dart';
+import '../../services/session/host_terminals.dart';
+import '../../services/session/posix_terminal.dart';
+import '../session/terminal_labels.dart';
 
+import '../quick_launch/steam_controls.dart';
 import '../../core/strings.dart';
 import '../theme/osmium_typography.dart';
 import '../../core/constants/osmium_constants.dart';
@@ -47,6 +55,28 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
+  Future<void> _openLocalTerminals(AppController app) async {
+    if (app.host.controllerRequest != null) return;
+    var next = 0;
+    bool local() => mounted && app.host.controllerRequest == null;
+    late final TerminalPeer peer;
+    final connection = TerminalLink((packet) => peer.receive(packet) == true, () => ++next);
+    peer = TerminalPeer(
+      app.host.terminals,
+      null,
+      local,
+      (command, id, [data = const []]) async =>
+          connection.receive(TerminalWire.packet(command, id, data)) == true,
+      () async => local(),
+    )..requestAdmin = (_, current) async => current() && await PosixTerminal.openSystemTerminal();
+    try {
+      await openTerminals(context, () => local() ? connection : null, terminalLabels(context), local: true);
+    } finally {
+      connection.dispose();
+      peer.dispose();
+    }
+  }
+
   static List<String> get _tabs => [
     appStrings.general,
     appStrings.captureSecurity,
@@ -327,6 +357,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final s = app.settings;
     final save = app.updateSettings;
     final roots = app.accessibleStandaloneFileRoots;
+    final clipboardLocked = app.host.controllerRequest != null;
+    final canToggleClipboard = !clipboardLocked || s.allowSessionClipboard;
     return [
       _Group(
         children: [
@@ -477,6 +509,34 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           final busy = _changingDesktopOption;
           return _Group(
             children: [
+              if (app.isLoggedIn)
+                _Row(
+                  icon: CupertinoIcons.game_controller,
+                  title: context.l10n.steamSettings,
+                  caption: context.l10n.steamPolicyHint,
+                  captionMaxLines: null,
+                  trailing: OsmiumButton(
+                    secondary: true,
+                    onPressed: () => openSteamModes(context, steamControls(context, app)),
+                    child: OsmiumText(context.l10n.steamManage),
+                  ),
+                ),
+              _Row(
+                icon: CupertinoIcons.exclamationmark_triangle,
+                title: context.l10n.crashReporting,
+                caption: context.l10n.crashReportingHint,
+                captionMaxLines: null,
+                trailing: _Switch(
+                  label: context.l10n.crashReporting,
+                  value: CrashReports.enabled,
+                  onChanged: (value) {
+                    if (!CrashReports.setEnabled(value)) {
+                      OsmiumToast.show(context, context.l10n.crashReportingFailed);
+                    }
+                    setState(() {});
+                  },
+                ),
+              ),
               _Row(
                 icon: CupertinoIcons.moon_zzz,
                 title: context.l10n.preventSleepWhileStreaming,
@@ -537,11 +597,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         children: [
           _Row(
             icon: CupertinoIcons.doc_on_clipboard,
+            title: context.l10n.allowSessionClipboard,
+            caption: clipboardLocked ? context.l10n.sessionClipboardLocked : context.l10n.sessionClipboardScope,
+            captionMaxLines: 5,
+            enabled: canToggleClipboard,
+            trailing: _Switch(
+              label: context.l10n.allowSessionClipboard,
+              value: s.allowSessionClipboard,
+              onChanged: canToggleClipboard ? app.setSessionClipboardAllowed : null,
+            ),
+          ),
+          _Row(
             title: context.l10n.enableSharedClipboardByDefault,
+            enabled: s.allowSessionClipboard,
             trailing: _Switch(
               label: context.l10n.enableSharedClipboardByDefault,
               value: s.sharedClipboardEnabled,
-              onChanged: (v) => save(s.copyWith(sharedClipboardEnabled: v)),
+              onChanged: s.allowSessionClipboard
+                  ? (v) => save(s.copyWith(sharedClipboardEnabled: v))
+                  : null,
             ),
           ),
           if (Platform.isMacOS)
@@ -591,15 +665,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           _Row(
             icon: CupertinoIcons.doc_on_doc,
             title: context.l10n.enableClipboardFilePastingByDefault,
+            enabled: s.allowSessionClipboard,
             trailing: _Switch(
               label: context.l10n.enableClipboardFilePastingByDefault,
               value: s.fileTransferEnabled,
-              onChanged: (v) => save(s.copyWith(fileTransferEnabled: v)),
+              onChanged: s.allowSessionClipboard
+                  ? (v) => save(s.copyWith(fileTransferEnabled: v))
+                  : null,
             ),
           ),
           _Row(
             title: context.l10n.clipboardFileDirection,
-            enabled: s.fileTransferEnabled,
+            enabled: s.shareClipboardFiles,
             trailing: _Popup<FileTransferDirection>(
               value: s.fileTransferDirection,
               options: {
@@ -607,7 +684,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 FileTransferDirection.controllerToHost: context.l10n.controllerHostOnly,
                 FileTransferDirection.hostToController: context.l10n.hostControllerOnly,
               },
-              onChanged: s.fileTransferEnabled
+              onChanged: s.shareClipboardFiles
                   ? (v) => save(s.copyWith(fileTransferDirection: v))
                   : null,
             ),
@@ -732,6 +809,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
 
     final privacyLocked = app.host.controllerName != null;
+    final clipboardEditable = s.allowSessionClipboard && app.host.controllerRequest == null;
     final hasFixed = app.fixedAccessCode.isNotEmpty;
     return [
       _Header(context.l10n.captureEncoding, first: true),
@@ -1281,19 +1359,62 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           _Row(
             icon: CupertinoIcons.doc_on_clipboard,
             title: context.l10n.syncThisClipboard,
+            enabled: clipboardEditable,
             trailing: _Switch(
               label: context.l10n.syncThisClipboard,
               value: s.hostAllowClipboard,
-              onChanged: (v) => save(s.copyWith(hostAllowClipboard: v)),
+              onChanged: clipboardEditable
+                  ? (v) => save(s.copyWith(hostAllowClipboard: v))
+                  : null,
             ),
           ),
           _Row(
             icon: CupertinoIcons.doc_on_doc,
             title: context.l10n.allowControllerFileTransfers,
+            enabled: clipboardEditable,
             trailing: _Switch(
               label: context.l10n.allowControllerFileTransfers,
               value: s.hostAllowFileTransfer,
-              onChanged: (v) => save(s.copyWith(hostAllowFileTransfer: v)),
+              onChanged: clipboardEditable
+                  ? (v) => save(s.copyWith(hostAllowFileTransfer: v))
+                  : null,
+            ),
+          ),
+          _Row(
+            icon: CupertinoIcons.timer,
+            title: context.l10n.termIdleTime,
+            caption: context.l10n.termIdleInfo,
+            captionMaxLines: null,
+            trailing: OsmiumButton(
+              secondary: true,
+              onPressed: app.host.controllerRequest != null ? null : () async {
+                final text = await showOsmiumTextInput(
+                  context,
+                  title: context.l10n.termIdleTime,
+                  initial: s.terminalIdleMinutes.toString(),
+                  maxLength: 5,
+                  validate: (text) {
+                    final value = int.tryParse(text);
+                    return value != null && value >= 1 && value <= 10080
+                        ? null : context.l10n.enterRangeFromOne(10080);
+                  },
+                );
+                if (mounted && text != null && app.host.controllerRequest == null) {
+                  await save(app.settings.copyWith(terminalIdleMinutes: int.parse(text)));
+                }
+              },
+              child: OsmiumText(s.terminalIdleMinutes.toString() + context.l10n.termMinutes),
+            ),
+          ),
+          _Row(
+            icon: CupertinoIcons.chevron_left_slash_chevron_right,
+            title: context.l10n.termLocal,
+            caption: context.l10n.termLocalInfo,
+            captionMaxLines: null,
+            trailing: OsmiumButton(
+              secondary: true,
+              onPressed: app.host.controllerRequest != null ? null : () => _openLocalTerminals(app),
+              child: OsmiumText(context.l10n.termManage),
             ),
           ),
           _Row(
@@ -2048,6 +2169,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       _Group(
         children: [
           _Row(
+            icon: CupertinoIcons.bell_slash,
+            title: context.l10n.showNetworkQualityWarnings,
+            trailing: _Switch(
+              label: context.l10n.showNetworkQualityWarnings,
+              value: s.connectionWarnings,
+              onChanged: (value) => save(s.copyWith(connectionWarnings: value)),
+            ),
+          ),
+          _Row(
             icon: CupertinoIcons.globe,
             title: context.l10n.bypassLocalProxy,
             trailing: _Switch(
@@ -2560,6 +2690,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             ),
           ),
         ],
+      ),
+      Center(
+        child: CloudProviders(
+          label: context.l10n.cloudProviderLabel,
+          lambda: context.l10n.cloudProviderLambda,
+          conjunction: context.l10n.cloudProviderAnd,
+          aliyun: context.l10n.cloudProviderAliyun,
+          style: theme.typography.body.copyWith(
+            fontSize: 13,
+            color: OsmiumMacTheme.secondaryText(context),
+          ),
+        ),
       ),
     ];
   }

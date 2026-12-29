@@ -62,4 +62,16 @@ done
 ln -sfnT -- "$platform/flutter/CMakeLists.txt" "$project/linux/flutter/CMakeLists.txt"
 
 cd -- "$project"
+if [[ ${1:-} == build && ${2:-} == linux && ${CI:-} == true ]]; then
+  log=$(mktemp "${TMPDIR:-/tmp}/osmium-linux-build.XXXXXXXX")
+  trap 'rm -f -- "$log"' EXIT
+  if flutter "$@" --verbose >"$log" 2>&1; then
+    exit 0
+  else
+    status=$?
+    grep -Ei -B 2 -A 6 'FAILED:|error:|undefined reference|fatal error|CMake Error|killed signal' "$log" || true
+    tail -n 50 "$log"
+    exit "$status"
+  fi
+fi
 exec flutter "$@"

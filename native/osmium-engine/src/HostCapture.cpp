@@ -402,6 +402,24 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             return shortName ? (shortName + 1) : gdiDeviceName;
         }
 
+        // Restrict speculative reads to the ordinary interactive desktop.
+        // A failed desktop query always falls back to normal capture.
+        bool OnDefaultInputDesktop()
+        {
+            const auto isDefault = [](HDESK desk)
+            {
+                wchar_t name[64]{};
+                return desk && GetUserObjectInformationW(desk, UOI_NAME, name, sizeof(name), nullptr) &&
+                    _wcsicmp(name, L"Default") == 0;
+            };
+            if (!isDefault(GetThreadDesktop(GetCurrentThreadId()))) return false;
+            HDESK input = OpenInputDesktop(0, FALSE, DESKTOP_READOBJECTS);
+            if (!input) return false;
+            const bool normal = isDefault(input);
+            CloseDesktop(input);
+            return normal;
+        }
+
         int QueryDisplayRefreshRateHz(const wchar_t* gdiDeviceName)
         {
             if (!gdiDeviceName || !*gdiDeviceName) return 0;
@@ -498,6 +516,9 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
                          m_DisplayIndex, m_Width, m_Height);
             return true;
         }
+        // Count the initial attempt so the first GDI frame does not immediately
+        // pay for another device creation on the same display.
+        if (!secureDesktop) m_LastDuplRetryMs = NowMillis();
 
         if (!RefreshMonitorBoundsForGdi())
         {
@@ -725,6 +746,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
 
     void HostCapture::Shutdown()
     {
+        m_InitialGdi.reset();
         m_DesktopPair = {};
         m_DesktopPairFrames = {};
         m_DesktopPairValid = false;
@@ -747,6 +769,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         m_LastDuplFailureMs = 0;
         m_LastReadbackFallbackMs = 0;
         m_LastDuplRetryMs = 0;
+        m_DuplicationUnsupported = false;
         m_MissingFrameSinceMs = m_NextFrameRetryMs = 0;
         m_FrameRetries = 0;
         m_NextMonitorCaptureMs = 0;
@@ -1449,6 +1472,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
     bool HostCapture::InitDuplication(bool legacy)
     {
         HostVideoProgress::Scope step(m_Progress, "dxgi-init");
+        m_DuplicationUnsupported = false;
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         ReleaseD3DResources();
         if (GetAdvancedTuning().hostCaptureMode.load(std::memory_order_relaxed) == 1) return false;
@@ -1580,10 +1604,19 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         }
         if (FAILED(hr))
         {
-            if (!legacy) OSM_LOG_WARN("DuplicateOutput1 failed (hr=0x%08X), falling back to DuplicateOutput", hr);
+            const HRESULT firstResult = hr;
             ComPtr<IDXGIOutput1> output1;
             if (FAILED(output->QueryInterface(IID_PPV_ARGS(&output1)))) return false;
             hr = output1->DuplicateOutput(m_Device.Get(), &m_Duplication);
+            if (!legacy && FAILED(hr))
+            {
+                m_DuplicationUnsupported = hr == DXGI_ERROR_UNSUPPORTED &&
+                    (firstResult == DXGI_ERROR_UNSUPPORTED || firstResult == E_NOINTERFACE);
+                OSM_LOG_WARN("Desktop duplication failed (DuplicateOutput1=0x%08X, DuplicateOutput=0x%08X)",
+                             firstResult, hr);
+            }
+            else if (!legacy)
+                OSM_LOG_WARN("DuplicateOutput1 failed (hr=0x%08X), using DuplicateOutput", firstResult);
         }
         if (FAILED(hr)) return false;
 
@@ -2429,11 +2462,51 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             m_Mirror->Present(m_Context.Get(), m_Yuv420.input.Get(), m_DeviceName, m_LastFrameRevision, deadlineUs);
     }
 
+    std::jthread HostCapture::BeginInitialGdiFrame(const std::atomic<bool>& privacyActive)
+    {
+        // Only overlap the known unsupported-duplication path. There are no
+        // shared D3D resources to touch, and the codec stays on its usual thread.
+        if (!m_DuplicationUnsupported || m_Device || m_Duplication || IsDesktopPair() ||
+            m_DeviceName.empty() || m_OutputIsHdr || OnSecureDesktop() || privacyActive.load()) return {};
+        try
+        {
+            return std::jthread([this, &privacyActive]
+            {
+                try
+                {
+                    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+                    if (privacyActive.load() || HostSystemAgent::IsSessionLocked() || !OnDefaultInputDesktop()) return;
+                    auto sample = std::make_unique<InitialGdiFrame>();
+                    sample->device = m_DeviceName;
+                    sample->bounds = m_DesktopRect;
+                    sample->cursor = m_CaptureCursor.load(std::memory_order_relaxed);
+                    sample->frame.captureTimeUs = NowMicros();
+                    if (!CaptureViaGdi(sample->frame, sample->cursor) || privacyActive.load() ||
+                        !OnDefaultInputDesktop()) return;
+                    sample->frame.prefetchedUs = NowMicros();
+                    m_InitialGdi = std::move(sample);
+                }
+                catch (const std::exception&)
+                {
+                    // Leave the ordinary first capture in charge if staging failed.
+                }
+            });
+        }
+        catch (const std::exception&)
+        {
+            return {};
+        }
+    }
+
     bool HostCapture::CaptureNextFrame(CapturedFrame& outFrame, int initialWaitMs, bool preferPqHdr,
                                        const std::atomic<bool>* privacyScreenActive, int cachedFrameWaitMs,
                                        uint64_t pairDeadlineMs)
     {
         HostVideoProgress::Scope captureStep(m_Progress, "desktop");
+        // Single-use even if the normal secure desktop or privacy checks below
+        // skip this frame. Never let a rejected image survive a desktop switch.
+        auto initial = std::move(m_InitialGdi);
+        outFrame.prefetchedUs = 0;
         if (IsDesktopPair())
         {
             const int budgetMs = m_HasLastFrame && cachedFrameWaitMs >= 0 ? cachedFrameWaitMs : initialWaitMs;
@@ -2473,6 +2546,12 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
         const bool captureCursor = m_CaptureCursor.load(std::memory_order_relaxed);
         m_ReadbackTimedOut = false;
         const auto privacyActive = [&] { return privacyScreenActive && privacyScreenActive->load(); };
+        const bool useLogicalCursor = privacyActive();
+        if (useLogicalCursor)
+        {
+            m_DxgiPointerSeen = m_DxgiPointerVisible = m_DxgiPointerHasShape = false;
+            m_DxgiPointerShapeBytes = 0;
+        }
         const auto captureGdi = [&](bool refreshBounds)
         {
             // Only the duplication path is used while the excluded overlay is visible.
@@ -2480,8 +2559,13 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
             ReleaseDuplicationFrame();
             HostVideoProgress::Scope step(m_Progress, "gdi");
             const auto startUs = NowMicros();
-            const bool ok = (!refreshBounds || RefreshMonitorBoundsForGdi()) &&
-                CaptureViaGdi(outFrame, captureCursor) && !privacyActive();
+            const bool haveBounds = !refreshBounds || RefreshMonitorBoundsForGdi();
+            const bool useInitial = haveBounds && initial && !m_Duplication && !m_OutputIsHdr &&
+                initial->device == m_DeviceName && EqualRect(&initial->bounds, &m_DesktopRect) &&
+                initial->cursor == captureCursor && NowMicros() - initial->frame.prefetchedUs <= 80000 &&
+                OnDefaultInputDesktop();
+            if (useInitial) outFrame = std::move(initial->frame);
+            const bool ok = haveBounds && (useInitial || CaptureViaGdi(outFrame, captureCursor)) && !privacyActive();
             const auto elapsedUs = NowMicros() - startUs;
             m_DiagGdiUs += elapsedUs;
             m_DiagMaxGdiUs = std::max(m_DiagMaxGdiUs, elapsedUs);
@@ -2567,7 +2651,10 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
 
         if (!m_Duplication)
         {
-            if (nowMs - m_LastDuplRetryMs >= 250 &&
+            // Back off only while GDI is working. Privacy mode and transient
+            // duplication failures still need the short retry interval.
+            const uint64_t retryMs = m_DuplicationUnsupported && m_GdiBitmap && !privacyActive() ? 2000ULL : 250ULL;
+            if (nowMs - m_LastDuplRetryMs >= retryMs &&
                 GetAdvancedTuning().hostCaptureMode.load(std::memory_order_relaxed) != 1)
             {
                 m_LastDuplRetryMs = nowMs;
@@ -2743,7 +2830,7 @@ float2 Chroma(float4 pos : SV_POSITION) : SV_TARGET {
 
             // Capture native DWM pointer updates (handles .ani frames & Accessibility oversized pointers)
             // while the DXGI duplication frame is held, even for pointer-only updates.
-            UpdateDxgiPointer(frameInfo);
+            if (!useLogicalCursor) UpdateDxgiPointer(frameInfo);
             if (m_MonitorCapture.Active() && !frameInfo.LastPresentTime.QuadPart)
             {
                 desktopRes.Reset();

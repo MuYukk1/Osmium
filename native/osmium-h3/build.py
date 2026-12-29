@@ -23,6 +23,11 @@ rustup = shutil.which("rustup", path=env["PATH"])
 windows = sys.platform == "win32"
 suffix = ".exe" if windows else ""
 dest = args.platform
+ios = dest in ("iphoneos", "iphonesimulator")
+if ios and rustup:
+    cargo = subprocess.check_output([rustup, "which", "cargo"], text=True, env=env).strip()
+    env["RUSTC"] = subprocess.check_output([rustup, "which", "rustc"], text=True, env=env).strip()
+    env["PATH"] = str(Path(cargo).parent) + os.pathsep + env["PATH"]
 aliases = {"arm64": "aarch64", "arm64-v8a": "aarch64", "x64": "x86_64", "amd64": "x86_64"}
 targets = {
     "windows": "pc-windows-msvc",
@@ -45,6 +50,12 @@ for name in args.arch.split():
         available = subprocess.check_output([rustup, "target", "list", "--installed"], text=True, env=env)
         if target not in available.splitlines():
             subprocess.run([rustup, "target", "add", target], env=env, check=True)
+    if ios:
+        rustc = env.get("RUSTC") or "rustc"
+        libdir = subprocess.check_output([rustc, "--target", target, "--print", "target-libdir"],
+                                         text=True, env=env).strip()
+        if not libdir or not any(Path(libdir).glob("libcore-*.rlib")):
+            sys.exit(f"Missing Rust standard library for {target} in {libdir}")
     target_id = target.replace("-", "_")
     if dest in ("android", "ohos"):
         if dest == "android":

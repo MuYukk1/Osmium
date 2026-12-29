@@ -1890,7 +1890,10 @@ public sealed partial class AccountPage : Page
             {
                 "qr_login" => $" - {LocalizationService.GetString("Acc_HistoryQrTag")}",
                 "qr_login_external" => $" - {LocalizationService.GetString("Acc_HistoryQrExtTag")}",
-                "oauth_google" => " - Google",
+                "oauth_google" => $" - {LocalizationService.GetString("Acc_OAuthGoogleBtn")}",
+                "oauth_github" => $" - {LocalizationService.GetString("Acc_OAuthGitHubBtn")}",
+                "oauth_apple" => $" - {LocalizationService.GetString("Acc_OAuthAppleBtn")}",
+                "oauth_microsoft" => $" - {LocalizationService.GetString("Acc_OAuthMicrosoftBtn")}",
                 "oauth_qq" => " - QQ",
                 "oauth_wechat" => $" - {LocalizationService.GetString("Acc_OAuthWechatBtn")}",
                 _ => string.Empty
@@ -2033,7 +2036,7 @@ public sealed partial class AccountPage : Page
         BtnWizardBack.IsEnabled = !busy;
         BtnHaveOtpSkip.IsEnabled = !busy && CanAttemptAuth;
         BtnChangeWizardEmail.IsEnabled = !busy;
-        WizardBusyRing.IsActive = busy;
+        WizardBusyRing.IsActive = busy && IsLoaded && App.MainWindowInstance?.PresentationPaused != true;
         WizardBusyRing.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         ApplyAuthAvailabilityUi();
         ApplyHostSecurityLockdown();

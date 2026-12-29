@@ -362,6 +362,12 @@
                                                    VerticalAlignment="Center"
                                                    TextTrimming="CharacterEllipsis" />
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                            <Button x:Name="WizardSteamBtn" CornerRadius="6" Click="WizardSteamBtn_Click">
+                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                    <FontIcon Glyph="&#xE7FC;" FontSize="15"/>
+                                                    <TextBlock x:Name="SteamLibraryLabel" />
+                                                </StackPanel>
+                                            </Button>
                                             <Button x:Name="WizardDrivesBtn"
                                                     CornerRadius="6"
                                                     Click="WizardDrivesBtn_Click" />
@@ -546,5 +552,72 @@
             </ScrollViewer>
         </Grid>
 
+        <Grid x:Name="SteamDetailView" Visibility="Collapsed" RowSpacing="14">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Button x:Name="SteamBack" Click="SteamBack_Click" CornerRadius="8">
+                    <FontIcon Glyph="&#xE72B;" FontSize="15"/>
+                </Button>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="SteamTitle" TextTrimming="CharacterEllipsis" FontSize="21" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="SteamTarget" TextTrimming="CharacterEllipsis" FontSize="12"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                </StackPanel>
+                <Button x:Name="SteamManage" Grid.Column="2" CornerRadius="8" Click="SteamManage_Click"/>
+            </Grid>
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="13" Padding="0,0,8,20">
+                    <Grid Height="215" CornerRadius="14" Background="#18293C">
+                        <Image x:Name="SteamHero" Stretch="UniformToFill" Opacity=".94"/>
+                        <Grid>
+                            <Grid.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#00101925" Offset="0.24"/>
+                                    <GradientStop Color="#E6091727" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Grid.Background>
+                            <StackPanel VerticalAlignment="Bottom" Margin="22,12" Spacing="4">
+                                <TextBlock x:Name="SteamGameTitle" Foreground="White" FontSize="24" FontWeight="SemiBold"
+                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="SteamGameId" Foreground="#D6FFFFFF" FontSize="13"/>
+                            </StackPanel>
+                        </Grid>
+                        <ProgressRing x:Name="SteamLoading" Width="32" Height="32" VerticalAlignment="Center"
+                                      HorizontalAlignment="Center"/>
+                    </Grid>
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="SteamPlay" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Stretch"
+                                MinHeight="40" CornerRadius="8" Click="SteamPlay_Click"/>
+                        <Button x:Name="SteamCommunity" Grid.Column="1" MinHeight="40" Click="SteamCommunity_Click" CornerRadius="8"/>
+                        <Button x:Name="SteamWorkshop" Grid.Column="2" MinHeight="40" Click="SteamWorkshop_Click" CornerRadius="8"/>
+                    </Grid>
+                    <Button x:Name="SteamAccount" CornerRadius="8" Click="SteamAccount_Click"/>
+                    <TextBlock x:Name="SteamHelp" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                    <InfoBar x:Name="SteamError" Severity="Warning" IsClosable="False"/>
+                    <Border CornerRadius="12" BorderThickness="1" Padding="18" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                            Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+                        <StackPanel Spacing="10">
+                            <TextBlock x:Name="SteamAbout" FontSize="16" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="SteamDescription" TextWrapping="Wrap" IsTextSelectionEnabled="True" LineHeight="22"/>
+                            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="0,5"/>
+                            <StackPanel x:Name="SteamFields" Spacing="9" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
     </Grid>
 </Page>

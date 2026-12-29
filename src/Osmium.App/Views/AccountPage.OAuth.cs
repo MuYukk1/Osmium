@@ -26,6 +26,9 @@ public sealed partial class AccountPage : Page
         => _oauthDiscovery is { Ok: true, Data: { } providers } && provider switch
         {
             "google" => providers.Google,
+            "github" => providers.GitHub,
+            "apple" => providers.Apple,
+            "microsoft" => providers.Microsoft,
             "qq" => providers.Qq,
             "wechat" => providers.Wechat,
             _ => false
@@ -89,10 +92,13 @@ public sealed partial class AccountPage : Page
         BtnChooseRegister.IsEnabled = canAuth;
         BtnChooseReset.IsEnabled = canAuth;
 
-        var visibleButtons = new List<Button>(3);
+        var visibleButtons = new List<Button>(6);
         foreach (var (button, provider) in new[]
                  {
-                     (BtnOAuthGoogle, "google"), (BtnOAuthQq, "qq"), (BtnOAuthWechat, "wechat")
+                     (BtnOAuthGoogle, "google"), (BtnOAuthGitHub, "github"),
+                     (BtnOAuthApple, "apple"),
+                     (BtnOAuthMicrosoft, "microsoft"),
+                     (BtnOAuthQq, "qq"), (BtnOAuthWechat, "wechat")
                  })
         {
             bool visible = IsOAuthProviderAvailable(provider);
@@ -108,12 +114,17 @@ public sealed partial class AccountPage : Page
         }
         else
         {
+            int columns = visibleButtons.Count > 3 ? (visibleButtons.Count + 1) / 2 : visibleButtons.Count;
             OAuthButtonsGrid.ColumnDefinitions.Clear();
+            OAuthButtonsGrid.RowDefinitions.Clear();
+            for (int i = 0; i < columns; i++)
+                OAuthButtonsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             for (int i = 0; i < visibleButtons.Count; i++)
             {
-                OAuthButtonsGrid.ColumnDefinitions.Add(new ColumnDefinition
-                    { Width = new GridLength(1, GridUnitType.Star) });
-                Grid.SetColumn(visibleButtons[i], i);
+                if (i % columns == 0)
+                    OAuthButtonsGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumn(visibleButtons[i], i % columns);
+                Grid.SetRow(visibleButtons[i], i / columns);
             }
 
             OAuthSectionDivider.Visibility = Visibility.Visible;
@@ -125,6 +136,15 @@ public sealed partial class AccountPage : Page
 
     private void BtnOAuthGoogle_Click(object sender, RoutedEventArgs e)
         => _ = StartOAuthLoginFlowAsync("google");
+
+    private void BtnOAuthGitHub_Click(object sender, RoutedEventArgs e)
+        => _ = StartOAuthLoginFlowAsync("github");
+
+    private void BtnOAuthApple_Click(object sender, RoutedEventArgs e)
+        => _ = StartOAuthLoginFlowAsync("apple");
+
+    private void BtnOAuthMicrosoft_Click(object sender, RoutedEventArgs e)
+        => _ = StartOAuthLoginFlowAsync("microsoft");
 
     private void BtnOAuthQq_Click(object sender, RoutedEventArgs e)
         => _ = StartOAuthLoginFlowAsync("qq");
@@ -149,6 +169,9 @@ public sealed partial class AccountPage : Page
     private static string GetOAuthProviderDisplayName(string provider) => provider switch
     {
         "google" => LocalizationService.GetString("Acc_OAuthGoogleBtn"),
+        "github" => LocalizationService.GetString("Acc_OAuthGitHubBtn"),
+        "apple" => LocalizationService.GetString("Acc_OAuthAppleBtn"),
+        "microsoft" => LocalizationService.GetString("Acc_OAuthMicrosoftBtn"),
         "qq" => LocalizationService.GetString("Acc_OAuthQqBtn"),
         "wechat" => LocalizationService.GetString("Acc_OAuthWechatBtn"),
         _ => provider
@@ -454,6 +477,12 @@ public sealed partial class AccountPage : Page
             BtnRetryOAuthBindings.Visibility = _oauthBindingsFailed ? Visibility.Visible : Visibility.Collapsed;
             BtnRetryOAuthBindings.IsEnabled = !_oauthBindingsLoading && !_isBusy;
             RowBindGoogle.Visibility = Visibility.Collapsed;
+            DividerBindGitHub.Visibility = Visibility.Collapsed;
+            RowBindGitHub.Visibility = Visibility.Collapsed;
+            DividerBindApple.Visibility = Visibility.Collapsed;
+            RowBindApple.Visibility = Visibility.Collapsed;
+            DividerBindMicrosoft.Visibility = Visibility.Collapsed;
+            RowBindMicrosoft.Visibility = Visibility.Collapsed;
             DividerBindQq.Visibility = Visibility.Collapsed;
             RowBindQq.Visibility = Visibility.Collapsed;
             DividerBindWechat.Visibility = Visibility.Collapsed;
@@ -466,18 +495,6 @@ public sealed partial class AccountPage : Page
 
         var avail = _oauthBindings.Available;
         var bound = _oauthBindings.Bound;
-        bool showGoogle = avail.Google || bound.Google;
-        bool showQq = avail.Qq || bound.Qq;
-        bool showWechat = avail.Wechat || bound.Wechat;
-
-        if (!showGoogle && !showQq && !showWechat)
-        {
-            ThirdPartyBindingsCard.Visibility = Visibility.Collapsed;
-            return;
-        }
-
-        ThirdPartyBindingsCard.Visibility = Visibility.Visible;
-
         bool hostControlled = App.Engine.Coordinator.IsHostStreaming;
         bool canModify = !hostControlled && !acc.IsLocked && acc.IsProfileComplete && !_isBusy;
 
@@ -486,30 +503,47 @@ public sealed partial class AccountPage : Page
         string bindBtnText = LocalizationService.GetString("Acc_OAuthBindBtn");
         string unbindBtnText = LocalizationService.GetString("Acc_OAuthUnbindBtn");
 
-        RowBindGoogle.Visibility = showGoogle ? Visibility.Visible : Visibility.Collapsed;
-        BindGoogleTitleText.Text = LocalizationService.GetString("Acc_OAuthGoogleBtn");
-        BindGoogleStatusText.Text = bound.Google ? boundText : unboundText;
-        BtnBindGoogle.Content = bound.Google ? unbindBtnText : bindBtnText;
-        BtnBindGoogle.IsEnabled = canModify && (bound.Google || avail.Google);
+        bool anyVisible = false;
+        void UpdateRow(Grid row, Border? divider, TextBlock title, TextBlock status, Button button,
+            string resource, bool available, bool linked)
+        {
+            bool visible = available || linked;
+            row.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (divider is not null)
+                divider.Visibility = visible && anyVisible ? Visibility.Visible : Visibility.Collapsed;
+            title.Text = LocalizationService.GetString(resource);
+            status.Text = linked ? boundText : unboundText;
+            button.Content = linked ? unbindBtnText : bindBtnText;
+            button.IsEnabled = canModify && visible;
+            anyVisible |= visible;
+        }
 
-        RowBindQq.Visibility = showQq ? Visibility.Visible : Visibility.Collapsed;
-        DividerBindQq.Visibility = (showGoogle && showQq) ? Visibility.Visible : Visibility.Collapsed;
-        BindQqTitleText.Text = LocalizationService.GetString("Acc_OAuthQqBtn");
-        BindQqStatusText.Text = bound.Qq ? boundText : unboundText;
-        BtnBindQq.Content = bound.Qq ? unbindBtnText : bindBtnText;
-        BtnBindQq.IsEnabled = canModify && (bound.Qq || avail.Qq);
-
-        RowBindWechat.Visibility = showWechat ? Visibility.Visible : Visibility.Collapsed;
-        DividerBindWechat.Visibility =
-            ((showGoogle || showQq) && showWechat) ? Visibility.Visible : Visibility.Collapsed;
-        BindWechatTitleText.Text = LocalizationService.GetString("Acc_OAuthWechatBtn");
-        BindWechatStatusText.Text = bound.Wechat ? boundText : unboundText;
-        BtnBindWechat.Content = bound.Wechat ? unbindBtnText : bindBtnText;
-        BtnBindWechat.IsEnabled = canModify && (bound.Wechat || avail.Wechat);
+        UpdateRow(RowBindGoogle, null, BindGoogleTitleText, BindGoogleStatusText, BtnBindGoogle,
+            "Acc_OAuthGoogleBtn", avail.Google, bound.Google);
+        UpdateRow(RowBindGitHub, DividerBindGitHub, BindGitHubTitleText, BindGitHubStatusText, BtnBindGitHub,
+            "Acc_OAuthGitHubBtn", avail.GitHub, bound.GitHub);
+        UpdateRow(RowBindApple, DividerBindApple, BindAppleTitleText, BindAppleStatusText, BtnBindApple,
+            "Acc_OAuthAppleBtn", avail.Apple, bound.Apple);
+        UpdateRow(RowBindMicrosoft, DividerBindMicrosoft, BindMicrosoftTitleText, BindMicrosoftStatusText, BtnBindMicrosoft,
+            "Acc_OAuthMicrosoftBtn", avail.Microsoft, bound.Microsoft);
+        UpdateRow(RowBindQq, DividerBindQq, BindQqTitleText, BindQqStatusText, BtnBindQq,
+            "Acc_OAuthQqBtn", avail.Qq, bound.Qq);
+        UpdateRow(RowBindWechat, DividerBindWechat, BindWechatTitleText, BindWechatStatusText, BtnBindWechat,
+            "Acc_OAuthWechatBtn", avail.Wechat, bound.Wechat);
+        ThirdPartyBindingsCard.Visibility = anyVisible ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void BtnBindGoogle_Click(object sender, RoutedEventArgs e)
         => _ = HandleOAuthBindingActionAsync("google");
+
+    private void BtnBindGitHub_Click(object sender, RoutedEventArgs e)
+        => _ = HandleOAuthBindingActionAsync("github");
+
+    private void BtnBindApple_Click(object sender, RoutedEventArgs e)
+        => _ = HandleOAuthBindingActionAsync("apple");
+
+    private void BtnBindMicrosoft_Click(object sender, RoutedEventArgs e)
+        => _ = HandleOAuthBindingActionAsync("microsoft");
 
     private void BtnBindQq_Click(object sender, RoutedEventArgs e)
         => _ = HandleOAuthBindingActionAsync("qq");
@@ -520,6 +554,9 @@ public sealed partial class AccountPage : Page
     private bool IsOAuthProviderBound(string provider) => _oauthBindings != null && provider switch
     {
         "google" => _oauthBindings.Bound.Google,
+        "github" => _oauthBindings.Bound.GitHub,
+        "apple" => _oauthBindings.Bound.Apple,
+        "microsoft" => _oauthBindings.Bound.Microsoft,
         "qq" => _oauthBindings.Bound.Qq,
         "wechat" => _oauthBindings.Bound.Wechat,
         _ => false

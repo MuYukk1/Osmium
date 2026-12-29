@@ -30,6 +30,9 @@
 		BE46EA009C37101F00589A05 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE46EA009C37101F00589A06 /* InfoPlist.strings */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		3C083FBC95E84DBA91EC5381 /* NativeClipboardFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB1465BCCA44E70A490333E /* NativeClipboardFormat.swift */; };
+		4246A437AF126F03B81FE04C = {isa = PBXBuildFile; fileRef = 67340777B60420E1FA839444; };
+		EB5AB1C309454F848F572115 = {isa = PBXBuildFile; fileRef = 3A34707D9A2F4462BCD5716F; };
+		C6EB8DAB744C47C9A84151BB = {isa = PBXBuildFile; fileRef = B19DCA299EA2418AB46E97F5; };
 		568517ACF59415FAD753D70E /* ClipboardProviderBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43FD9A005EDD984C98D2327A /* ClipboardProviderBridge.swift */; };
 		60FECFEC3D1398AB920AB8FE /* ClipboardProviderIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE39E00A9145EE5A127163C /* ClipboardProviderIPC.swift */; };
 		6DBFBDBCD75502D10D96E99E /* ClipboardProviderIPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEE39E00A9145EE5A127163C /* ClipboardProviderIPC.swift */; };
@@ -115,6 +118,9 @@
 		98E241A2CDD737436C50EA5B /* ClipboardFileProvider.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = ClipboardFileProvider.entitlements; sourceTree = "<group>"; };
 		AEE39E00A9145EE5A127163C /* ClipboardProviderIPC.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClipboardProviderIPC.swift; sourceTree = "<group>"; };
 		CEB1465BCCA44E70A490333E /* NativeClipboardFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/NativeClipboardFormat.swift; sourceTree = SOURCE_ROOT; };
+		67340777B60420E1FA839444 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/OsmiumAppleLogin.swift; sourceTree = SOURCE_ROOT; };
+		3A34707D9A2F4462BCD5716F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/OsmiumDeviceKey.swift; sourceTree = SOURCE_ROOT; };
+		B19DCA299EA2418AB46E97F5 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/OsmiumCrashDiagnostics.swift; sourceTree = SOURCE_ROOT; };
 		E9D37EDDA8FB8E6C6887D981 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -216,6 +222,9 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				21894DD420AF4BCB94EDF324 /* OsmiumNativePlugin.swift */,
 				CEB1465BCCA44E70A490333E /* NativeClipboardFormat.swift */,
+				67340777B60420E1FA839444,
+				3A34707D9A2F4462BCD5716F,
+				B19DCA299EA2418AB46E97F5,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
 				33CC11242044D66E0003C045 /* Resources */,
@@ -442,6 +451,9 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				21894DD520AF4BCB94EDF324 /* OsmiumNativePlugin.swift in Sources */,
 				3C083FBC95E84DBA91EC5381 /* NativeClipboardFormat.swift in Sources */,
+				4246A437AF126F03B81FE04C,
+				EB5AB1C309454F848F572115,
+				C6EB8DAB744C47C9A84151BB,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 				60FECFEC3D1398AB920AB8FE /* ClipboardProviderIPC.swift in Sources */,

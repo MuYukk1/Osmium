@@ -13,7 +13,7 @@ import 'package:osmium_mobile/ui/session/widgets/session_signals.dart';
 ///
 /// Renders a minimalist OLED-black canvas with a centered dual-arc rotating
 /// halo around the Osmium emblem, the target host title, and live connection
-/// stage text. Crossfades away as the first video frame arrives.
+/// stage text. Fades away as the first video frame arrives.
 class ConnectTransitionOverlay extends StatefulWidget {
   const ConnectTransitionOverlay({
     super.key,
@@ -45,10 +45,9 @@ class _ConnectTransitionOverlayState extends State<ConnectTransitionOverlay>
     super.initState();
     _fade = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 220),
-      reverseDuration: const Duration(milliseconds: 180),
-      value: 1,
-    )..addStatusListener(_onFadeStatus);
+      duration: const Duration(milliseconds: 80),
+      value: _videoReady ? 0 : 1,
+    );
     _spin = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
@@ -86,59 +85,42 @@ class _ConnectTransitionOverlayState extends State<ConnectTransitionOverlay>
   @override
   void dispose() {
     _visibility.removeListener(_syncVisibility);
-    _fade.removeStatusListener(_onFadeStatus);
     _fade.dispose();
     _spin.dispose();
     _breathe.dispose();
     super.dispose();
   }
 
-  void _onFadeStatus(AnimationStatus status) {
-    if (status == AnimationStatus.dismissed) {
-      _spin.stop();
-      _breathe.stop();
-    }
-  }
+  bool get _videoReady =>
+      widget.signals.phase.value == SessionPhase.streaming &&
+      widget.signals.firstFrame.value;
 
   bool _isErrorPhase(SessionPhase phase) =>
       phase == SessionPhase.failed || phase == SessionPhase.ended;
 
   void _syncVisibility() {
     if (!mounted || !_ready) return;
-    final phase = widget.signals.phase.value;
-    final firstFrame = widget.signals.firstFrame.value;
-    final show = !(phase == SessionPhase.streaming && firstFrame);
-    final isError = _isErrorPhase(phase);
     final reduced = OsmiumMotion.reduced(context);
 
-    if (show) {
-      if (_fade.value < 1) {
-        if (reduced) {
-          _fade.value = 1;
-        } else {
-          _fade.forward();
-        }
+    if (_videoReady) {
+      _spin.stop();
+      _breathe.stop();
+      if (reduced) {
+        _fade.value = 0;
+      } else if (!_fade.isDismissed && !_fade.isAnimating) {
+        _fade.reverse();
       }
-      if (!reduced && !isError) {
-        if (!_spin.isAnimating) _spin.repeat();
-        if (!_breathe.isAnimating) _breathe.repeat(reverse: true);
-      } else {
-        _spin.stop();
-        _breathe.stop();
-      }
+      return;
+    }
+
+    // Immediately cover the previous texture on disconnect or retry.
+    _fade.value = 1;
+    if (reduced || _isErrorPhase(widget.signals.phase.value)) {
+      _spin.stop();
+      _breathe.stop();
     } else {
-      if (_fade.value > 0) {
-        if (reduced) {
-          _fade.value = 0;
-          _spin.stop();
-          _breathe.stop();
-        } else {
-          _fade.reverse();
-        }
-      } else {
-        _spin.stop();
-        _breathe.stop();
-      }
+      if (!_spin.isAnimating) _spin.repeat();
+      if (!_breathe.isAnimating) _breathe.repeat(reverse: true);
     }
   }
 
@@ -160,7 +142,6 @@ class _ConnectTransitionOverlayState extends State<ConnectTransitionOverlay>
           widget.signals.statusText,
           widget.signals.errorMessage,
           widget.signals.hostName,
-          widget.signals.firstFrame,
         ]),
         builder: (context, _) => _buildContent(context),
       ),

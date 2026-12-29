@@ -1,0 +1,28 @@
+<Project>
+    <PropertyGroup>
+        <OsmiumWinUIGraphics Condition="'$(OsmiumWinUIGraphics)' == '' and '$(Configuration)' == 'Release'">true</OsmiumWinUIGraphics>
+        <_UseOsmiumWinUI Condition="'$(OsmiumWinUIGraphics)' == 'true' and '$(DesignTimeBuild)' != 'true' and '$(WindowsAppSDKSelfContained)' == 'true' and '$(OS)' == 'Windows_NT'">true</_UseOsmiumWinUI>
+        <_WinUIGraphicsScript>$(MSBuildThisFileDirectory)Build-WinUIRuntime.ps1</_WinUIGraphicsScript>
+        <_WinUIGraphicsRoot>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(BaseIntermediateOutputPath)', 'winui-graphics', '$(RuntimeIdentifier)'))</_WinUIGraphicsRoot>
+    </PropertyGroup>
+    <Target Name="PrepareOsmiumWinUIRuntime" Condition="'$(_UseOsmiumWinUI)' == 'true'">
+        <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' and '$(RuntimeIdentifier)' != 'win-arm64'" Text="Unknown architecture for the WinUI runtime." />
+        <PropertyGroup>
+            <_WinUIArch>$(RuntimeIdentifier.Substring(4))</_WinUIArch>
+        </PropertyGroup>
+        <Exec EnvironmentVariables="PSModulePath=$(SystemRoot)\System32\WindowsPowerShell\v1.0\Modules" Command="powershell.exe -NoProfile -NonInteractive -File &quot;$(_WinUIGraphicsScript)&quot; -Architecture &quot;$(_WinUIArch)&quot; -Version &quot;$(OsmiumWinUISdk)&quot; -Destination &quot;$(_WinUIGraphicsRoot)&quot;" />
+        <ItemGroup>
+            <_WinUIAttribution Include="$(_WinUIGraphicsRoot)\LICENSE.txt;$(_WinUIGraphicsRoot)\NOTICE.txt" />
+        </ItemGroup>
+    </Target>
+    <Target Name="InstallOsmiumWinUIRuntime" AfterTargets="Build" DependsOnTargets="PrepareOsmiumWinUIRuntime"
+            Condition="'$(_UseOsmiumWinUI)' == 'true' and '$(TargetDir)' != ''">
+        <Copy SourceFiles="$(_WinUIGraphicsRoot)\Microsoft.ui.xaml.dll" DestinationFolder="$(TargetDir)" />
+        <Copy SourceFiles="@(_WinUIAttribution)" DestinationFolder="$(TargetDir)licenses\WinUI" />
+    </Target>
+    <Target Name="PublishOsmiumWinUIRuntime" AfterTargets="Publish" DependsOnTargets="PrepareOsmiumWinUIRuntime"
+            Condition="'$(_UseOsmiumWinUI)' == 'true' and '$(PublishDir)' != ''">
+        <Copy SourceFiles="$(_WinUIGraphicsRoot)\Microsoft.ui.xaml.dll" DestinationFolder="$(PublishDir)" />
+        <Copy SourceFiles="@(_WinUIAttribution)" DestinationFolder="$(PublishDir)licenses\WinUI" />
+    </Target>
+</Project>

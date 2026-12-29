@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:osmium_network/cloud_providers.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
@@ -184,6 +185,18 @@ class _AboutPageState extends State<AboutPage> {
                           ),
                         );
                       },
+                    ),
+                    const SizedBox(height: 22),
+                    CloudProviders(
+                      label: l10n.cloudProviderLabel,
+                      lambda: l10n.cloudProviderLambda,
+                      conjunction: l10n.cloudProviderAnd,
+                      aliyun: l10n.cloudProviderAliyun,
+                      style: TextStyle(
+                        fontFamily: OsmiumTheme.fontFamily,
+                        fontSize: 13,
+                        color: OsmiumColors.textSecondary(isDark),
+                      ),
                     ),
                   ],
                 );

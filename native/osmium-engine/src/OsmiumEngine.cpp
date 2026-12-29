@@ -21,6 +21,8 @@
 #include "DisplayRecovery.h"
 #include "HostDisplayMirror.h"
 #include "HostSystemAgent.h"
+#include "HostInk.h"
+#include "LocalConsent.h"
 #include "HostCapture.h"
 #include "WindowsCursor.h"
 #include "HostDisplaySettings.h"
@@ -391,7 +393,12 @@ namespace
         uint8_t colorFlags = 0;
         bool updated = false;
         bool privacyActive = false;
+        bool prefetchedGdi = false;
         uint64_t captureTimeUs = 0;
+        uint64_t captureStartUs = 0;
+        uint64_t captureEndUs = 0;
+        uint64_t encodeStartUs = 0;
+        uint64_t preparedUs = 0;
         uint64_t encodedUs = 0;
         std::vector<EncodedPacket> packets;
     };
@@ -414,6 +421,7 @@ namespace
 
     struct HostSessionContext
     {
+        const uint64_t sessionStartUs = NowMicros();
         OsmiumTransport* transport = nullptr;
         std::atomic<OsmiumTransport*> audioTransport{nullptr};
         std::mutex audioAttachMutex;
@@ -428,6 +436,7 @@ namespace
 
         HostCapture capture;
         HostPrivacyScreen privacyScreen;
+        ink::HostInk annotation;
         HostEncodeWorker primaryWorker;
         std::array<std::unique_ptr<HostEncodeWorker>, 2> recoveryWorkers;
         std::atomic<HostEncodeWorker*> activeWorker{&primaryWorker};
@@ -482,6 +491,7 @@ namespace
         int32_t mouseMode = 0;
         bool hideHostCursorInHostMode = true;
         bool hideHostCursorOnSecureDesktop = false;
+        bool webNativeMouseCursor = false;
         uint64_t cursorImageReceived = 0;
         int32_t cursorImageMode = -1;
         bool refreshControllerCursor = false;
@@ -674,6 +684,7 @@ namespace
 
     void SelectSessionDisplay(HostSessionContext* ctx, int32_t index, const std::wstring& name)
     {
+        ctx->annotation.Clear();
         ctx->activeDisplayIndex = index;
         ctx->sessionDisplayName = name;
         ctx->captureFpsLimit = 0;
@@ -1756,6 +1767,7 @@ namespace
 
     bool ShouldCaptureHostCursor(const HostSessionContext* ctx)
     {
+        if (ctx->webNativeMouseCursor) return true;
         if (ctx->isExtendedDisplay) return ctx->config.captureCursor != 0;
         if (ctx->desktopPairActive.load(std::memory_order_relaxed)) return false;
         if (!ctx->config.allowInputControl) return ctx->config.captureCursor != 0;
@@ -2118,6 +2130,8 @@ namespace
 
             const uint32_t firstFrameId = ctx->frameIdCounter.load();
             bool sentAnyPacket = false;
+            uint64_t firstFrameSentUs = 0;
+            uint64_t firstChunkSentUs = 0;
             for (const auto& ep : job.packets)
             {
                 if (!OnPath(job)) break;
@@ -2232,7 +2246,10 @@ namespace
                         memcpy(chunkBuf.data() + sizeof(proto::VideoChunkHeader), payload.data() + offset,
                                sliceLen);
 
-                        if (!SendPacket(job, proto::AppPacketType::VideoChunk) && isRelayRoute)
+                        const bool accepted = SendPacket(job, proto::AppPacketType::VideoChunk);
+                        if (accepted && ci == 0 && waitingForPipelineKeyframe && !firstFrameLogged)
+                            firstChunkSentUs = NowMicros();
+                        if (!accepted && isRelayRoute)
                         {
                             waitingForPipelineKeyframe = true;
                             ctx->idrRecoveryPending.store(true, std::memory_order_release);
@@ -2249,7 +2266,12 @@ namespace
                     }
                     if (waitingForPipelineKeyframe && failures == failuresBeforePass &&
                         OnPath(job))
+                    {
                         waitingForPipelineKeyframe = false;
+                        // All data chunks were accepted. Exclude optional parity
+                        // and redundant passes from time to the first keyframe.
+                        if (!firstFrameLogged && !firstFrameSentUs) firstFrameSentUs = NowMicros();
+                    }
 
                     size_t pi = 0;
                     for (const auto& blk : fecPlan.blocks)
@@ -2333,6 +2355,23 @@ namespace
                     }
                 }
                 sentAnyPacket = true;
+            }
+            if (firstFrameSentUs)
+            {
+                firstFrameLogged = true;
+                OSM_LOG_INFO("Host first keyframe sent (sessionMs=%.2f captureMs=%.2f handoffMs=%.2f "
+                             "encodeMs=%.2f queueMs=%.2f sendMs=%.2f captureToSendMs=%.2f "
+                             "firstChunkMs=%.2f prepareMs=%.2f codecMs=%.2f prefetchedGdi=%d)",
+                             (firstFrameSentUs - ctx->sessionStartUs) / 1000.0,
+                             (job.captureEndUs - job.captureStartUs) / 1000.0,
+                             (job.encodeStartUs - job.captureEndUs) / 1000.0,
+                             (job.encodedUs - job.encodeStartUs) / 1000.0,
+                             (sendStartUs - job.encodedUs) / 1000.0,
+                             (firstFrameSentUs - sendStartUs) / 1000.0,
+                             (firstFrameSentUs - job.captureStartUs) / 1000.0,
+                             firstChunkSentUs ? (firstChunkSentUs - ctx->sessionStartUs) / 1000.0 : -1.0,
+                             (job.preparedUs - job.encodeStartUs) / 1000.0,
+                             (job.encodedUs - job.preparedUs) / 1000.0, job.prefetchedGdi ? 1 : 0);
             }
             if (sentAnyPacket)
             {
@@ -2486,6 +2525,7 @@ namespace
 
         HostSessionContext* ctx;
         bool waitingForPipelineKeyframe = true;
+        bool firstFrameLogged = false;
         uint64_t lastRelayResyncMs = 0;
         uint32_t failures = 0;
         ScopedHighResTimer timer;
@@ -2566,9 +2606,11 @@ namespace
             completion.updated = frame.updated;
             completion.pq = frame.isHdr10Pq;
             completion.startedUs = NowMicros();
+            job.encodeStartUs = completion.startedUs;
             const bool ready = worker->codec.PrepareFrame(frame.pixels.data(), frame.stride, inputFormat,
                                                           frame.pixelRevision, frame.yuv420Texture.Get());
             completion.preparedUs = NowMicros();
+            job.preparedUs = completion.preparedUs;
             if (!ready)
             {
                 completion.encodedUs = completion.preparedUs;
@@ -2633,9 +2675,26 @@ namespace
         {
             completion.ok = ok;
             completion.encodedUs = NowMicros();
-            if (!completion.ok || job.packets.empty() || !sender.OnPath(job)) return;
+            if (!completion.ok || job.packets.empty()) return;
             completion.packets = static_cast<uint32_t>(job.packets.size());
             job.encodedUs = completion.encodedUs;
+            if (session->callbacks.onVideoFrame)
+            {
+                bool accepted = true;
+                for (const auto& packet : job.packets)
+                {
+                    auto bytes = packet.Bytes();
+                    if (bytes.empty() || session->callbacks.onVideoFrame(bytes.data(), static_cast<int32_t>(bytes.size()),
+                            static_cast<int32_t>(packet.codecId), packet.isKeyFrame ? 1 : 0,
+                            job.width, job.height, job.colorFlags, job.captureTimeUs) == 0)
+                    {
+                        accepted = false;
+                        break;
+                    }
+                }
+                if (accepted) return;
+            }
+            if (!sender.OnPath(job)) return;
             handingOff.store(true, std::memory_order_release);
             delivery.Submit(std::move(job));
             handingOff.store(false, std::memory_order_release);
@@ -2666,6 +2725,7 @@ namespace
 
     void HostVideoLoop(HostSessionContext* ctx)
     {
+        const uint64_t videoThreadStartUs = NowMicros();
         HostVideoProgress::Scope videoThread(ctx->videoLoopProgress, "startup");
         ScopedHighResTimer hiResTimer;
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
@@ -2817,6 +2877,7 @@ namespace
             attemptedVirtualName = sessionVirtualSelected ? targetDeviceName : std::wstring{};
             attemptedDesktopPair = false;
 
+            const auto captureInitUs = NowMicros();
             const bool displayChanged =
                 dispIdx != ctx->capture.GetDisplayIndex() || targetDeviceName != captureTargetName;
             if (forceInitCapture || displayChanged || desktopPairRequested != ctx->capture.IsDesktopPair())
@@ -2871,6 +2932,7 @@ namespace
                 ctx->injector.SetTargetDisplayRect(ctx->capture.GetDesktopRect());
                 ctx->textFocus.SetDisplayRect(ctx->capture.GetDesktopRect());
             }
+            const auto captureReadyUs = NowMicros();
             attemptedDesktopPair = ctx->capture.IsDesktopPair();
             if (mirror && mirror->Selected(dispIdx) && !ctx->capture.HasDesktopDuplication())
             {
@@ -3046,6 +3108,14 @@ namespace
                 OSM_LOG_INFO("Using CPU H.264 after NVENC stalled on system-memory input");
                 return true;
             };
+            // When desktop duplication is explicitly unsupported, GDI can
+            // read the initial SDR frame while the codec opens its own device.
+            // Do not move encoder/COM setup or any DXGI calls to that worker.
+            std::jthread initialGdi;
+            if (pipelineGeneration == 1 && physicalDisplay && !sessionVirtualSelected && !desktopPairRequested &&
+                !settings.hdr && (!mirror || !mirror->Active()) && !ctx->stopFlag.load())
+                initialGdi = ctx->capture.BeginInitialGdiFrame(ctx->privacyScreen.ActiveFlag());
+            const auto encoderStartUs = NowMicros();
             if (pipeline.systemNvencBlocked && ctx->config.encoderPreference != 1) opened = openSafeEncoder();
             if (!opened) opened = openEncoder(tryHdr);
             if (tryHdr && !opened)
@@ -3058,6 +3128,19 @@ namespace
             {
                 pipeline.systemNvencBlocked = true;
                 opened = openSafeEncoder();
+            }
+            if (pipelineGeneration == 1)
+            {
+                const auto encoderReadyUs = NowMicros();
+                const bool prefetched = initialGdi.joinable();
+                if (prefetched) initialGdi.join();
+                OSM_LOG_INFO("Host video startup (videoThreadMs=%.2f captureInitMs=%.2f preEncoderMs=%.2f "
+                             "encoderOpenMs=%.2f gdiStarted=%d gdiJoinMs=%.2f)",
+                             (videoThreadStartUs - ctx->sessionStartUs) / 1000.0,
+                             (captureReadyUs - captureInitUs) / 1000.0,
+                             (encoderStartUs - ctx->sessionStartUs) / 1000.0,
+                             (encoderReadyUs - encoderStartUs) / 1000.0, prefetched ? 1 : 0,
+                             (NowMicros() - encoderReadyUs) / 1000.0);
             }
             if (!opened)
             {
@@ -4067,6 +4150,7 @@ namespace
                     if (curLocked != ctx->sessionLocked || curSecure != ctx->secureDesktopActive)
                     {
                         const bool wasRestricted = ctx->sessionLocked || ctx->secureDesktopActive;
+                        if (curLocked) ctx->annotation.Clear();
                         ctx->sessionLocked = curLocked;
                         ctx->secureDesktopActive = curSecure;
                         if (!curLocked || !curSecure) ctx->lockPinReadyAt.store(0);
@@ -4371,6 +4455,9 @@ namespace
                     job.updated = capFrame.updated;
                     job.privacyActive = privacyActive;
                     job.captureTimeUs = capFrame.captureTimeUs;
+                    job.prefetchedGdi = capFrame.prefetchedUs != 0;
+                    job.captureStartUs = job.prefetchedGdi ? capFrame.captureTimeUs : captureStartUs;
+                    job.captureEndUs = job.prefetchedGdi ? capFrame.prefetchedUs : captureEndUs;
                     if (capFrame.isHdr10Pq) job.colorFlags |= proto::kVideoFlagHdr;
                     if (ctx->Encoder().IsYuv444Active()) job.colorFlags |= proto::kVideoFlagYuv444;
                     if (ctx->capture.IsDesktopPair()) job.colorFlags |= proto::kVideoFlagDesktopPair;
@@ -4602,8 +4689,12 @@ namespace
             return false;
         };
 
+        bool consent = false;
         while (!ctx->stopFlag.load())
         {
+            const bool pending = LocalConsent::Active();
+            if (pending && !consent) ctx->desktopInputResetPending.store(true);
+            consent = pending;
             const bool resetDriver = ctx->driverInputResetPending.exchange(false);
             if (ctx->desktopInputResetPending.exchange(false))
             {
@@ -4751,6 +4842,7 @@ namespace
                 lastPeerRxMs = nowMs;
                 const auto* appHdr = reinterpret_cast<const proto::AppPacketHeader*>(plain.data());
                 auto type = static_cast<proto::AppPacketType>(plain[0]);
+                if (LocalConsent::Blocks(plain[0])) continue;
                 if (type != proto::AppPacketType::InputMouseMove) mouseMotion.Flush(applyMotion);
                 if (type == proto::AppPacketType::InputLockPin)
                 {
@@ -4787,6 +4879,7 @@ namespace
                 if (!ctx->config.allowInputControl &&
                     (type == proto::AppPacketType::ControlSystemAction ||
                      type == proto::AppPacketType::ControlMouseMode ||
+                     type == proto::AppPacketType::ControlNativeMouseCursor ||
                      type == proto::AppPacketType::ControlTextFocus ||
                      type == proto::AppPacketType::ControlKeyboard ||
                      type == proto::AppPacketType::ControlVirtualAudio ||
@@ -5197,6 +5290,13 @@ namespace
                     }
                     NotifyHostStatusDirty(ctx);
                 }
+                else if (type == proto::AppPacketType::ControlNativeMouseCursor && plain.size() >= sizeof(proto::ControlNativeMouseCursorPayload))
+                {
+                    const auto* p = reinterpret_cast<const proto::ControlNativeMouseCursorPayload*>(plain.data());
+                    std::lock_guard<std::mutex> lock(ctx->cfgMutex);
+                    ctx->webNativeMouseCursor = p->enabled != 0;
+                    ApplyHostMouseModeLocked(ctx);
+                }
                 else if (type == proto::AppPacketType::ControlVirtualAudio && plain.size() >= sizeof(
                     proto::ControlVirtualAudioPayload))
                 {
@@ -5295,7 +5395,19 @@ namespace
                 }
                 else if (type == proto::AppPacketType::AuxData && plain.size() > sizeof(proto::AppPacketHeader))
                 {
-                    if (ctx->callbacks.onAuxData)
+                    auto data = plain.data() + sizeof(proto::AppPacketHeader);
+                    auto bytes = plain.size() - sizeof(proto::AppPacketHeader);
+                    if (ink::Envelope(data, bytes))
+                    {
+                        if (ink::Valid(data, bytes))
+                        {
+                            std::lock_guard lock(ctx->cfgMutex);
+                            if (!ctx->secureDesktopActive && !ctx->sessionLocked)
+                                ctx->annotation.Receive(data, bytes, ctx->injector.GetTargetDisplayRect());
+                        }
+                        continue;
+                    }
+                    if (ctx->config.allowInputControl && ctx->callbacks.onAuxData)
                     {
                         ctx->callbacks.onAuxData(
                             plain.data() + sizeof(proto::AppPacketHeader),
@@ -6384,9 +6496,8 @@ namespace
         uint64_t lastStalePurgeMs = NowMillis();
         uint64_t lastKeyNackCheckMs = lastStalePurgeMs;
         uint64_t lastStaleKeyLogMs = 0;
-        uint64_t lastPingMs = 0;
+        relaypath::VideoPingSampler videoPing;
         uint64_t lastMuxAudioPingMs = 0;
-        uint64_t lastReportedRttSeq = 0;
         auto lastTransportRoute = ctx->transport->GetTransportRoute();
         uint32_t lastPathMigration = ctx->transport->GetPathMigrationCount();
         uint64_t blackholeWindowStartMs = 0;
@@ -6415,27 +6526,10 @@ namespace
                     SendReliableIdrRequest(ctx->transport);
             }
             uint64_t preNowMs = NowMillis();
-            if (preNowMs - lastPingMs >= osmium::relaypath::P2pPathQuality::kPingIntervalMs)
+            if (videoPing.Due(preNowMs))
             {
                 if (ctx->micDeadlineMs.load()) UpdateClientMic(ctx);
-                lastPingMs = preNowMs;
-                const uint32_t lossX100 = (std::max)(0, ctx->transport->GetCongestionFeedbackLossX100());
-                const uint8_t lossSteps = static_cast<uint8_t>(std::min<uint32_t>(63U, (lossX100 + 19U) / 20U));
-                const uint64_t curRttSeq = ctx->transport->GetRttSampleSeq();
-                const uint32_t rttMs = ctx->transport->GetLastRttMs();
-                const bool freshRtt = rttMs > 0 && curRttSeq != lastReportedRttSeq;
-                lastReportedRttSeq = curRttSeq;
-                proto::PingPongPayload ping{};
-                if (freshRtt || lossSteps > 0)
-                {
-                    ping.hdr.flags = proto::kPingFlagHasTelemetry | static_cast<uint8_t>(lossSteps << 1);
-                    ping.hdr.reserved = freshRtt
-                                            ? static_cast<uint16_t>(std::min(rttMs, 65535U))
-                                            : 0U;
-                }
-                ping.timestampUs = NowMicros();
-                ctx->transport->SendEncrypted(proto::AppPacketType::Ping, &ping, sizeof(ping));
-                ctx->transport->RecordVideoPing(ping.timestampUs, ctx->lastRecvVideoChunkMs.load(std::memory_order_relaxed));
+                videoPing.Send(*ctx->transport, preNowMs, NowMicros(), ctx->receivedFrames.load(std::memory_order_relaxed));
                 SendCursorImageState(ctx, cursorImages.GetReceivedRevision());
             }
 
@@ -8185,9 +8279,17 @@ OSMIUM_API int32_t Osmium_CreateSessionTransport(
     const char* stunHost, uint16_t stunPort, int32_t interfaceOnly, int32_t enableIPv6Direct,
     void** outTransport, char* outLocalCandidatesJson, int32_t jsonBufLen)
 {
+    return Osmium_CreateSessionTransportWithPolicy(stunHost, stunPort, interfaceOnly, enableIPv6Direct,
+                                                    0, outTransport, outLocalCandidatesJson, jsonBufLen);
+}
+
+OSMIUM_API int32_t Osmium_CreateSessionTransportWithPolicy(
+    const char* stunHost, uint16_t stunPort, int32_t interfaceOnly, int32_t enableIPv6Direct,
+    int32_t bypassLocalProxy, void** outTransport, char* outLocalCandidatesJson, int32_t jsonBufLen)
+{
     if (!outTransport) return 0;
     *outTransport = nullptr;
-    auto transport = std::make_unique<OsmiumTransport>(enableIPv6Direct == 1);
+    auto transport = std::make_unique<OsmiumTransport>(enableIPv6Direct == 1, bypassLocalProxy == 1);
     std::string candidates = "[]";
     if ((interfaceOnly || stunHost || stunPort) &&
         !transport->InitializeAndProbeStun(stunHost, stunPort, candidates, !interfaceOnly)) return 0;
@@ -8292,7 +8394,7 @@ OSMIUM_API void Osmium_ConfigureTransportP2pUpgrade(
     auto* t = static_cast<OsmiumTransport*>(transport);
     const int32_t initMs = initialDelayMs > 0 ? initialDelayMs : 38000;
     const int32_t ivMs = intervalMs > 0 ? intervalMs : 45000;
-    t->ConfigureP2pUpgrade(enabled != 0, stunHost, stunPort, initMs, ivMs);
+    t->ConfigureP2pUpgrade(enabled, stunHost, stunPort, initMs, ivMs);
 }
 
 OSMIUM_API int32_t Osmium_GetTransportRoute(void* transport)
@@ -8341,6 +8443,11 @@ OSMIUM_API void Osmium_SetTransportPunchHint(
 {
     if (!transport) return;
     static_cast<OsmiumTransport*>(transport)->SetPunchHint(punchDelayMs, samePublicNetwork != 0);
+}
+
+OSMIUM_API void Osmium_CancelDirectProbe(void* transport)
+{
+    if (transport) static_cast<OsmiumTransport*>(transport)->CancelDirectProbe();
 }
 
 OSMIUM_API void Osmium_CloseTransport(void* transport)
@@ -8917,6 +9024,12 @@ OSMIUM_API void Osmium_HostSetSessionVirtualDisplayPermission(void* hostHandle, 
             ctx->virtualDisplayWork.store(true, std::memory_order_release);
     }
     NotifyHostStatusDirty(ctx);
+}
+
+OSMIUM_API void Osmium_LocalConsent(int32_t begin)
+{
+    if (begin) LocalConsent::Enter();
+    else LocalConsent::Leave();
 }
 
 OSMIUM_API int32_t Osmium_HostSendAuxData(void* hostHandle, const uint8_t* data, int32_t length)
@@ -9717,7 +9830,8 @@ OSMIUM_API int32_t Osmium_ClientSendAuxData(void* clientHandle, const uint8_t* d
     }
 
     auto* ctx = static_cast<EmbeddedClientContext*>(clientHandle);
-    if (ctx->viewOnly || !ctx->transport || ctx->stopFlag.load(std::memory_order_acquire) ||
+    if ((ctx->viewOnly && !ink::Valid(data, static_cast<size_t>(length))) ||
+        !ctx->transport || ctx->stopFlag.load(std::memory_order_acquire) ||
         ctx->remoteEnded.load(std::memory_order_acquire))
     {
         return 0;
@@ -9821,7 +9935,7 @@ OSMIUM_API int32_t Osmium_RunClientSession(
         uint64_t lastStalePurgeMs = NowMillis();
         uint64_t lastKeyNackCheckMs = lastStalePurgeMs;
         uint64_t lastAudioFeedbackMs = 0;
-        uint64_t lastPingMs = 0;
+        relaypath::VideoPingSampler videoPing;
         auto lastSdlRoute = t->GetTransportRoute();
         uint32_t lastSdlMigration = t->GetPathMigrationCount();
         uint64_t sdlBlackholeWindowStartMs = 0;
@@ -9848,17 +9962,8 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 sdlVideoStarveSinceMs = 0;
             }
             uint64_t preNowMs = NowMillis();
-            if (preNowMs - lastPingMs >= 250ULL)
-            {
-                lastPingMs = preNowMs;
-                const uint32_t lossX100 = (std::max)(0, t->GetCongestionFeedbackLossX100());
-                const uint8_t lossSteps = static_cast<uint8_t>(std::min<uint32_t>(63U, (lossX100 + 19U) / 20U));
-                proto::PingPongPayload ping{};
-                ping.hdr.flags = proto::kPingFlagHasTelemetry | static_cast<uint8_t>(lossSteps << 1);
-                ping.hdr.reserved = static_cast<uint16_t>(std::min<uint32_t>(65535U, t->GetLastRttMs()));
-                ping.timestampUs = NowMicros();
-                t->SendEncrypted(proto::AppPacketType::Ping, &ping, sizeof(ping));
-            }
+            if (videoPing.Due(preNowMs))
+                videoPing.Send(*t, preNowMs, NowMicros(), receivedFrames.load(std::memory_order_relaxed));
 
             if (preNowMs - lastAudioFeedbackMs >= 300ULL)
             {
@@ -10036,7 +10141,7 @@ OSMIUM_API int32_t Osmium_RunClientSession(
             {
                 const auto* pong = reinterpret_cast<const proto::PingPongPayload*>(plain.data());
                 const uint64_t nowUs = NowMicros();
-                if (t->RecordPongRtt(pong->timestampUs, nowUs))
+                if (t->RecordPongRtt(pong->timestampUs, nowUs, pong->hdr.flags, pong->hdr.reserved))
                 {
                     const uint64_t pongNowMs = NowMillis();
                     const bool isRelayNow =

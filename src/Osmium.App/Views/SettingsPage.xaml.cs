@@ -214,7 +214,7 @@ public sealed partial class SettingsPage : Page
         HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn;
         RefreshHidMaestroSetting();
         HostRequireDriverConfirmSwitch.IsEnabled = !locked && HostAllowDriverMgmtSwitch.IsOn;
-        HostAllowFileTransferSwitch.IsEnabled = !locked;
+        RefreshSessionClipboardControls(locked);
         HostAllowQuickLaunchSwitch.IsEnabled = !locked;
         bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete;
         HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
@@ -518,6 +518,8 @@ public sealed partial class SettingsPage : Page
 
         HostCaptureAudioSwitch.IsOn = s.HostCaptureAudio;
         HostAllowInputSwitch.IsOn = s.HostAllowInputControl;
+        TermMinutes.Value = Math.Clamp(s.TerminalIdleMinutes, 1, 10080);
+        TermMinutes.IsEnabled = OpenLocalTerm.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked;
         HostCaptureCursorSwitch.IsOn = s.HostCaptureCursor;
         HostWakeDisplayOnConnectSwitch.IsOn = s.HostWakeDisplayOnConnect;
         HostDisableEnergySaverSwitch.IsOn = s.HostDisableEnergySaverDuringSession;
@@ -607,11 +609,14 @@ public sealed partial class SettingsPage : Page
         GamepadMouseSwitch.IsOn = s.GamepadMouse;
         BackgroundGamepadSwitch.IsOn = s.BackgroundGamepad;
         KeepAwakeSwitch.IsOn = s.KeepAwake;
+        CrashReportingSwitch.IsOn = Osmium.Core.Services.CrashReports.Enabled;
         CloseToTraySwitch.IsOn = s.CloseToTray;
         LightweightBackgroundSwitch.IsOn = s.LightweightBackgroundMode;
         ConfirmRemoteWindowCloseSwitch.IsOn = s.ConfirmRemoteWindowClose;
         HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
         ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
+        SessionClipboardSwitch.IsOn = s.AllowSessionClipboard;
+        RefreshSessionClipboardControls(locked);
         SharedClipboardDefaultSwitch.IsOn = s.EnableSharedClipboard;
         SharedClipboardImagesSwitch.IsOn = s.SharedClipboardSyncImages;
         SharedClipboardMaxSizeBox.Value = Math.Clamp(s.SharedClipboardMaxSizeMb, 1, 64);
@@ -669,6 +674,9 @@ public sealed partial class SettingsPage : Page
         RowServiceAutoStart.Description = LocalizationService.GetString("Set_ServiceAutoStartDesc");
 
         SecClipboardTransferTitle.Text = LocalizationService.GetString("Set_SecClipboardTransfer");
+        RowSessionClipboard.Title = LocalizationService.GetString("Set_SessionClipboard");
+        RefreshSessionClipboardControls(App.Engine.Coordinator.IsHostSettingsLocked);
+        AutomationProperties.SetName(SessionClipboardSwitch, RowSessionClipboard.Title);
         RowSharedClipboardDefault.Title = LocalizationService.GetString("Set_SharedClipboardDefault");
         RowSharedClipboardDefault.Description = LocalizationService.GetString("Set_SharedClipboardDefaultDesc");
         RowSharedClipboardImages.Title = LocalizationService.GetString("Set_SharedClipboardImages");
@@ -685,6 +693,11 @@ public sealed partial class SettingsPage : Page
 
         SecLocalLogsTitle.Text = LocalizationService.GetString("Set_SecLocalLogs");
         RowLocalLogs.Title = LocalizationService.GetString("Set_LocalLogsTitle");
+        RowCrashReporting.Title = LocalizationService.GetString("Set_CrashReporting");
+        RowSteamPreferences.Title = LocalizationService.GetString("Steam_Settings");
+        RowSteamPreferences.Description = LocalizationService.GetString("Steam_PolicyHint");
+        BtnSteamPreferences.Content = LocalizationService.GetString("Steam_Manage");
+        RowCrashReporting.Description = LocalizationService.GetString("Set_CrashReportingDesc");
         RowShellCredentials.Title = LocalizationService.GetString("Shell_Credentials");
         RowShellCredentials.Description = LocalizationService.GetString("Shell_CredentialsDescription");
         ManageShellCredentialsButton.Content = LocalizationService.GetString("Shell_ManageCredentials");
@@ -749,6 +762,11 @@ public sealed partial class SettingsPage : Page
 
         RowHostAudio.Title = LocalizationService.GetString("Host_RowAudio");
         RowHostInput.Title = LocalizationService.GetString("Host_RowInput");
+        RowTermTimeout.Title = LocalizationService.GetString("Term_IdleTime");
+        RowTermTimeout.Description = LocalizationService.GetString("Term_IdleInfo");
+        RowLocalTerm.Title = LocalizationService.GetString("Term_Local");
+        RowLocalTerm.Description = LocalizationService.GetString("Term_LocalInfo");
+        OpenLocalTerm.Content = LocalizationService.GetString("Term_Manage");
         RowHostCursor.Title = LocalizationService.GetString("Host_RowCursor");
         RowHostWakeDisplayOnConnect.Title = LocalizationService.GetString("Host_RowWakeDisplayOnConnect");
         RowHostWakeDisplayOnConnect.Description = LocalizationService.GetString("Host_RowWakeDisplayOnConnectDesc");
@@ -757,6 +775,7 @@ public sealed partial class SettingsPage : Page
         RowHostAllowPrivacyScreen.Title = LocalizationService.GetString("Host_AllowPrivacyScreen");
         RowHostAllowPrivacyScreen.Description = LocalizationService.GetString("Host_PrivacyScreenExitHint");
         RowHostPrivacyWallpaper.Title = LocalizationService.GetString("Host_PrivacyWallpaper");
+        RowHostPrivacyWallpaper.Description = LocalizationService.GetString("Host_PrivacyWallpaperHint");
         HostResetPrivacyWallpaperBtn.Content = LocalizationService.GetString("Host_PrivacyWallpaperReset");
         RefreshPrivacyWallpaperButtons();
         RowHostSystemService.Title = LocalizationService.GetString("Host_RowSystemService");
@@ -956,6 +975,10 @@ public sealed partial class SettingsPage : Page
         var iosLabel = LocalizationService.GetString("About_PlatformIos");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AboutPlatformIosLogo, iosLabel);
         ToolTipService.SetToolTip(AboutPlatformIosLogo, iosLabel);
+        AboutCloudLabel.Text = LocalizationService.GetString("About_CloudProviderLabel");
+        AboutCloudLambda.Text = LocalizationService.GetString("About_CloudProviderLambda");
+        AboutCloudJoin.Text = LocalizationService.GetString("About_CloudProviderAnd");
+        AboutCloudAliyun.Text = LocalizationService.GetString("About_CloudProviderAliyun");
         AboutFooterCopyrightText.Text = LocalizationService.GetString("About_Copyright");
         AboutVersionText.Text = LocalizationService.Format("About_VersionFmt", AppVersionInfo.Current);
         RowAboutVersion.Title = LocalizationService.GetString("About_RowVersion");
@@ -1105,6 +1128,28 @@ public sealed partial class SettingsPage : Page
         settings.StandaloneFileTransferExplicitlyEnabled = enabled;
         App.Engine.SettingsService.SaveSettings();
         await App.Engine.SyncSignalingStatusAsync();
+    }
+
+    private ShellAssistanceWindow? _hostTerminals;
+
+    private void OpenLocalTerm_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+        if (_hostTerminals is { } active) { active.Activate(); return; }
+        var panel = new ShellAssistanceWindow(App.Engine.Coordinator.LocalTerminalControl, "");
+        _hostTerminals = panel;
+        panel.Closed += (_, _) => _hostTerminals = null;
+        panel.Activate();
+    }
+
+    private void TermMinutes_Changed(NumberBox sender, NumberBoxValueChangedEventArgs args)
+    {
+        if (_loading || App.Engine.Coordinator.IsHostSettingsLocked || !double.IsFinite(args.NewValue)) return;
+        var settings = App.Engine.SettingsService.Settings;
+        int minutes = Math.Clamp((int)Math.Round(args.NewValue), 1, 10080);
+        if (settings.TerminalIdleMinutes == minutes) return;
+        settings.TerminalIdleMinutes = minutes;
+        App.Engine.SettingsService.SaveSettings();
     }
 
     private void HostPermissionSwitch_Toggled(object sender, RoutedEventArgs e)

@@ -78,7 +78,8 @@ namespace osmium::proto
         P2pUpgradeControl = 0x51,
         P2pPathProbe = 0x52,
         ControlSuperScreen = 0x53,
-        // OsmiumX private extension range (0xE0+) to avoid colliding with upstream opcodes (e.g. 0x54).
+        ControlNativeMouseCursor = 0x54,
+        // OsmiumX private extension range (0xE0+) to avoid colliding with upstream opcodes.
         MtuProbe = 0xE0,
         MtuProbeAck = 0xE1
     };
@@ -596,6 +597,12 @@ namespace osmium::proto
     constexpr uint16_t kCursorShapePin = 32671;
     constexpr uint16_t kCursorShapePerson = 32672;
 
+    struct ControlNativeMouseCursorPayload
+    {
+        AppPacketHeader hdr;
+        int32_t enabled;
+    };
+
     struct HostCursorShapePayload
     {
         AppPacketHeader hdr;
@@ -737,6 +744,7 @@ namespace osmium::proto
         case AppPacketType::AudioControl:
         case AppPacketType::ControlVirtualAudio:
         case AppPacketType::ControlSystemAction:
+        case AppPacketType::ControlNativeMouseCursor:
         case AppPacketType::HostTextFocus:
         case AppPacketType::HostStatusJson:
         case AppPacketType::HostCursorShape:

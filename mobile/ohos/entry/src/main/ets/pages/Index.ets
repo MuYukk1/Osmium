@@ -3,6 +3,7 @@ import common from '@ohos.app.ability.common';
 import { webview } from '@kit.ArkWeb'
 import { SessionInput } from '../bridge/SessionInput'
 import { Verification } from '../bridge/Verification'
+import { FeedbackWebView, FeedbackWebViewHost } from '../bridge/FeedbackWebView'
 import { FlutterPage } from '@ohos/flutter_ohos'
 
 let storage = LocalStorage.getShared()
@@ -15,7 +16,13 @@ struct Index {
   @LocalStorageLink('viewId') viewId: string = "";
 
   @StorageLink('osmiumVerificationUrl') challenge: string = ''
+  @StorageLink('osmiumFeedbackUrl') feedbackUrl: string = ''
+  @StorageLink('osmiumFeedbackSuggest') feedbackSuggest: boolean = false
+  @StorageLink('osmiumFeedbackPopupUrl') feedbackPopupUrl: string = ''
   private web = new webview.WebviewController()
+  private feedbackWeb = new webview.WebviewController()
+  private feedbackPopupWeb = new webview.WebviewController()
+  private feedbackHost = new FeedbackWebViewHost(this.context)
 
   @Builder
   launchScreen() {
@@ -52,6 +59,59 @@ struct Index {
         }
         .width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_background'))
         .padding({ top: 40, bottom: 24 })
+      } else if (this.feedbackUrl.length > 0) {
+        Stack() {
+          Column() {
+            Row() {
+              Blank()
+              Text(this.feedbackSuggest ? $r('app.string.feedback_suggest') : $r('app.string.feedback_title')).fontSize(18)
+              Blank()
+              Button('×', { type: ButtonType.Circle })
+                .onClick(() => FeedbackWebView.close())
+            }.width('100%').padding(12)
+            Web({ src: this.feedbackUrl, controller: this.feedbackWeb })
+              .width('100%').layoutWeight(1)
+              .javaScriptAccess(true).domStorageAccess(true).fileAccess(false)
+              .javaScriptProxy({ object: this.feedbackHost, name: 'OsmiumFeedbackHost',
+                methodList: ['postMessage', 'saveAttachment'], controller: this.feedbackWeb })
+              .onShowFileSelector((event) => {
+                if (!event) return false
+                const result = event.result
+                FeedbackWebView.choose(this.context, event.fileSelector.getMode() === FileSelectorMode.FileOpenMultipleMode)
+                  .then((files: string[]) => result.handleFileList(files))
+                return true
+              })
+              .onLoadIntercept((event) => event !== undefined && FeedbackWebView.intercept(
+                event.data.getRequestUrl(), event.data.isMainFrame(), false))
+              .onPageBegin((event) => {
+                if (event) FeedbackWebView.pageStarted(event.url)
+              })
+              .onPageEnd((event) => {
+                if (event) FeedbackWebView.pageFinished(event.url, this.feedbackWeb)
+              })
+          }
+          .width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_background'))
+          .padding({ top: 40, bottom: 24 })
+          if (this.feedbackPopupUrl.length > 0) {
+            Column() {
+              Row() {
+                Blank()
+                Text(this.feedbackSuggest ? $r('app.string.feedback_suggest') : $r('app.string.feedback_title')).fontSize(18)
+                Blank()
+                Button('×', { type: ButtonType.Circle })
+                  .onClick(() => FeedbackWebView.closePopup())
+              }.width('100%').padding(12)
+              Web({ src: this.feedbackPopupUrl, controller: this.feedbackPopupWeb })
+                .width('100%').layoutWeight(1)
+                .javaScriptAccess(true).domStorageAccess(true).fileAccess(false)
+                .onLoadIntercept((event) => event !== undefined && FeedbackWebView.intercept(
+                  event.data.getRequestUrl(), event.data.isMainFrame(), true))
+            }
+            .width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_background'))
+            .padding({ top: 40, bottom: 24 })
+          }
+        }
+        .width('100%').height('100%')
       }
     }
     .height('100%').width('100%')
@@ -64,6 +124,14 @@ struct Index {
   onBackPress(): boolean {
     if (this.challenge.length > 0) {
       Verification.close(false)
+      return true
+    }
+    if (this.feedbackPopupUrl.length > 0) {
+      FeedbackWebView.closePopup()
+      return true
+    }
+    if (this.feedbackUrl.length > 0) {
+      FeedbackWebView.close()
       return true
     }
     this.context.eventHub.emit(EVENT_BACK_PRESS)

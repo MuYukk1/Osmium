@@ -52,6 +52,17 @@ class _PairingClient implements LanClient {
 }
 
 void main() {
+  test('desktop clipboard defaults on and respects saved choices', () {
+    for (final settings in [const OsmiumSettings(), OsmiumSettings.fromJson({})]) {
+      expect(settings.sharedClipboardEnabled, isTrue);
+      expect(settings.fileTransferEnabled, isTrue);
+      expect(settings.hostAllowClipboard, isTrue);
+      expect(settings.hostAllowFileTransfer, isTrue);
+    }
+    final saved = const OsmiumSettings(hostAllowClipboard: false).toJson();
+    expect(OsmiumSettings.fromJson(saved).hostAllowClipboard, isFalse);
+  });
+
   test('language settings persist and placeholders preserve user text', () {
     expect(OsmiumSettings.fromJson({}).languagePreference, AppLanguage.system);
     final saved = OsmiumSettings(languagePreference: AppLanguage.parse('en'))

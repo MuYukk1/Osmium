@@ -84,6 +84,7 @@ public sealed partial class AccountPage : Page
         RefreshViewState();
         ApplyTabSelection(_currentTabIndex, animate: false);
         _loading = false;
+        SetPresentationPaused(App.MainWindowInstance?.PresentationPaused == true);
 
         if (App.Engine.AccountService.IsLoggedIn)
         {
@@ -96,9 +97,17 @@ public sealed partial class AccountPage : Page
         }
     }
 
+    internal void SetPresentationPaused(bool paused)
+    {
+        AgreementsLoading.IsIndeterminate = !paused && AgreementsLoading.Visibility == Visibility.Visible;
+        WizardBusyRing.IsActive = !paused && WizardBusyRing.Visibility == Visibility.Visible;
+        QrLoadingRing.IsActive = !paused && QrLoadingRing.Visibility == Visibility.Visible && _qrCts != null;
+    }
+
     private void AccountPage_Unloaded(object sender, RoutedEventArgs e)
     {
         App.Engine.AccountService.AgreementsChanged -= OnAgreementsChanged;
+        SetPresentationPaused(true);
         ResetAgreementConsent();
         App.Engine.AccountService.SessionChanged -= OnAccountSessionChanged;
         App.Engine.AccountService.SameAccountDevicesChanged -= OnSameAccountDevicesChanged;
@@ -224,6 +233,9 @@ public sealed partial class AccountPage : Page
         ModeResetDescText.Text = LocalizationService.GetString("Acc_ModeResetDesc");
         OAuthSectionTitleText.Text = LocalizationService.GetString("Acc_OAuthSectionTitle");
         OAuthGoogleBtnText.Text = LocalizationService.GetString("Acc_OAuthGoogleBtn");
+        OAuthGitHubBtnText.Text = LocalizationService.GetString("Acc_OAuthGitHubBtn");
+        OAuthAppleBtnText.Text = LocalizationService.GetString("Acc_OAuthAppleBtn");
+        OAuthMicrosoftBtnText.Text = LocalizationService.GetString("Acc_OAuthMicrosoftBtn");
         OAuthQqBtnText.Text = LocalizationService.GetString("Acc_OAuthQqBtn");
         OAuthWechatBtnText.Text = LocalizationService.GetString("Acc_OAuthWechatBtn");
 

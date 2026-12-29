@@ -15,7 +15,9 @@ public static class WindowsUpdateLocation
     public static bool RequiresRecovery(string root) =>
         File.Exists(Path.Combine(root, ".osmium-update", "journal.json")) || File.Exists(ServiceRestartPath(root));
 
-    public static bool IsInstalling(string root) => IsLocked(InstallLock(root));
+    public static bool IsInnoInstalling(string root) => IsLocked(Path.Combine(root, ".osmium-inno.lock"));
+
+    public static bool IsInstalling(string root) => IsInnoInstalling(root) || IsLocked(InstallLock(root));
 
     public static bool IsLocked(string path)
     {

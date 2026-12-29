@@ -53,6 +53,8 @@ Future<HttpsChannel> connectSignalingSocket(
   String url,
   Duration timeout, {
   String version = clientVersion,
+  bool pollOnly = false,
+  bool retryStreamTimeout = true,
   String Function(Uri) findProxy = HttpClient.findProxyFromEnvironment,
 }) async {
   final base = Uri.parse(httpsServerUrl(url));
@@ -137,10 +139,11 @@ Future<HttpsChannel> connectSignalingSocket(
     }
   }
 
+  if (pollOnly) return openChannel(true);
   try {
     return await openChannel(false);
   } on TimeoutException {
-    if (!tlsConnected) rethrow;
+    if (!retryStreamTimeout || !tlsConnected) rethrow;
     return openChannel(true);
   }
 }

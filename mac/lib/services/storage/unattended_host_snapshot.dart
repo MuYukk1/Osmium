@@ -187,6 +187,7 @@ class UnattendedHostSnapshot {
     hostFlashDockOnConnect: false,
     hostLockScreenAfterSession: false,
     hostAllowQuickLaunch: false,
+    allowSessionClipboard: false,
     hostAllowClipboard: false,
     hostAllowFileTransfer: false,
     standaloneFileTransferEnabled: false,

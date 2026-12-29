@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:osmium_network/feedback.dart';
 import 'package:path_provider/path_provider.dart';
 
 typedef SavedSessionDebugLog = ({String name, DateTime startedAt});
@@ -36,6 +37,9 @@ class SessionDebugLog {
       return null;
     }
   }
+
+  static Future<List<FeedbackRecord>> feedbackRecords(String userId) async =>
+      FeedbackRecord.load(await _directory(), userId, active: _activeNames);
 
   static Future<List<SavedSessionDebugLog>> listSaved() async {
     final directory = await _directory();

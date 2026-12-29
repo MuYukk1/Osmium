@@ -87,6 +87,7 @@ public sealed partial class MainWindow
 
     private void RenderBackground()
     {
+        if (PresentationPaused) return;
         _backgroundTransition?.Stop();
         _backgroundTransition = null;
         var previous = ShellBackgroundImage.Source;

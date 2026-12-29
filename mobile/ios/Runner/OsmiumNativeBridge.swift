@@ -7,6 +7,7 @@ import UserNotifications
 
 
 final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLifeCycleDelegate {
+  private let appleLogin = OsmiumAppleLogin()
   private let registry: FlutterTextureRegistry
   private let inputEvents = OsmiumInputEvents()
   private var video: OsmiumVideoTexture?
@@ -23,6 +24,7 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
         name: UIApplication.didBecomeActiveNotification, object: nil)
 
     let messenger = registrar.messenger()
+    OsmiumCrashDiagnostics.install(messenger)
     FlutterMethodChannel(name: "com.osmium.mobile/native", binaryMessenger: messenger)
       .setMethodCallHandler { [weak self] call, result in
         guard let self else { result(FlutterMethodNotImplemented); return }
@@ -83,6 +85,13 @@ final class OsmiumNativeBridge: NSObject, FlutterStreamHandler, FlutterSceneLife
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any]
     switch call.method {
+    case "deviceKeyCreate", "deviceKeySign", "deviceKeyRemove":
+      OsmiumDeviceKey.handle(call.method, args: args ?? [:], result: result)
+    case "appleLoginAvailable":
+      result(OsmiumAppleLogin.isAvailable)
+    case "appleLogin":
+      let window = inputEvents.bridge.scene?.windows.first(where: \.isKeyWindow)
+      appleLogin.start(args, window: window, result: result)
     case "clipboardSourceConnected":
       if deferredClear == (args?["sourceUuid"] as? FlutterStandardTypedData)?.data { deferredClear = nil }
       result(nil)

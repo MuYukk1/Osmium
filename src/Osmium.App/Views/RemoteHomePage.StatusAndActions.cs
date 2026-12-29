@@ -79,6 +79,7 @@ public sealed partial class RemoteHomePage : Page
 
     private void UpdateHostStatusPill()
     {
+        if (!_presenting) return;
         bool streaming = App.Engine.Coordinator.IsHostStreaming;
         bool isOnline = App.Engine.Signaling.State == SignalingConnectionState.Connected;
 

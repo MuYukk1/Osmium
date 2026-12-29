@@ -36,6 +36,7 @@ class OsmiumErrorCode {
   static const int invalidOtpFormat = 1006;
   static const int invalidUsername = 1007;
   static const int invalidAvatar = 1008;
+  static const int invalidDeviceId = 1009;
   static const int oauthProviderInvalid = 1014;
   static const int passwordMatchesAccount = 1015;
   static const int forbidden = 2001;

@@ -10,6 +10,7 @@ public sealed partial class GamepadMapperPage : Page
 {
     private unsafe void PollTimer_Tick(object? sender, object e)
     {
+        if (App.MainWindowInstance?.PresentationPaused == true) return;
         var gp = GetSelectedGamepad();
         if (!gp.HasValue || !App.Engine.PollGamepadState(gp.Value.JoystickIndex, out var st) || st.Connected == 0)
         {
@@ -90,24 +91,27 @@ public sealed partial class GamepadMapperPage : Page
         return null;
     }
 
+    private Brush? _activeFill;
+    private Brush? _activeText;
+    private Brush? _listeningBrush;
+
     private unsafe void UpdateDiagramVisuals(in OsmiumGamepadLiveState st, bool connected)
     {
-        bool isDark = ActualTheme == ElementTheme.Dark;
-        if (_lastAppliedTheme != ActualTheme)
+        if (_lastAppliedTheme != ActualTheme || _lastVisualStates.Count == 0)
         {
             _lastAppliedTheme = ActualTheme;
             _lastVisualStates.Clear();
+            bool isDark = ActualTheme == ElementTheme.Dark;
+            _activeFill = new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(255, 244, 246, 250)
+                : Windows.UI.Color.FromArgb(255, 24, 28, 36));
+            _activeText = new SolidColorBrush(isDark
+                ? Windows.UI.Color.FromArgb(255, 20, 22, 26)
+                : Microsoft.UI.Colors.White);
+            _listeningBrush = ResolveThemedBrush("OsmiumBrandBrush", isDark,
+                Windows.UI.Color.FromArgb(255, 0, 103, 192),
+                Windows.UI.Color.FromArgb(255, 96, 205, 255));
         }
-
-        Brush activeFillBrush = new SolidColorBrush(isDark
-            ? Windows.UI.Color.FromArgb(255, 244, 246, 250)
-            : Windows.UI.Color.FromArgb(255, 24, 28, 36));
-        Brush activeTextBrush = new SolidColorBrush(isDark
-            ? Windows.UI.Color.FromArgb(255, 20, 22, 26)
-            : Microsoft.UI.Colors.White);
-        Brush listenBrush = ResolveThemedBrush("OsmiumBrandBrush", isDark,
-            Windows.UI.Color.FromArgb(255, 0, 103, 192),
-            Windows.UI.Color.FromArgb(255, 96, 205, 255));
 
         foreach (var (key, btn) in _partButtons)
         {
@@ -124,14 +128,14 @@ public sealed partial class GamepadMapperPage : Page
 
             if (stateCode == 2)
             {
-                btn.Background = activeFillBrush;
-                btn.BorderBrush = activeFillBrush;
-                SetChildTextForeground(btn, activeTextBrush);
+                btn.Background = _activeFill;
+                btn.BorderBrush = _activeFill;
+                SetChildTextForeground(btn, _activeText);
             }
             else if (stateCode == 1)
             {
                 btn.ClearValue(Control.BackgroundProperty);
-                btn.BorderBrush = listenBrush;
+                btn.BorderBrush = _listeningBrush;
                 SetChildTextForeground(btn, null);
             }
             else
@@ -147,15 +151,15 @@ public sealed partial class GamepadMapperPage : Page
         double rx = connected ? ReadAxisNormalized("rightx", in st) : 0;
         double ry = connected ? ReadAxisNormalized("righty", in st) : 0;
 
-        LeftStickDotTransform.X = lx * 18.0;
-        LeftStickDotTransform.Y = ly * 18.0;
-        RightStickDotTransform.X = rx * 18.0;
-        RightStickDotTransform.Y = ry * 18.0;
+        if (LeftStickDotTransform.X != lx * 18.0) LeftStickDotTransform.X = lx * 18.0;
+        if (LeftStickDotTransform.Y != ly * 18.0) LeftStickDotTransform.Y = ly * 18.0;
+        if (RightStickDotTransform.X != rx * 18.0) RightStickDotTransform.X = rx * 18.0;
+        if (RightStickDotTransform.Y != ry * 18.0) RightStickDotTransform.Y = ry * 18.0;
 
         double lt = connected ? ReadTriggerNormalized("lefttrigger", in st) : 0;
         double rt = connected ? ReadTriggerNormalized("righttrigger", in st) : 0;
-        LtFillBar.Width = Math.Clamp(lt, 0, 1) * 84.0;
-        RtFillBar.Width = Math.Clamp(rt, 0, 1) * 84.0;
+        if (LtFillBar.Width != Math.Clamp(lt, 0, 1) * 84.0) LtFillBar.Width = Math.Clamp(lt, 0, 1) * 84.0;
+        if (RtFillBar.Width != Math.Clamp(rt, 0, 1) * 84.0) RtFillBar.Width = Math.Clamp(rt, 0, 1) * 84.0;
     }
 
     private static void SetChildTextForeground(Button btn, Brush? brush)

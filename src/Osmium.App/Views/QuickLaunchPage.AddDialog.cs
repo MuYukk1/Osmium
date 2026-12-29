@@ -23,6 +23,7 @@ public sealed partial class QuickLaunchPage : Page
 
     private sealed class SelectableHostPc
     {
+        public bool SteamAvailable { get; init; } = true;
         public required string DeviceId
         {
             get;
@@ -262,6 +263,8 @@ public sealed partial class QuickLaunchPage : Page
         _wizardValidatedIconData = null;
         WizardPathBox.Text = string.Empty;
         WizardSelectedHostCaption.Text = host.DisplayName;
+        WizardSteamBtn.Visibility = host.SteamAvailable ? Visibility.Visible : Visibility.Collapsed;
+        SteamLibraryLabel.Text = LocalizationService.GetString("Steam_Library");
         WizardCandidateHintText.Visibility = Visibility.Collapsed;
         HideWizardError();
 
@@ -545,12 +548,14 @@ public sealed partial class QuickLaunchPage : Page
     private async Task BrowseWizardPathAsync(string targetPath)
     {
         if (_wizardBusy) return;
+        var revision = ++_browseRevision;
         HideWizardError();
         WizardCandidateHintText.Visibility = Visibility.Collapsed;
         SetWizardBusy(true);
         try
         {
             var res = await App.Engine.QuickLaunch.BrowseAsync(_wizardHostDeviceId, targetPath);
+            if (revision != _browseRevision || !_inAddWizard || _wizardStep != 1) return;
             if (!res.Ok)
             {
                 ShowWizardError(FormatQuickLaunchError(res.Code, res.Reason));
@@ -583,7 +588,7 @@ public sealed partial class QuickLaunchPage : Page
         }
         finally
         {
-            SetWizardBusy(false);
+            if (revision == _browseRevision) SetWizardBusy(false);
         }
     }
 
@@ -714,6 +719,7 @@ public sealed partial class QuickLaunchPage : Page
             list.Add(new SelectableHostPc
             {
                 DeviceId = normId,
+                SteamAvailable = peer.OsVersion.Contains("Windows", StringComparison.OrdinalIgnoreCase),
                 DisplayName = string.IsNullOrWhiteSpace(peer.DeviceName)
                     ? DeviceIdentity.FormatDeviceId(normId)
                     : peer.DeviceName,

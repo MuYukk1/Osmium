@@ -3,6 +3,8 @@
 #include "MobileTransport.h"
 #include "PulseStream.h"
 #include "LinuxDesktop.h"
+#include "LinuxInk.h"
+#include "LocalConsent.h"
 #include "VideoControlOrder.h"
 #include "VideoStreamLimits.h"
 #include "VideoStage.h"
@@ -483,6 +485,7 @@ private:
     Clock::time_point nextMouseMove_{};
     uint64_t newestMouseSequence_ = 0;
     uint64_t newestAbsoluteMouseSequence_ = 0;
+    LinuxInk annotation_;
     std::mutex auxMutex_;
     std::deque<std::vector<uint8_t>> auxPackets_;
     PulseStream monitor_;
@@ -1055,6 +1058,11 @@ const T* Packet(const std::vector<uint8_t>& packet) {
 void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
     if (packet.size() < sizeof(proto::AppPacketHeader)) return;
     const auto type = static_cast<Type>(packet[0]);
+    if (osmium::LocalConsent::Blocks(packet[0])) {
+        pendingMouseMove_.reset();
+        desktop_->ReleaseInput();
+        return;
+    }
     const auto position = videoControls_.Observe(*reinterpret_cast<const proto::AppPacketHeader*>(packet.data()));
     switch (type) {
     case Type::AuthRequest:
@@ -1070,6 +1078,8 @@ void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
     case Type::Ping:
         if (const auto* ping = Packet<proto::PingPongPayload>(packet)) {
             auto pong = *ping;
+            if ((pong.hdr.flags & proto::kPingFlagHasTelemetry) && pong.hdr.reserved)
+                transport.RecordRttMs(pong.hdr.reserved);
             pong.hdr.flags = osmium::recovery::progressFlag;
             pong.hdr.reserved = osmium::recovery::Progress(frameId_.load(), audioSequence_.load());
             pong.hostTimeUs = MobileTransport::NowMicros();
@@ -1122,6 +1132,17 @@ void Host::Process(const std::vector<uint8_t>& packet, uint64_t wireSequence) {
         ProcessAudio(transport, packet);
         return;
     default: break;
+    }
+    if (type == Type::AuxData && packet.size() >= sizeof(proto::AppPacketHeader)) {
+        constexpr auto header = sizeof(proto::AppPacketHeader);
+        const auto* data = packet.data() + header;
+        const auto size = packet.size() - header;
+        if (osmium::ink::Envelope(data, size)) {
+            std::lock_guard lock(videoSettingsMutex_);
+            if (displayIndex_ >= 0 && static_cast<size_t>(displayIndex_) < displays_.size())
+                annotation_.Receive(data, size, displays_[displayIndex_]);
+            return;
+        }
     }
     if (viewOnly) return;
     if (type == Type::AuxData) {

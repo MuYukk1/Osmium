@@ -26,7 +26,6 @@ namespace osmium::relaypath
     constexpr uint64_t kVideoRecoverySilenceMs = 2500;
     constexpr uint64_t kVideoRecoveryLossMs = 2000;
     constexpr uint64_t kVerifiedIpv4StandbyGraceMs = 750;
-    constexpr unsigned kMaxRelayCycles = 6;
 
     inline bool DirectUnreachable(uint64_t now, uint64_t lastRx, uint64_t timeoutMs = kDirectUnreachableMs)
     {
@@ -44,11 +43,12 @@ namespace osmium::relaypath
         return lastSample != 0 && now >= lastSample && now - lastSample < 1800 && receivedSamples >= minimumSamples;
     }
 
-    inline bool SevereDirectLoss(uint64_t now, uint64_t lastSample, uint32_t lossX100,
+    inline bool SevereDirectLoss(uint64_t now, uint64_t lastLoss, uint32_t lossX100,
                                  uint64_t receivedSamples, bool ipv6, bool videoAssemblyStalled)
     {
         return lossX100 >= (ipv6 ? 1500U : 2500U) &&
-            HasFreshLossSample(now, lastSample, receivedSamples, videoAssemblyStalled ? 6 : 24);
+            lastLoss != 0 && now >= lastLoss && now - lastLoss < 750 &&
+            receivedSamples >= (videoAssemblyStalled ? 6U : 24U);
     }
 
     inline bool IdleDirectKeepaliveDue(uint64_t now, uint64_t lastSend, uint64_t lastAttempt)
@@ -57,21 +57,51 @@ namespace osmium::relaypath
         return last != 0 && now >= last && now - last >= kIdleDirectKeepaliveMs;
     }
 
-    struct RelayCycleBudget
+    // Only a working direct path that fell back needs a cooldown. Starting
+    // on relay must leave the first background attempt armed.
+    struct RelayRetry
     {
-        bool RecordReturn(bool persistent)
+        void OnFallback(uint64_t now)
         {
-            return !persistent || ++completed >= kMaxRelayCycles;
+            cooldownMs = (std::min)(cooldownMs + 30000, 90000);
+            retryAt = now + cooldownMs;
         }
 
-        unsigned completed = 0;
+        int DelayMs(uint64_t now, int delay) const
+        {
+            return now < retryAt ? (std::max)(delay, static_cast<int>(retryAt - now)) : delay;
+        }
+
+        int cooldownMs = 0;
+        uint64_t retryAt = 0;
     };
 
     inline int RetryDelayMs(int intervalMs, unsigned failures)
     {
         const int base = std::clamp(intervalMs, 10000, 180000);
-        return (std::min)((std::max)(base, 90000), base * (1 << (std::min)(failures, 3U)));
+        const int steps = static_cast<int>((std::min)(failures, 4U));
+        return (std::min)(base * (1 + steps), (std::max)(base, 45000));
     }
+
+    // Answer is sent before the host starts punching. Compensate for its
+    // transit time without requiring synchronized clocks. The upper five
+    // offer bits carry a bounded host delay in 40 ms units, zero is immediate.
+    struct PunchTiming
+    {
+        uint8_t offerFlags = 0;
+        int clientDelayMs = 0;
+
+        static PunchTiming ForRelay(uint32_t rttMs, unsigned silentRounds)
+        {
+            const unsigned transit = rttMs ? (std::min)(rttMs / 2, 1000U) : 120U;
+            // With a fresh mapping, change the order only after zero replies.
+            if (silentRounds % 3 == 2) return {0, 120};
+            const unsigned delay = transit + (silentRounds % 3 == 1 ? 160U : 0U);
+            return {static_cast<uint8_t>(((delay + 20) / 40) << 3), 0};
+        }
+
+        static int HostDelayMs(uint8_t flags) { return (flags >> 3) * 40; }
+    };
 
     inline uint16_t NextProbeRound(uint16_t previous)
     {
@@ -93,6 +123,10 @@ namespace osmium::relaypath
 
     static_assert(sizeof(proto::P2pPathProbePayload) + sizeof(proto::EncryptedFrameHeader) + 48 <= 1200);
 
+    // Advertise the same bidirectional commit protocol on every paced
+    // quality sample. A peer that passes verification cannot miss the marker.
+    constexpr uint8_t kStandbyEcho = 0x53;
+
     struct ProbeResult
     {
         explicit ProbeResult(bool paced = false)
@@ -110,10 +144,26 @@ namespace osmium::relaypath
             peerPassed |= peerReady;
         }
 
-        bool Passed() const
+        bool Passed(int relayLossX100 = -1, bool fasterControl = false) const
         {
-            return endSeen && std::all_of(counts.begin(), counts.begin() + windows,
-                [&](uint16_t count) { return count * 100 >= windowSize * 95; });
+            if (!endSeen) return false;
+            if (windows == 2) return counts[0] >= 95 && counts[1] >= 95;
+
+            // Judge the whole three-second sample, but reject stalls even
+            // when a burst of missing packets crosses a window boundary.
+            if (*std::min_element(counts.begin(), counts.end()) < (fasterControl ? 17 : 18)) return false;
+            const int receivedCount = counts[0] + counts[1] + counts[2];
+            // Keep the video direction strict. Only accept slightly more
+            // loss on input when the candidate has a clear latency advantage.
+            const int minimum = fasterControl ? 55 : (relayLossX100 >= 800 ? 56 : 57);
+            if (receivedCount < minimum) return false;
+            int missing = 0;
+            for (int i = 0; i < 60; ++i)
+            {
+                missing = received[i] ? 0 : missing + 1;
+                if (missing >= 3) return false;
+            }
+            return true;
         }
 
         const uint16_t windowSize;
@@ -124,13 +174,65 @@ namespace osmium::relaypath
         bool peerPassed = false;
     };
 
+    // Echo a sample number plus time spent waiting for the next outbound
+    // packet. Both timestamps used for RTT are local. Peers without echoes
+    // leave reserved at zero and use only the loss test.
+    struct ProbeFeedback
+    {
+        bool echo = false;
+        uint32_t rttP90 = 0;
+    };
+
+    struct ProbeRtt
+    {
+        std::array<uint64_t, 60> sent{};
+        std::array<uint16_t, 60> samples{};
+        size_t count = 0;
+        uint64_t receivedAt = 0;
+        uint16_t echo = 0;
+
+        void Sending(proto::P2pPathProbePayload& packet, uint64_t now)
+        {
+            if (packet.sample < sent.size()) sent[packet.sample] = now;
+            const auto held = now - receivedAt;
+            packet.hdr.reserved = echo && held <= 255 ? static_cast<uint16_t>((held << 8) | echo) : 0;
+            echo = 0;
+        }
+
+        void Received(const proto::P2pPathProbePayload& packet, uint64_t now, uint16_t sentCount)
+        {
+            receivedAt = now;
+            echo = packet.sample < sent.size() ? packet.sample + 1 : 0;
+            const unsigned id = packet.hdr.reserved & 255;
+            const unsigned held = packet.hdr.reserved >> 8;
+            if (!id || id > sentCount || id > sent.size()) return;
+            const auto elapsed = now - sent[id - 1];
+            if (elapsed <= held || elapsed > 5200 || count == samples.size()) return;
+            samples[count++] = static_cast<uint16_t>(elapsed - held);
+        }
+
+        uint32_t P90() const
+        {
+            if (count < 10) return 0;
+            auto sorted = samples;
+            auto rank = sorted.begin() + (count * 9 - 1) / 10;
+            std::nth_element(sorted.begin(), rank, sorted.begin() + count);
+            return *rank;
+        }
+    };
+
     template <typename Clock, typename Send, typename Receive, typename Cancelled>
-    bool VerifyProbe(Clock nowMs, Send send, Receive receive, Cancelled cancelled, bool paced = false)
+    bool VerifyProbe(Clock nowMs, Send send, Receive receive, Cancelled cancelled, bool paced = false,
+                     int relayLossX100 = -1, uint32_t relayRttMs = 0, bool receivingInput = false,
+                     ProbeFeedback* feedback = nullptr)
     {
         const uint64_t deadline = nowMs() + (paced ? 5200 : kProbeTimeoutMs);
         ProbeResult result(paced);
+        ProbeRtt rtt;
+        if (feedback) *feedback = {};
         uint64_t nextSend = 0;
         uint64_t bothReadyAt = 0;
+        bool ready = false;
         proto::P2pPathProbePayload packet{};
         std::vector<uint8_t> received;
 
@@ -138,17 +240,24 @@ namespace osmium::relaypath
         {
             const uint64_t now = nowMs();
             if (now >= deadline) return false;
-            if (result.Passed() && result.peerPassed)
+            if (ready && result.peerPassed)
             {
                 if (bothReadyAt == 0) bothReadyAt = now;
                 if (now - bothReadyAt >= kReadyHoldMs) return true;
             }
             if (now >= nextSend)
             {
-                packet.ready = result.Passed();
+                packet.ready = ready;
+                if (paced)
+                {
+                    packet.hdr.flags = kStandbyEcho;
+                    rtt.Sending(packet, now);
+                }
                 send(packet);
                 ++packet.sample;
-                nextSend = now + (paced ? 50 : kProbeSpacingMs);
+                // Preserve the cadence across late wakeups without catch-up bursts.
+                nextSend = paced ? (std::max)(now + 25, nextSend ? nextSend + 50 : now + 50)
+                                 : now + kProbeSpacingMs;
             }
             const int n = receive(received);
             if (n < 0) return false;
@@ -158,6 +267,19 @@ namespace osmium::relaypath
                 proto::P2pPathProbePayload sample;
                 std::memcpy(&sample, received.data(), sizeof(sample));
                 result.Record(sample.sample, sample.ready != 0);
+                if (paced)
+                {
+                    if (feedback && sample.hdr.flags == kStandbyEcho) feedback->echo = true;
+                    rtt.Received(sample, nowMs(), packet.sample);
+                }
+                if (!ready && result.endSeen)
+                {
+                    const auto p90 = rtt.P90();
+                    if (feedback) feedback->rttP90 = p90;
+                    if (relayRttMs && p90 > relayRttMs + (std::max)(60U, relayRttMs / 3)) return false;
+                    const bool fasterControl = receivingInput && p90 && p90 + 50 < relayRttMs;
+                    ready = result.Passed(relayLossX100, fasterControl);
+                }
             }
         }
         return false;
@@ -175,7 +297,7 @@ namespace osmium::relaypath
     }
 
     // Per session. A missing echo disables only direct-to-direct probing.
-    // Relay upgrades use their existing handshake, even for older peers.
+    // Relay upgrades negotiate echo support during the quality probe.
     class StandbyPolicy
     {
     public:
@@ -185,7 +307,7 @@ namespace osmium::relaypath
                 !missingEcho.load(std::memory_order_relaxed));
         }
 
-        static constexpr uint8_t echoProtocol = 0x53;
+        static constexpr uint8_t echoProtocol = kStandbyEcho;
 
         bool AcceptEcho(uint8_t marker)
         {
@@ -243,14 +365,82 @@ namespace osmium::relaypath
         return false;
     }
 
+    // The first authenticated session packet is also evidence that an older
+    // peer switched. Preserve it for the normal receiver, even if both of
+    // the peer's initial pings were lost.
+    struct FirstDirectPacket
+    {
+        std::vector<uint8_t> bytes;
+        uint64_t sequence = 0;
+
+        // Called under the same receive lock as the route change.
+        void Publish(FirstDirectPacket* first)
+        {
+            if (first) bytes = std::move(first->bytes);
+            else bytes.clear();
+            sequence = first ? first->sequence : 0;
+            pending.store(!bytes.empty(), std::memory_order_release);
+        }
+
+        bool Take(std::mutex& receiveLock, std::vector<uint8_t>& out, uint64_t* wireSequence = nullptr)
+        {
+            if (!pending.load(std::memory_order_acquire)) return false;
+            std::lock_guard<std::mutex> lock(receiveLock);
+            if (!pending.exchange(false)) return false;
+            out = std::move(bytes);
+            if (wireSequence)
+                *wireSequence = out[0] == static_cast<uint8_t>(proto::AppPacketType::KcpSegment) ? 0 : sequence;
+            return true;
+        }
+
+    private:
+        std::atomic<bool> pending{false};
+    };
+
     template <typename Clock, typename Send, typename Receive, typename WantsSwitch, typename Active, typename Report>
     bool HoldDirectStandby(Clock nowMs, Send send, Receive receive, WantsSwitch wantsSwitch, Active active,
-                           Report reportFresh, const uint8_t* directToken, StandbyPolicy& policy)
+                           Report reportFresh, const uint8_t* directToken, StandbyPolicy& policy,
+                           uint32_t candidateRttMs = 0, FirstDirectPacket* first = nullptr)
     {
-        // A new probe has its own key and token. Exchange advancing echoes before
-        // retiring a direct socket. Relay upgrades keep their existing handshake.
         constexpr uint64_t spacingMs = 60;
-        constexpr uint64_t echoWindowMs = 750;
+        if (!directToken)
+        {
+            // Older relay peers send ready without an echo. Only advertise
+            // after hearing them, then wait for their authenticated session
+            // traffic on this candidate. Repeated ready packets prove nothing.
+            uint64_t deadline = nowMs() + kStandbyFreshMs, nextSend = 0;
+            bool peerReady = false;
+            std::vector<uint8_t> bytes;
+            while (active() && nowMs() < deadline)
+            {
+                if (peerReady && nowMs() >= nextSend)
+                {
+                    proto::P2pStandbyPayload response{};
+                    response.ready = 1;
+                    send(response);
+                    nextSend = nowMs() + spacingMs;
+                }
+                const int n = receive(bytes, peerReady);
+                if (n < 0) return false;
+                if (n == 0) continue;
+                if (peerReady && first && !first->bytes.empty()) return active();
+                if (!peerReady && bytes.size() == sizeof(proto::P2pStandbyPayload) &&
+                    bytes[0] == static_cast<uint8_t>(proto::AppPacketType::P2pPathProbe))
+                {
+                    proto::P2pStandbyPayload packet{};
+                    std::memcpy(&packet, bytes.data(), sizeof(packet));
+                    if (packet.ready)
+                    {
+                        peerReady = true;
+                        deadline = nowMs() + kStandbyFreshMs;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Allow for the measured round trip and the next scheduled echo.
+        const uint64_t echoWindowMs = std::clamp(candidateRttMs + 250U, 750U, 2500U);
         uint64_t lastRx = nowMs(), nextSend = 0, bothReadyAt = 0, peerReadyAt = 0;
         bool ready = false, peerSupportsEcho = false;
         uint8_t serial = 0, echo = 0, acknowledged = 0;
@@ -271,19 +461,16 @@ namespace osmium::relaypath
             if (!draining && ready && peerReadyAt != 0 && now - peerReadyAt < 250)
             {
                 if (bothReadyAt == 0) bothReadyAt = now;
-                if (now - bothReadyAt >= 300 && (!directToken || peerReadyAt >= bothReadyAt + 250)) return true;
+                if (now - bothReadyAt >= 300 && peerReadyAt >= bothReadyAt + 250) return true;
             }
             else bothReadyAt = 0;
             if (!draining && now >= nextSend)
             {
                 proto::P2pStandbyPayload packet{};
-                packet.ready = ready && (!directToken || peerSupportsEcho);
-                if (directToken)
-                {
-                    packet.hdr.flags = StandbyPolicy::echoProtocol;
-                    if (packet.ready) sentAt[++serial] = now;
-                    packet.hdr.reserved = static_cast<uint16_t>((echo << 8) | serial);
-                }
+                packet.ready = ready && peerSupportsEcho;
+                packet.hdr.flags = StandbyPolicy::echoProtocol;
+                if (packet.ready) sentAt[++serial] = now;
+                packet.hdr.reserved = static_cast<uint16_t>((echo << 8) | serial);
                 send(packet);
                 nextSend = now + (ready ? spacingMs : kDirectStandbyKeepaliveMs);
             }
@@ -296,13 +483,8 @@ namespace osmium::relaypath
             proto::P2pStandbyPayload packet{};
             std::memcpy(&packet, received.data(), sizeof(packet));
             lastRx = nowMs();
-            if (directToken && !policy.AcceptEcho(packet.hdr.flags)) return false;
+            if (!policy.AcceptEcho(packet.hdr.flags)) return false;
             reportFresh(lastRx);
-            if (!directToken)
-            {
-                peerReadyAt = packet.ready ? lastRx : 0;
-                continue;
-            }
             if (!peerSupportsEcho && ready) nextSend = 0;
             peerSupportsEcho = true;
             const auto incoming = static_cast<uint8_t>(packet.hdr.reserved);

@@ -36,7 +36,7 @@ public sealed partial class RemoteSessionWindow
     private bool CanUseLocalKeyboardShortcuts => _sessionUiStarted && !_isClosed && !_hiddenByBossKey &&
         IsKeyboardWindowForeground(_hwnd) && !IsTextInputFocused();
 
-    private bool IsRemoteKeyboardInputEnabled => !IsViewOnly && _clientHandle != IntPtr.Zero && !_remoteSessionEnded && !_linkInterrupted &&
+    private bool IsRemoteKeyboardInputEnabled => !_inkDrawing && !IsViewOnly && _clientHandle != IntPtr.Zero && !_remoteSessionEnded && !_linkInterrupted &&
         _openFlyoutCount == 0 && _hostStatus.Keyboard?.InputAllowed != false;
 
     private bool CanForwardKeyboard => IsRemoteKeyboardInputEnabled && CanUseLocalKeyboardShortcuts;

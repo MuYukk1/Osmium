@@ -5,13 +5,27 @@ import 'dart:typed_data';
 
 import 'aux_channel.dart';
 import 'posix_terminal.dart';
+import 'host_terminals.dart';
 
 class HostPortMapping {
   HostPortMapping(
     this._channel,
     this._approve, {
     this.approveShell,
+    HostTerminals? pool,
+    TerminalOwner? owner,
+    bool Function()? terminalAllowed,
+    TerminalAdminRequest? requestAdmin,
+    this.terminalOnly = false,
   }) {
+    if (pool != null && owner != null && terminalAllowed != null && approveShell != null) {
+      _managed = TerminalPeer(pool,owner,terminalAllowed,_send,() async {
+        if (_approvalVisible || _terminal != null || _shellRule != null || _closed) return false;
+        _approvalVisible = true;
+        try {return await approveShell!();}
+        finally {_approvalVisible = false;}
+      })..requestAdmin = requestAdmin;
+    }
     _channel.portPacketReceived = _receive;
   }
 
@@ -32,6 +46,8 @@ class HostPortMapping {
       _terminalClosed = 15;
 
   final AuxTransferChannel _channel;
+  final bool terminalOnly;
+  TerminalPeer? _managed;
   final Future<bool> Function(String address, int port) _approve;
   final Future<bool> Function()? approveShell;
   final Map<int, (String, int)> _rules = {};
@@ -48,6 +64,8 @@ class HostPortMapping {
     final fields = ByteData.sublistView(packet);
     final id = fields.getUint32(1, Endian.little);
     if (id == 0) return false;
+    if (_managed?.receive(packet) case final handled?) return handled;
+    if (terminalOnly && packet[0] < _openTerminal) return false;
 
     switch (packet[0]) {
       case _allow when packet.length >= 8 && packet.length <= 260:
@@ -69,7 +87,7 @@ class HostPortMapping {
         if (approveShell == null ||
             _approvalVisible ||
             _shellRule != null ||
-            _terminal != null ||
+            _terminal != null || _managed?.attached == true ||
             _rules.containsKey(id)) {
           unawaited(_result(_allowed, id, 2));
         } else {
@@ -83,7 +101,7 @@ class HostPortMapping {
         if (_lastTerminalId != 0 && (delta == 0 || delta >= 0x80000000)) return true;
         if (approveShell == null) {
           unawaited(_result(_terminalOpened, id, 3));
-        } else if (_approvalVisible || _shellRule != null || _terminal != null) {
+        } else if (_approvalVisible || _shellRule != null || _terminal != null || _managed?.attached == true) {
           unawaited(_result(_terminalOpened, id, 2));
         } else {
           final request = _DirectTerminal(id);
@@ -331,6 +349,7 @@ class HostPortMapping {
 
   void dispose() {
     _closed = true;
+    _managed?.dispose();
     _pendingRule = null;
     _rules.clear();
     if (_terminal case final request?) {

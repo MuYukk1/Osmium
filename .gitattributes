@@ -1,6 +1,7 @@
 # Normalize line endings to LF in the repository.
 # Diff then ignores CRLF vs LF differences.
 * text=auto
+scripts/winui/*.patch text eol=lf
 linux/*.sh text eol=lf
 mac/macos/packaging/*.sh text eol=lf
 mac/macos/packaging/*.plist text eol=lf

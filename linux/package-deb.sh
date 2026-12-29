@@ -12,6 +12,13 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 bundle=$(realpath -- "$1")
 output=$(realpath -m -- "${2:-"$repo/linux/build/deliverables"}")
 package=osmium-remote
+artifact=$package
+if [[ -r /etc/os-release ]]; then
+  . /etc/os-release
+  if [[ ${ID:-} == ubuntu && ${VERSION_ID:-} == 22.04 ]]; then
+    artifact="$package-ubuntu22.04"
+  fi
+fi
 
 if [[ ! -x "$bundle/osmium" || ! -f "$bundle/data/icudtl.dat" ||
       ! -f "$bundle/lib/libapp.so" || ! -f "$bundle/lib/libflutter_linux_gtk.so" ||
@@ -38,6 +45,9 @@ for lib in "$bundle"/lib/*.so; do
 done
 
 version="$(awk '$1 == "version:" {sub(/\r$/, "", $2); print $2; exit}' "$repo/mac/pubspec.yaml")-7"
+if [[ $artifact != "$package" ]]; then
+  version+="~ubuntu22.04"
+fi
 dpkg --validate-version "$version"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -95,7 +105,7 @@ Description: Osmium remote desktop
 CONTROL
 (cd "$stage" && find usr -type f -print0 | sort -z | xargs -0 md5sum >DEBIAN/md5sums)
 
-name="${package}_${version}_${arch}.deb"
+name="${artifact}_${version}_${arch}.deb"
 dpkg-deb --root-owner-group --build "$stage" "$work/$name" >&2
 mkdir -p -- "$output"
 pending=$(mktemp "$output/.$name.XXXXXX")

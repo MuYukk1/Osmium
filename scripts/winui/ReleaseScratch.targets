@@ -1,0 +1,12 @@
+<Project>
+    <Target Name="ReleaseOsmiumPrivateHeader" AfterTargets="Build"
+            Condition="'$(XamlPrecompiledCreate)' == 'true' and '$(XamlPrecompiledUseShared)' != 'true' and '$(XamlPrecompiledPch)' == 'precomp.pch' and '$(XamlPrecompiledObj)' == 'precomp.obj' and '$(XamlPrecompiledPchDir)' != ''">
+        <PropertyGroup>
+            <_OsmiumObjRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'BuildOutput', 'obj'))</_OsmiumObjRoot>
+            <_OsmiumHeaderDir>$([MSBuild]::NormalizeDirectory('$(XamlPrecompiledPchDir)'))</_OsmiumHeaderDir>
+            <_OsmiumSharedHeader>$([System.Text.RegularExpressions.Regex]::IsMatch('$(_OsmiumHeaderDir)', '(?i)[\\/][^\\/]*pch[^\\/]*[\\/]'))</_OsmiumSharedHeader>
+        </PropertyGroup>
+        <Delete Files="$(_OsmiumHeaderDir)precomp.pch;$(_OsmiumHeaderDir)precomp.obj"
+                Condition="$(_OsmiumHeaderDir.StartsWith('$(_OsmiumObjRoot)')) and '$(_OsmiumSharedHeader)' != 'true' and Exists('$(TargetPath)')" />
+    </Target>
+</Project>

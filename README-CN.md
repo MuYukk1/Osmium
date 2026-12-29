@@ -68,3 +68,9 @@
 ## 贡献者
 
 <a href="https://github.com/OsmiumRemote/Osmium/graphs/contributors"><img src="https://contrib.rocks/image?repo=OsmiumRemote/Osmium" /></a>
+
+## 赞助商
+
+### [<img src="https://avatars.githubusercontent.com/u/34448643" alt="SignPath" width="48" /> 代码签名由SignPath提供](https://signpath.org)
+
+[SignPath.io](https://about.signpath.io)免费提供代码签名服务，签名证书由[SignPath Foundation](https://signpath.org)提供。

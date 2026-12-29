@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:osmium_mac/core/constants/osmium_constants.dart';
 import 'package:osmium_mac/services/session/aux_channel.dart';
 import 'package:osmium_mac/services/session/host_file_workspace.dart';
+import 'package:osmium_network/client_version.dart' as network;
 
 void main() {
   test('desktop and mobile advertise the same wire version', () {
@@ -15,10 +16,10 @@ void main() {
     final mobile = File.fromUri(
       desktop.parent.uri.resolve('mobile/lib/core/constants/osmium_constants.dart'),
     );
-    final version = RegExp(
-      r"""\bprotocolVersion\s*=\s*['"]([\d.]+)['"]""",
-    ).firstMatch(mobile.readAsStringSync());
-    expect(version?.group(1), OsmiumConstants.protocolVersion);
+    final source = mobile.readAsStringSync();
+    expect(source, contains("import 'package:osmium_network/client_version.dart';"));
+    expect(source, matches(RegExp(r'\bprotocolVersion\s*=\s*clientVersion\s*;')));
+    expect(OsmiumConstants.protocolVersion, network.clientVersion);
   });
 
   test(

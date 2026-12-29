@@ -33,7 +33,8 @@ class SessionVideoInfo {
 /// Each of those now listens only to the value it paints, and values that did
 /// not actually change never notify.
 class SessionSignals {
-  SessionSignals(this._controller) {
+  SessionSignals(this._controller)
+      : _connectionWarnings = _controller.settings.connectionWarnings {
     _apply();
     _controller.addListener(_apply);
   }
@@ -75,6 +76,17 @@ class SessionSignals {
 
   Timer? _toastTimer;
   bool _weakNetworkDismissed = false;
+  bool _connectionWarnings;
+
+  void setConnectionWarnings(bool enabled) {
+    if (_disposed) return;
+    _connectionWarnings = enabled;
+    _updateNetworkWarning();
+  }
+
+  void _updateNetworkWarning() {
+    weakNetwork.value = _connectionWarnings && !_weakNetworkDismissed && _controller.weakNetwork;
+  }
 
   void dismissWeakNetwork() {
     if (_disposed || !weakNetwork.value) return;
@@ -119,8 +131,7 @@ class SessionSignals {
     if (!_statsEqual(osdStats.value, nextOsdStats)) {
       osdStats.value = nextOsdStats;
     }
-    if (phaseNow != SessionPhase.streaming) _weakNetworkDismissed = false;
-    weakNetwork.value = !_weakNetworkDismissed && _controller.weakNetwork;
+    _updateNetworkWarning();
 
     final nextTransfer = _controller.lastTransferProgress;
     if (!_transferEqual(transfer.value, nextTransfer)) {

@@ -24,9 +24,97 @@ static StunObservation Obs(int seq, uint32_t server, uint32_t ip, uint16_t port)
     return StunObservation{seq, server, 3478, ip, port};
 }
 
+static void TestIPv6Fallbacks()
+{
+    struct Endpoint
+    {
+        sockaddr_in6 addr{};
+        int addrLen = sizeof(sockaddr_in6);
+        std::string type = "pub6";
+        int tier = 2;
+    };
+    auto candidate = [](uint8_t suffix, uint16_t port)
+    {
+        Endpoint endpoint;
+        const uint8_t ip[16] = {0x24, 0x0e, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, suffix};
+        endpoint.addr.sin6_family = AF_INET6;
+        endpoint.addr.sin6_port = port;
+        std::memcpy(&endpoint.addr.sin6_addr, ip, sizeof(ip));
+        return endpoint;
+    };
+    const auto first = candidate(1, 51001), second = candidate(2, 51002);
+    auto vpn = candidate(1, 51004);
+    vpn.type = "vpn6";
+    vpn.tier = 4;
+    constexpr uint16_t wildcard = 51003;
+    std::vector<Endpoint> peers{first, vpn, second};
+    CHECK(ContainsPublicIPv6Address(peers, candidate(1, wildcard).addr));
+    CHECK(!ContainsPublicIPv6Address(peers, candidate(3, wildcard).addr));
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(peers, false, wildcard) == 0);
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(peers, true, 0) == 0);
+    const auto legacy = PlanIPv6Targets<sockaddr_in6>(peers, true);
+    for (size_t i = 0; i < legacy.size(); ++i)
+        CHECK(!legacy[i].alternate && legacy[i].wildcardIndex == i);
+
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(peers, true, wildcard) == 2);
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(peers, true, wildcard) == 0);
+    CHECK(peers.size() == 5 && peers[0].addr.sin6_port == 51001 && peers[1].type == "vpn6" &&
+          peers[2].addr.sin6_port == 51002 && peers[3].addr.sin6_port == wildcard &&
+          peers[4].addr.sin6_port == wildcard);
+    const auto paired = PlanIPv6Targets<sockaddr_in6>(peers, true);
+    CHECK(!CrossIPv6Pair(149, true, true, false, paired[0], 0));
+    CHECK(CrossIPv6Pair(150, true, true, false, paired[0], 0));
+    CHECK(!CrossIPv6Pair(250, true, true, false, paired[0], 0));
+    CHECK(CrossIPv6Pair(450, true, true, false, paired[2], 2));
+    CHECK(!CrossIPv6Pair(450, false, true, false, paired[2], 2));
+    CHECK(!CrossIPv6Pair(450, true, false, false, paired[2], 2));
+    CHECK(!CrossIPv6Pair(450, true, true, true, paired[2], 2));
+    CHECK(!CrossIPv6Pair(450, true, true, false, legacy[0], 0));
+    CHECK(!CrossIPv6Pair(450, true, true, false, paired[3], 3));
+    CHECK(paired.size() == 5 && paired[0].wildcardIndex == 3 && paired[1].wildcardIndex == 1 &&
+          paired[2].wildcardIndex == 4 && paired[3].alternate && paired[4].alternate);
+    CHECK(std::count_if(paired.begin(), paired.end(), [](const auto& t) { return !t.alternate; }) == 3);
+    const auto background = PlanIPv6Targets<sockaddr_in6>(peers, false);
+    for (size_t i = 0; i < background.size(); ++i)
+        CHECK(!background[i].alternate && background[i].wildcardIndex == i);
+
+    std::vector<Endpoint> oneSocket{candidate(1, wildcard)};
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(oneSocket, true, wildcard) == 0);
+    std::vector<Endpoint> partial{first, second, candidate(3, 51005)};
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(partial, true, wildcard) == 1);
+    CHECK(partial.size() == kMaxPublicIPv6Candidates && partial[2].addr.sin6_port == 51005);
+    std::vector<Endpoint> crowded(20, vpn);
+    crowded.push_back(first);
+    crowded.push_back(second);
+    CHECK(AppendIPv6Fallbacks<sockaddr_in6>(crowded, true, wildcard) == 1);
+    CHECK(crowded.size() == 23 && AppendIPv6Fallbacks<sockaddr_in6>(crowded, true, wildcard) == 0);
+}
+
 int main()
 {
+    TestIPv6Fallbacks();
     const uint32_t ip = 0x01020304, ip2 = 0x01020305;
+    {
+        GatewayDiscoveryMiss miss{1, 2, {0x20, 0x01, 0x01}, 46000};
+        CHECK(miss.Matches(1, 2, miss.address, 3000));
+        CHECK(!miss.Matches(1, 2, miss.address, 46000));
+        CHECK(!miss.Matches(1, 3, miss.address, 3000));
+        CHECK(!miss.Matches(2, 2, miss.address, 3000));
+        CHECK(!miss.Matches(1, 2, {0x20, 0x01, 0x02}, 3000));
+        std::vector<StunObservation> wide{Obs(0, 1, ip, 5000), Obs(1, 2, ip, 22000), Obs(2, 3, ip, 46000)};
+        const auto info = ClassifyNat(wide);
+        CHECK(!ExtraBindMayHelp(info, wide, 55000, true));
+        CHECK(ExtraBindMayHelp(info, wide, 22000, true));
+        CHECK(ExtraBindMayHelp(info, wide, 55000, false));
+        for (uint16_t port : {1100, 4999, 46001, 55000, 65535})
+        {
+            const auto extra = ClassifyNat(wide, port, 55000, 55000);
+            CHECK(extra.kind == info.kind && extra.basePort == info.basePort &&
+                extra.portPreserving == info.portPreserving && extra.portSpan > 4096);
+        }
+        wide.pop_back();
+        CHECK(ExtraBindMayHelp(ClassifyNat(wide), wide, 55000, true));
+    }
 
     CHECK(ClassifyNat({}).kind == NatKind::Unknown);
     CHECK(ClassifyNat({Obs(0, 1, ip, 5000)}).kind == NatKind::Unknown);
@@ -183,6 +271,77 @@ int main()
           hardEasy.sweepPorts && hardEasy.sprayPeerPorts);
     CHECK(!hardEasy.peerPorts.empty() && hardEasy.peerPorts.front() == 8999);
 
+    // IPv6 gets a head start over the extra sockets, within the existing deadline.
+    const int wideDelay = PunchPlanDelayMs(hardHardWide, 1800, false, true, true);
+    CHECK(wideDelay == 450);
+    CHECK(PunchPlanDelayMs(hardHardWide, 1800, false, false, true) == 0);
+    CHECK(PunchPlanDelayMs(hardHardWide, 1800, true, true, true) == 380);
+    CHECK(PunchPlanDelayMs(hardHardWide, 1800, false, true, false) == 100);
+    CHECK(PunchPlanDelayMs(coneVsHard, 1800, false, true, true) == 100);
+    CHECK(PunchPlanDelayMs(hardEasy, 1800, false, true, true) == 100);
+    CHECK(HasPunchPlanWork(hardHardWide, SweepPortsForAttempt(hardHardWide, 1)));
+    CHECK(!HasPunchPlanWork(hardHardWide, SweepPortsForAttempt(hardHardWide, 2)));
+    CHECK(HasPunchPlanWork(hardHardPba1k, SweepPortsForAttempt(hardHardPba1k, 2)));
+    CHECK(HasPunchPlanWork(symVsCone, 0));
+    CHECK(!HasPunchPlanWork(PunchPlan{}, 0));
+    CHECK(PunchTimeoutMs(hardHardWide, 1800, wideDelay, SweepPortsForAttempt(hardHardWide, 1)) == 2400);
+    CHECK(DirectAttemptMs(hardHardWide, 1800, wideDelay, 1, true) == 3000);
+    CHECK(DirectAttemptMs(hardHardWide, 1800, 100, 2, true) == 1800);
+    CHECK(DirectAttemptMs(hardHardWide, 1800, 100, 3, true) == 2400);
+    CHECK(DirectAttemptMs(hardHardWide, 1800, 0, 1, false) == 2400);
+    CHECK(DirectAttemptMs(hardHardWide, 1800, 0, 2, false) == 2400);
+    CHECK(DirectAttemptMs(hardHardWide, 2050, wideDelay, 1, true) == 2750);
+    CHECK(DirectAttemptMs(hardHardWide, 2050, 100, 2, true) == 2050);
+    CHECK(DirectAttemptMs(hardHardWide, 3200, wideDelay, 1, true) == 3200);
+    CHECK(DirectAttemptMs(hardHardWide, 3200, 100, 2, true) == 3200);
+    for (const auto* plan : {&hardHardWide, &hardHardPba1k, &hardHardPba4k, &hardHardConservative})
+    {
+        for (const int requested : {600, 1800, 2400, 3000, 6000})
+        {
+            const int delay = PunchPlanDelayMs(*plan, requested, false, true, true);
+            const int budget = SweepPortsForAttempt(*plan, 1);
+            CHECK(delay >= 100 && delay <= 450);
+            CHECK(PunchTimeoutMs(*plan, requested, delay, budget) ==
+                  PunchTimeoutMs(*plan, requested, 100, budget));
+            const int oldSum = PunchTimeoutMs(*plan, requested, delay, budget) +
+                PunchTimeoutMs(*plan, requested, 100, SweepPortsForAttempt(*plan, 2));
+            const int first = DirectAttemptMs(*plan, requested, delay, 1, true);
+            const int retry = DirectAttemptMs(*plan, requested, 100, 2, true);
+            CHECK(first + retry == oldSum);
+            CHECK(retry >= requested);
+            if (SweepPortsForAttempt(*plan, 2) > 0)
+                CHECK(first == PunchTimeoutMs(*plan, requested, delay, budget));
+        }
+    }
+    IPv6PunchStats v6;
+    CHECK(v6.firstTxMs == -1 && v6.firstRxMs == -1 && v6.firstAckMs == -1 && v6.firstNominationMs == -1);
+    CHECK(v6.firstRawRxMs == -1 && v6.txBeforeRx == 0 && v6.lastTxBeforeRxMs == -1 && v6.maxTxGapMs == 0);
+    v6.ReceivedRaw(0);
+    v6.Received(0, false, false);
+    v6.Sent(20, true);
+    v6.Received(150, true, false);
+    v6.Received(210, true, true);
+    v6.Received(240, true, true);
+    CHECK(v6.firstRxMs == 0 && v6.firstAckMs == 150 && v6.firstNominationMs == 210);
+    CHECK(v6.firstRawRxMs == 0 && v6.firstTxMs == 20 && v6.txBeforeRx == 0 && v6.lastTxBeforeRxMs == -1);
+
+    IPv6PunchStats delayed;
+    delayed.Sent(0, true);
+    delayed.Sent(2, false);
+    delayed.ReceivedRaw(5); // Unrelated datagram, rejected before token validation.
+    delayed.Sent(25, true);
+    delayed.Sent(28, false);
+    delayed.Sent(110, true);
+    delayed.Sent(111, false);
+    CHECK(delayed.firstRawRxMs == 5 && delayed.firstRxMs == -1);
+    CHECK(delayed.firstTxMs == 0 && delayed.txBeforeRx == 6);
+    CHECK(delayed.maxTxGapMs == 85 && delayed.lastTxBeforeRxMs == 111);
+    delayed.ReceivedRaw(120);
+    delayed.Received(120, true, false);
+    delayed.Sent(350, true);
+    CHECK(delayed.firstRawRxMs == 5 && delayed.firstRxMs == 120 && delayed.firstAckMs == 120);
+    CHECK(delayed.txBeforeRx == 6 && delayed.maxTxGapMs == 85 && delayed.lastTxBeforeRxMs == 111);
+
     
     ClearRouterNatPressure();
     SetConservativePunchMode(false);
@@ -215,6 +374,20 @@ int main()
 
     
     
+    // A narrow mapping can straddle a block boundary. Do not spend the
+    // beginning of a short background attempt on the surrounding range.
+    const auto clustered = PlanPunch(cone, NatKind::SymHard, 0, 40951, 40969);
+    PortSweep foreground(40951, 40969, clustered, NatKind::SymHard);
+    foreground.Take(768, batch);
+    CHECK(std::set<uint16_t>(batch.begin(), batch.end()).size() == 768);
+    PortSweep nearby(40951, 40969, clustered, NatKind::SymHard, true);
+    nearby.Take(64, batch);
+    CHECK(std::set<uint16_t>(batch.begin(), batch.end()).size() == 64);
+    for (uint16_t port : batch) CHECK(port >= 40928 && port < 40992);
+    nearby.Take(256, batch);
+    CHECK(std::set<uint16_t>(batch.begin(), batch.end()).size() == 256);
+    for (uint16_t port : batch) CHECK(port < 40928 || port >= 40992);
+
     PortSweep pbaSweep(25100, 26000);
     pbaSweep.Take(512, batch);
     for (uint16_t p : batch)
@@ -318,6 +491,10 @@ int main()
           tier == 4);
     CHECK(!ClassifyPeerIPv6Candidate(tailscaleV6, "pub6", localType, tier));
     CHECK(ClassifyPeerIPv6Candidate(pubV6, "pub6", localType, tier) && std::string(localType) == "pub6" && tier == 2);
+    CHECK(ClassifyOptedInIPv6Candidate(pubV6, "pub6-optin", localType, tier) && tier == 2);
+    CHECK(!ClassifyOptedInIPv6Candidate(pubV6, "pub6", localType, tier));
+    CHECK(!ClassifyOptedInIPv6Candidate(tailscaleV6, "pub6-optin", localType, tier));
+    CHECK(!ClassifyOptedInIPv6Candidate(linkLocalV6, "pub6-optin", localType, tier));
     CHECK(ClassifyIncomingIPv6Tier(tailscaleV6) == 4);
     CHECK(ClassifyIncomingIPv6Tier(pubV6) == 2);
 

@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <future>
@@ -78,6 +79,35 @@ namespace osmium::mobile
             if (netmask->sin6_family != AF_INET6) return;
             natpunch::AddIPv6OnLinkNetwork(networks, address.s6_addr, netmask->sin6_addr.s6_addr);
 #endif
+        }
+
+        // Ask the kernel which source a fresh wildcard UDP socket would use.
+        // Never connect a live punch socket: that would filter other endpoints.
+        // No payload is sent. Only run this after a silent foreground attempt.
+        int IPv6RouteMatch(const CandidateEndpoint& peer, const std::vector<in6_addr>& advertised, int& error)
+        {
+            const int fd = ::socket(AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
+            if (fd < 0)
+            {
+                error = errno;
+                return -1;
+            }
+            sockaddr_in6 source{};
+            socklen_t len = sizeof(source);
+            if (::fcntl(fd, F_SETFL, O_NONBLOCK) != 0 ||
+                ::connect(fd, reinterpret_cast<const sockaddr*>(&peer.addr), peer.addrLen) != 0 ||
+                ::getsockname(fd, reinterpret_cast<sockaddr*>(&source), &len) != 0)
+            {
+                error = errno;
+                ::close(fd);
+                return -1;
+            }
+            ::close(fd);
+            if (IN6_IS_ADDR_UNSPECIFIED(&source.sin6_addr)) return -1;
+            return std::any_of(advertised.begin(), advertised.end(), [&](const in6_addr& address)
+            {
+                return std::memcmp(&address, &source.sin6_addr, sizeof(address)) == 0;
+            }) ? 1 : 0;
         }
 
         std::string SummarizeCandidateTypes(const std::vector<CandidateEndpoint>& list)
@@ -427,6 +457,7 @@ namespace osmium::mobile
         std::vector<CandidateEndpoint> vpnList;
         m_LocalLanIps.clear();
         m_LocalPublicIps.clear();
+        m_AdvertisedV6.clear();
         m_IPv6OnLinkNetworks.clear();
         m_HasPublicV6 = false;
 
@@ -494,6 +525,8 @@ namespace osmium::mobile
                         continue;
                     }
 
+                    if (candTier == 2 && (pub6List.size() >= natpunch::kMaxPublicIPv6Candidates ||
+                        natpunch::ContainsPublicIPv6Address(pub6List, *sa6))) continue;
                     uint16_t v6CandPort = m_LocalPort6;
                     if (!m_BackgroundProbe && candTier == 2 && m_ExtraV6Socks.size() < 3)
                     {
@@ -543,7 +576,7 @@ namespace osmium::mobile
                     {
                         appendUnique(vpnList, ep);
                     }
-                    else if (pub6List.size() < 4 && appendUnique(pub6List, ep))
+                    else if (v6CandPort != 0 && appendUnique(pub6List, ep))
                     {
                         m_HasPublicV6 = true;
                     }
@@ -896,8 +929,13 @@ namespace osmium::mobile
             }
             const auto sent = static_cast<size_t>(nextSendSeq);
             const auto initialDeadline = sent >= 3 && natObs.empty() ? schedule.quietMs : totalStunDeadline;
-            waitStunReply(initialDeadline, sent, true);
+            // Match the first wave's sample size on a dual-stack phone. A slow
+            // fallback server must not hold up advertising a usable IPv6 pair.
+            const size_t required = m_HasPublicV6 ? std::min<size_t>(sent, 3) : sent;
+            waitStunReply(initialDeadline, required, true);
             if (initialDeadline < totalStunDeadline && !natObs.empty())
+                waitStunReply(totalStunDeadline, required, true);
+            if (required < sent && natObs.size() >= 3 && natpunch::ClassifyNat(natObs).multipleExits)
                 waitStunReply(totalStunDeadline, sent, true);
         }
 
@@ -924,7 +962,8 @@ namespace osmium::mobile
                         hasProbeSrv = true;
                     }
                 }
-                if (cntOnIp >= 2 && hasProbeSrv)
+                if (cntOnIp >= 2 && hasProbeSrv &&
+                    natpunch::ExtraBindMayHelp(prelim, natObs, m_LocalPort4, m_HasPublicV6 && !m_BackgroundProbe))
                 {
                     int extraSock = OpenExtraPunchSocket();
                     if (extraSock >= 0)
@@ -1067,6 +1106,9 @@ namespace osmium::mobile
                  m_LocalNat.delta, m_LocalNat.basePort, extraBindPort, natObs.size());
         }
 
+        m_StunReplies = static_cast<int>(natObs.size());
+        m_StunMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            DnsClock::now() - dnsStart).count());
         if (upnpThread.joinable()) upnpThread.join();
         if (upnpResult.mapped && upnpResult.externalPort > 0)
         {
@@ -1136,8 +1178,17 @@ namespace osmium::mobile
             appendUnique(candidates, loopback);
         }
 
+        // The wildcard socket was already sending and listening. Publish its
+        // port last so that a second, reciprocal path can pass port filtering.
+        natpunch::AppendIPv6Fallbacks<sockaddr_in6>(candidates,
+            m_EnableIPv6Direct && !m_BackgroundProbe && m_Sock6 >= 0, htons(m_LocalPort6));
+        for (const auto& c : candidates)
+        {
+            if (c.tier == 2 && c.addr.ss_family == AF_INET6)
+                m_AdvertisedV6.push_back(reinterpret_cast<const sockaddr_in6*>(&c.addr)->sin6_addr);
+        }
         outCandidatesJson = BuildCandidatesJson(candidates);
-        LOGI("UDP bound (v4=%u, v6=%u), candidates=%s", m_LocalPort4, m_LocalPort6, outCandidatesJson.c_str());
+        LOGI("UDP bound, candidates=%s", SummarizeCandidateTypes(candidates).c_str());
         return true;
     }
 
@@ -1260,7 +1311,9 @@ namespace osmium::mobile
         int32_t& outTransportRoute,
         std::string& outActiveEndpoint)
     {
+        m_LastPunchTiming.clear();
         if (m_Sock4 < 0 || !sessionToken) return false;
+        const uint64_t enteredAt = NowMillis();
         const int32_t attempt = ++m_PunchAttemptCount;
         std::memcpy(m_SessionToken, sessionToken, 16);
         outTransportRoute = 0;
@@ -1338,7 +1391,7 @@ namespace osmium::mobile
         }
 
         bool hasRealLan = false;
-        bool hasTier2 = false;
+        int peerV6Count = 0;
         std::vector<CandidateEndpoint> peerPublicEps;
         std::vector<uint32_t> peerLanIps;
         std::vector<uint32_t> peerPublicIps;
@@ -1354,7 +1407,7 @@ namespace osmium::mobile
             }
             else if (c.tier == 2 && m_Sock6 >= 0)
             {
-                hasTier2 = true;
+                ++peerV6Count;
             }
             else if (c.tier == 3 && c.addr.ss_family == AF_INET)
             {
@@ -1367,6 +1420,7 @@ namespace osmium::mobile
             }
         }
 
+        const bool hasTier2 = peerV6Count > 0;
         natpunch::NatKind peerNat = natpunch::NatKind::Unknown;
         int peerNatDelta = 0;
         bool peerPortPreserving = false;
@@ -1427,9 +1481,18 @@ namespace osmium::mobile
             (sameLanSubnet && !knownDifferentPublicIp) ||
             (hasRealLan && (m_LocalPublicIps.empty() || peerPublicIps.empty()));
 
-        if (attempt == 1)
+        // The signaling hint coordinates NAT mappings. Public IPv6 can start
+        // immediately while keeping the original IPv4 start time and budget.
+        const bool foregroundIPv6 = !m_BackgroundProbe && !likelySameLan && hasTier2 && m_HasPublicV6;
+        const int32_t syncDelayMs = attempt == 1 ? m_PunchDelayMs.exchange(0, std::memory_order_acq_rel) : 0;
+        const int32_t ipv4DelayMs = foregroundIPv6 ? syncDelayMs : 0;
+        if (foregroundIPv6)
         {
-            const int32_t syncDelayMs = m_PunchDelayMs.exchange(0, std::memory_order_acq_rel);
+            std::stable_partition(peerCandidates.begin(), peerCandidates.end(),
+                                  [](const auto& c) { return c.tier == 2; });
+        }
+        else
+        {
             if (syncDelayMs > 0)
             {
                 const uint64_t waitEnd = NowMillis() + static_cast<uint64_t>(syncDelayMs);
@@ -1444,6 +1507,7 @@ namespace osmium::mobile
             }
         }
 
+        const auto v6Targets = natpunch::PlanIPv6Targets<sockaddr_in6>(peerCandidates, !m_BackgroundProbe);
         const uint64_t tStart = NowMillis();
         const uint16_t effectivePeerBase = peerNatPort != 0 ? peerNatPort : peerSrflxPort;
         const uint16_t effectivePeerAlt =
@@ -1464,7 +1528,9 @@ namespace osmium::mobile
                                       effectivePeerAlt, budgetProfile, peerPortPreserving);
         }
         const int sweepBudget = natpunch::SweepPortsForAttempt(plan, attempt);
-        if (!plan.IsDefault())
+        const bool hasPlanWork = natpunch::HasPunchPlanWork(plan, sweepBudget);
+        // Avoid building the IPv4 port list before the first direct probes.
+        auto prepareSweep = [&]()
         {
             if (plan.sweepPorts && sweepBudget > 0)
             {
@@ -1475,24 +1541,13 @@ namespace osmium::mobile
                     m_SweepHintIp != peerPublicIp || m_SweepHintPort1 != h1 || m_SweepHintPort2 != h2;
                 if (needFreshSweep)
                 {
-                    if (plan.mode == natpunch::PunchMode::BothEasySym)
-                    {
-                        m_PortSweep = std::make_unique<natpunch::PortSweep>(h1, h2, plan.peerPorts);
-                    }
-                    else
-                    {
-                        const bool prioritizeObservedRange = peerNat == natpunch::NatKind::SymHard &&
-                            (plan.mode == natpunch::PunchMode::SymToSymHard ||
-                             (m_BackgroundProbe && plan.mode == natpunch::PunchMode::SymToCone_ConeSide));
-                        m_PortSweep = std::make_unique<natpunch::PortSweep>(
-                            h1, h2, std::vector<uint16_t>{}, prioritizeObservedRange);
-                    }
+                    m_PortSweep = std::make_unique<natpunch::PortSweep>(h1, h2, plan, peerNat, m_BackgroundProbe);
                     m_SweepHintIp = peerPublicIp;
                     m_SweepHintPort1 = h1;
                     m_SweepHintPort2 = h2;
                 }
             }
-        }
+        };
 
         uint8_t punchPkt[24]{};
         std::memcpy(punchPkt, proto::kMagic, 4);
@@ -1517,17 +1572,19 @@ namespace osmium::mobile
             (m_LocalNat.kind == natpunch::NatKind::SymEasy || m_LocalNat.kind == natpunch::NatKind::SymHard);
         const bool isController = (m_LocalRole == proto::PeerRole::Client);
 
-        const uint64_t tStartNonLan = likelySameLan ? 220ULL : 0ULL;
+        const uint64_t tStartNonLan = likelySameLan ? 220ULL : static_cast<uint64_t>(ipv4DelayMs);
         const auto initialPeerPorts = natpunch::InitialPredictedPorts(peerNat, effectivePeerBase, peerNatDelta);
         const uint64_t predictionEnd = tStartNonLan + natpunch::PredictedPortProbes::kDurationMs;
-        int tStartPlan = likelySameLan ? 380 : ((hasTier2 && m_HasPublicV6) ? 100 : 0);
+        int tStartPlan = ipv4DelayMs + natpunch::PunchPlanDelayMs(plan, punchTimeoutMs, likelySameLan,
+            hasTier2 && m_HasPublicV6, attempt == 1 && !m_BackgroundProbe);
         if (!initialPeerPorts.empty() ||
             (plan.mode == natpunch::PunchMode::SymToCone_SymSide && m_LocalNat.kind == natpunch::NatKind::SymEasy))
         {
             tStartPlan = std::max(tStartPlan, static_cast<int>(predictionEnd));
         }
         const auto sweepStart = static_cast<uint64_t>(natpunch::SweepStartMs(plan));
-        punchTimeoutMs = natpunch::PunchTimeoutMs(plan, punchTimeoutMs, tStartPlan, sweepBudget);
+        punchTimeoutMs = ipv4DelayMs + natpunch::DirectAttemptMs(
+            plan, punchTimeoutMs, tStartPlan - ipv4DelayMs, attempt, foregroundIPv6);
         const uint64_t probeDeadline = tStart + static_cast<uint64_t>(std::max(500, punchTimeoutMs));
         uint64_t deadline = probeDeadline;
 
@@ -1563,6 +1620,12 @@ namespace osmium::mobile
         int txFailCount = 0;
         int lastTxErr = 0;
         int lastRxErr = 0;
+        natpunch::IPv6PunchStats v6;
+        int v6AltTx = 0;
+        int v6RxSock = 0;
+        bool pollFault = false;
+        bool sawPeerPacket = false;
+        bool timedOut = false;
         std::vector<uint16_t> sweepBatch;
         std::vector<int> punchSocks;
         std::vector<pollfd> pfds;
@@ -1570,6 +1633,14 @@ namespace osmium::mobile
         auto* sprayDst4 = reinterpret_cast<sockaddr_in*>(&sprayDst);
         sprayDst4->sin_family = AF_INET;
         sprayDst4->sin_addr.s_addr = peerPublicIp;
+
+        auto sendProbe = [&](int sock, const sockaddr_storage& addr, socklen_t len)
+        {
+            if (RawSendTo(sock, addr, len, punchPkt, sizeof(punchPkt))) return true;
+            ++txFailCount;
+            if (errno != 0) lastTxErr = errno;
+            return false;
+        };
 
         auto beginNomination = [&](uint64_t nowMs)
         {
@@ -1595,7 +1666,11 @@ namespace osmium::mobile
         while (!m_Closed.load(std::memory_order_acquire) && !m_ProbeCancelled.load() && !IsHostCancelled())
         {
             uint64_t now = NowMillis();
-            if (now >= deadline) break;
+            if (now >= deadline)
+            {
+                timedOut = true;
+                break;
+            }
             if (peerNominated) break;
             if (ackGraceDeadline > 0 && now >= ackGraceDeadline) break;
 
@@ -1606,13 +1681,14 @@ namespace osmium::mobile
             }
 
             uint64_t elapsed = now - tStart;
+            // Try predictions alongside the advertised candidates, never instead of them.
             const bool predictingPorts = !initialPeerPorts.empty() && elapsed < predictionEnd;
             if (predictingPorts && elapsed >= tStartNonLan && !receivedAck)
             {
                 initialPortProbes.SendDue(initialPeerPorts, elapsed - tStartNonLan, [&](uint16_t port)
                 {
                     sprayDst4->sin_port = htons(port);
-                    RawSendTo(m_Sock4, sprayDst, sizeof(sockaddr_in), punchPkt, sizeof(punchPkt));
+                    sendProbe(m_Sock4, sprayDst, sizeof(sockaddr_in));
                 });
             }
             const uint64_t blastInterval = m_BackgroundProbe ? 100ULL :
@@ -1621,31 +1697,43 @@ namespace osmium::mobile
             if (lastBlastMs == 0 || now - lastBlastMs >= blastInterval)
             {
                 lastBlastMs = now;
+                bool firstV6InBatch = true;
                 const size_t candidateCount = m_BackgroundProbe
                     ? std::min<size_t>(4, peerCandidates.size()) : peerCandidates.size();
                 for (size_t i = 0; i < candidateCount; ++i)
                 {
-                    const auto& cand = peerCandidates[(nextBackgroundCandidate + i) % peerCandidates.size()];
-                    if (cand.tier > 1 && elapsed < tStartNonLan) continue;
+                    const size_t index = (nextBackgroundCandidate + i) % peerCandidates.size();
+                    const auto& cand = peerCandidates[index];
+                    if (elapsed < tStartNonLan && (foregroundIPv6 ? cand.tier != 2 : cand.tier > 1)) continue;
                     if (cand.tier == 2 && m_Sock6 < 0) continue;
-                    if (predictingPorts && cand.tier == 3 && cand.type != "pub4" && cand.addr.ss_family == AF_INET &&
-                        reinterpret_cast<const sockaddr_in*>(&cand.addr)->sin_addr.s_addr == peerPublicIp) continue;
                     if (receivedAck && cand.tier > bestTier) continue;
                     if (localNominated && cand.tier == bestTier) continue;
                     if (cand.addr.ss_family == AF_INET6)
                     {
-                        if (m_Sock6 >= 0 && !RawSendTo(m_Sock6, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt)))
+                        const auto& target = v6Targets[index];
+                        if (target.alternate) continue;
+                        const bool cross = natpunch::CrossIPv6Pair(elapsed, foregroundIPv6,
+                            !m_ExtraV6Socks.empty(), v6.firstRxMs >= 0 || receivedAck, target, index);
+                        auto probe = [&](int sock, size_t destination)
                         {
-                            ++txFailCount;
-                            if (errno != 0) lastTxErr = errno;
-                        }
-                        for (const auto& bv : m_ExtraV6Socks)
-                        {
-                            if (bv.sock >= 0)
+                            const auto& endpoint = peerCandidates[destination];
+                            ++v6.probes;
+                            if (sendProbe(sock, endpoint.addr, endpoint.addrLen))
                             {
-                                RawSendTo(bv.sock, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt));
+                                if (destination != index) ++v6AltTx;
+                                if (cross) ++v6.crossTx;
+                                v6.Sent(NowMillis() - tStart, firstV6InBatch);
+                                firstV6InBatch = false;
+                                return;
                             }
-                        }
+                            ++v6.sendFailures;
+                            if (errno != 0) v6.lastError = errno;
+                        };
+                        // Keep the exact-to-exact path first. Reuse the existing
+                        // wildcard send for the peer's paired port when present.
+                        for (const auto& bv : m_ExtraV6Socks)
+                            if (bv.sock >= 0) probe(bv.sock, cross ? target.wildcardIndex : index);
+                        if (m_Sock6 >= 0) probe(m_Sock6, cross ? index : target.wildcardIndex);
                     }
                     else
                     {
@@ -1657,16 +1745,12 @@ namespace osmium::mobile
                             for (const auto& candidate : m_LanCandidates)
                             {
                                 if (!candidate.route.Reaches(ip)) continue;
-                                bound |= RawSendTo(candidate.sock, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt));
+                                bound |= sendProbe(candidate.sock, cand.addr, cand.addrLen);
                             }
                             if (bound) continue;
                         }
 #endif
-                        if (m_Sock4 >= 0 && !RawSendTo(m_Sock4, cand.addr, cand.addrLen, punchPkt, sizeof(punchPkt)))
-                        {
-                            ++txFailCount;
-                            if (errno != 0) lastTxErr = errno;
-                        }
+                        if (m_Sock4 >= 0) sendProbe(m_Sock4, cand.addr, cand.addrLen);
                     }
                 }
                 if (m_BackgroundProbe && !peerCandidates.empty())
@@ -1718,11 +1802,12 @@ namespace osmium::mobile
                 RawSendTo(bestSock, bestPeer, bestPeerLen, punchPkt, sizeof(punchPkt));
             }
 
-            if (!plan.IsDefault() && !receivedAck && elapsed >= static_cast<uint64_t>(tStartPlan))
+            if (hasPlanWork && !receivedAck && elapsed >= static_cast<uint64_t>(tStartPlan))
             {
                 const uint64_t planElapsed = elapsed - tStartPlan;
                 if (!planSocketsOpened)
                 {
+                    prepareSweep();
                     planSocketsOpened = true;
                     if (plan.useDeterministicLocalPorts)
                     {
@@ -1971,14 +2056,16 @@ namespace osmium::mobile
 #if defined(__ANDROID__) || defined(OSMIUM_OHOS_CLIENT) || defined(OSMIUM_IOS_CLIENT)
             for (const auto& candidate : m_LanCandidates) pfds.push_back({candidate.sock, POLLIN, 0});
 #endif
+            const size_t firstV6Fd = pfds.size();
             if (useIPv6)
             {
-                pfds.push_back({m_Sock6, POLLIN, 0});
                 for (const auto& bv : m_ExtraV6Socks)
                 {
                     if (bv.sock >= 0) pfds.push_back({bv.sock, POLLIN, 0});
                 }
+                pfds.push_back({m_Sock6, POLLIN, 0});
             }
+            const size_t endV6Fd = pfds.size();
             for (int xs : m_ExtraSocks) pfds.push_back({xs, POLLIN, 0});
             const nfds_t nfds = static_cast<nfds_t>(pfds.size());
 
@@ -1988,15 +2075,36 @@ namespace osmium::mobile
             {
                 for (nfds_t i = 0; i < nfds; ++i)
                 {
-                    if ((pfds[i].revents & POLLIN) == 0) continue;
-                    int rs = pfds[i].fd;
+                    const int rs = pfds[i].fd;
+                    const short events = pfds[i].revents;
+                    if (events & (POLLERR | POLLNVAL | POLLHUP))
+                    {
+                        pollFault = true;
+                        if (i >= firstV6Fd && i < endV6Fd)
+                        {
+                            // POLLERR may arrive without POLLIN. Read and clear
+                            // SO_ERROR, then still drain any queued datagrams.
+                            ++v6.pollErrorEvents;
+                            int error = 0;
+                            socklen_t len = sizeof(error);
+                            if (events & POLLNVAL) error = EBADF;
+                            else if (::getsockopt(rs, SOL_SOCKET, SO_ERROR, &error, &len) != 0) error = errno;
+                            if (error != 0) v6.lastPollError = error;
+                        }
+                    }
+                    if ((events & POLLIN) == 0) continue;
                     for (int drain = 0; drain < 32; ++drain)
                     {
                         uint8_t buf[2048];
                         sockaddr_storage from{};
                         socklen_t fromLen = sizeof(from);
-                        ssize_t n = ::recvfrom(rs, buf, sizeof(buf), 0,
+                        ssize_t n = ::recvfrom(rs, buf, sizeof(buf), MSG_DONTWAIT,
                                                reinterpret_cast<sockaddr*>(&from), &fromLen);
+                        if (n >= 0 && from.ss_family == AF_INET6 && v6.firstRawRxMs < 0)
+                        {
+                            v6RxSock = rs == m_Sock6 ? 2 : 1;
+                            v6.ReceivedRaw(NowMillis() - tStart);
+                        }
                         if (n <= 0)
                         {
                             if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR)
@@ -2025,6 +2133,7 @@ namespace osmium::mobile
                             std::memcmp(buf + 8, m_SessionToken, 16) == 0 &&
                             buf[6] == static_cast<uint8_t>(RemoteRole()))
                         {
+                            sawPeerPacket = true;
                             if (IsOnLinkIPv6Peer(from)) continue;
 #if defined(__ANDROID__) || defined(OSMIUM_OHOS_CLIENT) || defined(OSMIUM_IOS_CLIENT)
                             if (std::any_of(m_LanCandidates.begin(), m_LanCandidates.end(), [&](const auto& candidate)
@@ -2041,6 +2150,8 @@ namespace osmium::mobile
                             const bool hasNominate =
                                 (type == proto::WireMsgType::PunchAck) &&
                                 ((buf[7] & natpunch::kPunchFlagNominate) != 0);
+                            if (from.ss_family == AF_INET6)
+                                v6.Received(rxNow - tStart, type == proto::WireMsgType::PunchAck, hasNominate);
 
                             if (!isController && hasNominate)
                             {
@@ -2135,19 +2246,66 @@ namespace osmium::mobile
         }
 
         if (m_Closed.load(std::memory_order_acquire) || IsHostCancelled()) return false;
+        if (!m_BackgroundProbe)
+        {
+            // A foreground IPv6 attempt has public peers sorted first. Query
+            // the selected source only after timeout, never in the send loop.
+            int routeError = 0;
+            const bool silentV6 = foregroundIPv6 && timedOut && !m_ProbeCancelled.load() &&
+                v6.firstTxMs >= 0 && v6.firstRawRxMs < 0 && !sawPeerPacket;
+            const int routeMatch = silentV6
+                ? IPv6RouteMatch(peerCandidates.front(), m_AdvertisedV6, routeError) : -1;
+            // A wide symmetric NAT gets no fresh IPv4 sweep on retry. Report
+            // only clean, fully elapsed first attempts to the caller. A local
+            // failure or even one valid peer packet must preserve the retry.
+            const bool silentRepeat = silentV6 && attempt == 1 && punchTimeoutMs >= 3000 &&
+                plan.mode == natpunch::PunchMode::SymToSymHard && plan.sweepPorts &&
+                !plan.sprayPeerPorts && plan.sweepPortsPerSocketRetry == 0 &&
+                planSocketsOpened && txFailCount == 0 && sweepTxFailCount == 0 &&
+                lastRxErr == 0 && !pollFault && routeError == 0;
+            // No IPs, ports or credentials. Packet offsets use the same zero
+            // as the desktop: the start of the native probe loop's budget.
+            char timing[1024];
+            const int n = std::snprintf(timing, sizeof(timing),
+                R"({"stunMs":%d,"stunReplies":%d,"setupMs":%d,"syncHintMs":%d,"ipv4DelayMs":%d,)"
+                R"("timeoutMs":%d,"sameLan":%d,"localV6":%d,"peerV6":%d,"v6Probes":%d,)"
+                R"("v6TxFail":%d,"v6TxErr":%d,"firstTxMs":%d,"firstRxMs":%d,"firstAckMs":%d,)"
+                R"("firstNominationMs":%d,"ipv4PlanStarted":%d,"rxErr":%d,)"
+                R"("firstRawRxMs":%d,"txBeforeRx":%d,"maxTxGapMs":%d,"lastTxBeforeRxMs":%d,)"
+                R"("v6LocalN":%d,"v6PeerN":%d,"v6AltTx":%d,"v6RxSock":%d,"v6PollN":%d,)"
+                R"("v6PollErr":%d,"v6RouteMatch":%d,"v6RouteErr":%d,"silentRepeat":%d,"v6CrossTx":%d})",
+                m_StunMs, m_StunReplies, static_cast<int>(tStart - enteredAt), syncDelayMs, ipv4DelayMs,
+                punchTimeoutMs, likelySameLan, m_HasPublicV6, hasTier2, v6.probes,
+                v6.sendFailures, v6.lastError, v6.firstTxMs, v6.firstRxMs, v6.firstAckMs,
+                v6.firstNominationMs, planSocketsOpened, lastRxErr,
+                v6.firstRawRxMs, v6.txBeforeRx, v6.maxTxGapMs, v6.lastTxBeforeRxMs,
+                static_cast<int>(m_AdvertisedV6.size()), peerV6Count, v6AltTx, v6RxSock, v6.pollErrorEvents,
+                v6.lastPollError, routeMatch, routeError, silentRepeat, v6.crossTx);
+            if (n > 0 && n < static_cast<int>(sizeof(timing))) m_LastPunchTiming.assign(timing, n);
+        }
+        if (hasTier2 && !m_BackgroundProbe)
+        {
+            LOGI("IPv6 punch (attempt=%d probes=%d txFail=%d txErr=%d firstTxMs=%d firstRxMs=%d "
+                 "firstAckMs=%d firstNominationMs=%d ipv4PlanDelayMs=%d ipv4PlanStarted=%d "
+                 "firstRawRxMs=%d txBeforeRx=%d maxTxGapMs=%d lastTxBeforeRxMs=%d)",
+                 attempt, v6.probes, v6.sendFailures, v6.lastError, v6.firstTxMs, v6.firstRxMs,
+                 v6.firstAckMs, v6.firstNominationMs, hasPlanWork ? tStartPlan : -1, planSocketsOpened ? 1 : 0,
+                 v6.firstRawRxMs, v6.txBeforeRx, v6.maxTxGapMs, v6.lastTxBeforeRxMs);
+        }
         if (!peerNominated || bestSock < 0 || m_ProbeCancelled.load())
         {
+            m_NoPunchReply = !receivedPunch && !receivedAck;
             CloseExtraSockets();
             const std::string peerTypeSummary = SummarizeCandidateTypes(peerCandidates);
             const size_t sweepSockMul = (plan.mode == natpunch::PunchMode::SymToCone_ConeSide)
                                             ? 1U
                                             : std::max<size_t>(punchSocks.size(), 1U);
             LOGW("P2P punch attempt %d did not complete within %dms (local=%s/%s peer=%s mode=%s sameLan=%d "
-                 "peerTypes=%s txFail=%d txErr=%d rxErr=%d sweepProbes=%d)",
+                 "peerTypes=%s reply=%d ack=%d txFail=%d txErr=%d rxErr=%d sweepProbes=%d)",
                  attempt, punchTimeoutMs,
                  natpunch::NatKindName(m_LocalNat.kind), natpunch::NatFilteringName(m_LocalNat.filtering),
                  natpunch::NatKindName(peerNat), natpunch::PunchModeName(plan.mode), likelySameLan ? 1 : 0,
-                 peerTypeSummary.c_str(), txFailCount, lastTxErr, lastRxErr,
+                 peerTypeSummary.c_str(), receivedPunch, receivedAck, txFailCount, lastTxErr, lastRxErr,
                  sweepSent * static_cast<int>(sweepSockMul));
             return false;
         }
@@ -2253,8 +2411,9 @@ namespace osmium::mobile
     {
         std::unique_lock<std::mutex> upgradeLock(m_UpgradeMutex);
         if (!sessionToken || IsLanPath() || m_Closed.load(std::memory_order_acquire)) return false;
-        const bool stayOnRelay = m_LocalRole == proto::PeerRole::Client &&
-            (!m_RelayPreferred || m_AutomaticRelayRequested) && !m_RelayMode.load(std::memory_order_acquire);
+        if (m_LocalRole == proto::PeerRole::Client && (!m_RelayPreferred || m_AutomaticRelayRequested) &&
+            (GetPeerCaps() & proto::kPeerCapAdaptiveRoute) != 0 && !m_RelayMode.load(std::memory_order_acquire))
+            m_RelayRetry.OnFallback(NowMillis());
         m_RelayRebinding.store(true, std::memory_order_release);
         if (m_ActiveUpgradeProbe) m_ActiveUpgradeProbe->m_ProbeCancelled.store(true, std::memory_order_release);
         StopKcp();
@@ -2297,7 +2456,6 @@ namespace osmium::mobile
             m_RelayDropSendQueue.clear();
         }
 
-        if (stayOnRelay) m_UpgradeDeclined = true;
         m_AutomaticRelayRequested = false;
         SwitchMediaPath(static_cast<int32_t>(TransportRoute::CloudRelay), true);
         m_Connected.store(true, std::memory_order_release);
@@ -2305,8 +2463,6 @@ namespace osmium::mobile
         LOGI("Cloud Relay enabled: %s", label ? label : "HTTPS");
         upgradeLock.unlock();
         m_UpgradeCv.notify_all();
-        if (stayOnRelay && (GetPeerCaps() & proto::kPeerCapAdaptiveRoute) != 0)
-            SendUpgradeControl(proto::P2pUpgradeOp::Decline, 0, sessionToken, "");
         MaybeStartUpgradeLoop();
         return true;
     }
@@ -2460,9 +2616,10 @@ namespace osmium::mobile
         return true;
     }
 
-    void MobileTransport::SwitchMediaPath(int32_t route, bool resetPacketTotals)
+    void MobileTransport::SwitchMediaPath(int32_t route, bool resetPacketTotals, relaypath::FirstDirectPacket* first)
     {
         std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
+        m_FirstDirect.Publish(first);
         m_FirstRecvSeq = m_MaxRecvSeq = m_RecvWindowMask = 0;
         m_WinStartMs = m_WinRecv = m_WinLost = m_PrevWinRecv = m_PrevWinLost = 0;
         if (resetPacketTotals)
@@ -2473,6 +2630,7 @@ namespace osmium::mobile
         m_RecentLossX100.store(0, std::memory_order_relaxed);
         m_RecentReceivedSamples.store(0, std::memory_order_relaxed);
         m_RecentLossSampleMs.store(0, std::memory_order_relaxed);
+        m_LastPacketLossMs.store(0, std::memory_order_relaxed);
         m_RttMs.store(0, std::memory_order_relaxed);
         m_P2pQuality.Reset();
         m_MediaPathChangedAtUs = NowMicros();
@@ -2485,10 +2643,10 @@ namespace osmium::mobile
         if (GetRoute() != static_cast<int32_t>(TransportRoute::P2pIPv4) ||
             !m_AutomaticRelayFallback.load(std::memory_order_acquire) || !IsEncryptionEnabled() ||
             (GetPeerCaps() & proto::kPeerCapDirectRecovery) == 0) return relaypath::P2pFailure::None;
-        return m_P2pQuality.Failure();
+        return m_P2pQuality.Failure(NowMillis());
     }
 
-    void MobileTransport::RecordVideoPing(uint64_t sentUs, uint64_t videoMs)
+    void MobileTransport::RecordVideoPing(uint64_t sentUs, uint32_t completedFrames)
     {
         if (!m_P2pQuality.Enabled()) return;
         std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
@@ -2500,7 +2658,7 @@ namespace osmium::mobile
             return;
         }
         m_P2pQuality.Ping(sentUs, NowMillis(), m_RecvPacketCount.load(std::memory_order_relaxed),
-            m_LostPacketCount.load(std::memory_order_relaxed), videoMs, m_FirstRecvSeq, m_MaxRecvSeq, m_RecvWindowMask);
+            m_LostPacketCount.load(std::memory_order_relaxed), completedFrames, m_FirstRecvSeq, m_MaxRecvSeq, m_RecvWindowMask);
     }
 
     bool MobileTransport::RecordPongRtt(uint64_t sentAtUs, uint64_t receivedAtUs, uint8_t flags, uint16_t progress)
@@ -2599,6 +2757,7 @@ namespace osmium::mobile
         m_RecentReceivedSamples.store(m_WinRecv + m_PrevWinRecv, std::memory_order_relaxed);
         m_RecentLossX100.store(pctX100, std::memory_order_relaxed);
         m_RecentLossSampleMs.store(nowMs, std::memory_order_release);
+        if (newlyLost) m_LastPacketLossMs.store(nowMs, std::memory_order_release);
         return true;
     }
 
@@ -3235,6 +3394,17 @@ namespace osmium::mobile
         TickDirectPath();
         if (m_RelayMode.load(std::memory_order_acquire)) return 0;
 
+        if (m_FirstDirect.Take(m_RecvCryptoMutex, outPlain, wireSequence))
+        {
+            if (outPlain[0] == static_cast<uint8_t>(proto::AppPacketType::KcpSegment))
+            {
+                auto raw = std::move(outPlain);
+                if (!HandleIncomingKcpSegment(raw.data() + sizeof(proto::AppPacketHeader),
+                        raw.size() - sizeof(proto::AppPacketHeader), outPlain)) return 0;
+            }
+            return 1;
+        }
+
         const int activeSock = m_ActiveSock.load(std::memory_order_acquire);
         if (activeSock < 0)
             return m_RelayRebinding.load(std::memory_order_acquire) || m_RelayMode.load(std::memory_order_acquire) ? 0 : -1;
@@ -3322,7 +3492,21 @@ namespace osmium::mobile
             if (m_RelayMode.load(std::memory_order_acquire) ||
                 m_ActiveSock.load(std::memory_order_acquire) != activeSock) return 0;
             // The peer may already be using the session key on this socket.
-            // Ignore its media without feeding it to the probe decoder or starving the standby timer.
+            // Keep the first authenticated session packet when the peer has no commit echo.
+            if (handoff && !m_ProbeFeedback.echo && handoff->m_RelayMode.load())
+            {
+                // A small session packet can have the same size as a probe.
+                if (static_cast<size_t>(n) == sizeof(proto::EncryptedFrameHeader) + sizeof(proto::P2pStandbyPayload) &&
+                    DecryptFrame(wireBuf, static_cast<size_t>(n), outPlain, false))
+                    return static_cast<int>(outPlain.size());
+                if ((!udpConn && !IsSameAddr(from, m_PeerAddr)) ||
+                    !handoff->DecryptFrame(wireBuf, static_cast<size_t>(n), outPlain, false) ||
+                    outPlain.size() < sizeof(proto::AppPacketHeader) ||
+                    outPlain[0] == static_cast<uint8_t>(proto::AppPacketType::P2pUpgradeControl)) return 0;
+                m_FirstDirect.sequence = ReadWireSequence(wireBuf);
+                m_FirstDirect.bytes = std::move(outPlain);
+                return 1;
+            }
             if (handoff && static_cast<size_t>(n) != sizeof(proto::EncryptedFrameHeader) + sizeof(proto::P2pStandbyPayload))
             {
                 if (static_cast<size_t>(n) == sizeof(proto::EncryptedFrameHeader) + sizeof(proto::P2pUpgradeHeader) &&
@@ -3483,8 +3667,8 @@ namespace osmium::mobile
         const auto lastRx = m_LastAuthRxMs.load(std::memory_order_relaxed);
         const auto now = NowMillis();
         const bool silent = relaypath::DirectUnreachable(now, lastRx, relaypath::kVideoRecoverySilenceMs);
-        const auto lossSample = m_RecentLossSampleMs.load(std::memory_order_acquire);
-        const bool severeLoss = relaypath::SevereDirectLoss(now, lossSample, GetPacketLossPercentX100(),
+        const auto lastLoss = m_LastPacketLossMs.load(std::memory_order_acquire);
+        const bool severeLoss = relaypath::SevereDirectLoss(now, lastLoss, GetPacketLossPercentX100(),
             m_RecentReceivedSamples.load(std::memory_order_relaxed), route == TransportRoute::PublicIPv6,
             IsVideoReassemblyStalled());
         std::lock_guard<std::mutex> lock(m_UpgradeMutex);
@@ -3516,12 +3700,20 @@ namespace osmium::mobile
     {
         {
             std::lock_guard<std::mutex> lock(m_UpgradeMutex);
+            // Reapplying an active relay configuration after an interface
+            // change invalidates the old path's backoff, not user preferences.
+            if (enabled && m_UpgradeEnabled && m_RelayMode.load() && !m_RelayPreferred)
+            {
+                m_RelayRetry = {};
+                m_ResumeProbeNow = true;
+            }
             m_UpgradeEnabled = enabled;
             m_UpgradeStunHost = (stunHost && *stunHost) ? stunHost : "";
             m_UpgradeStunPort = stunPort;
             m_UpgradeInitialDelayMs = std::max(50, initialDelayMs);
             m_UpgradeIntervalMs = std::max(100, intervalMs);
         }
+        m_UpgradeCv.notify_all();
         if (enabled)
         {
             MaybeStartUpgradeLoop();
@@ -3552,7 +3744,7 @@ namespace osmium::mobile
             {
                 // An explicit request to leave the relay overrides earlier automatic declines.
                 m_UpgradeDeclined = false;
-                m_RelayCycles = {};
+                m_RelayRetry = {};
                 m_ResumeProbeNow = true;
             }
             m_ResumeDirectRequested = !enabled && (resumeDirect || m_ResumeDirectRequested);
@@ -3575,9 +3767,8 @@ namespace osmium::mobile
             if (standbyRx != 0 && NowMillis() - standbyRx < relaypath::kStandbyFreshMs)
             {
                 const auto epoch = m_RelayEpoch.load(std::memory_order_acquire);
-                const uint8_t flags = automaticFallback ? proto::kP2pUpgradeFlagStayOnRelay : 0;
-                if (SendUpgradeControl(proto::P2pUpgradeOp::ReturnToRelay, epoch, sessionToken, "", true, flags))
-                    ReturnToRelay(epoch, automaticFallback);
+                if (SendUpgradeControl(proto::P2pUpgradeOp::ReturnToRelay, epoch, sessionToken, "", true))
+                    ReturnToRelay(epoch, false);
             }
         }
         if (m_RelayMode.load(std::memory_order_acquire)) return static_cast<int32_t>(TransportRoute::CloudRelay);
@@ -3707,7 +3898,9 @@ namespace osmium::mobile
             },
             [&](std::vector<uint8_t>& received) { return probe.ReceiveEncrypted(received, 4); },
             [&] { return m_Closed.load(std::memory_order_acquire) || probe.m_ProbeCancelled.load(); },
-            UsesPersistentRoutes());
+            UsesPersistentRoutes(), m_RelayMode.load() ? GetCongestionFeedbackLossX100() : -1,
+            m_RelayMode.load() ? GetLastRttMs() : 0, m_LocalRole == proto::PeerRole::Host,
+            &probe.m_ProbeFeedback);
         LOGI("Direct media-sized probe: %s", passed ? "passed" : "failed; keeping relay");
         return passed;
     }
@@ -3757,9 +3950,33 @@ namespace osmium::mobile
             [&] { return !m_Closed.load(std::memory_order_acquire) &&
                          !probe.m_ProbeCancelled.load() && GetRoute() == fromRoute; },
             [&](uint64_t seen) { m_DirectStandbyRxMs.store(seen, std::memory_order_relaxed); },
-            readyToLeaveRelay ? nullptr : probe.m_SessionToken, m_StandbyPolicy);
+            readyToLeaveRelay && !probe.m_ProbeFeedback.echo ? nullptr : probe.m_SessionToken,
+            m_StandbyPolicy, readyToLeaveRelay ? probe.m_ProbeFeedback.rttP90 : 0, &probe.m_FirstDirect);
         m_DirectStandbyRxMs.store(0, std::memory_order_relaxed);
         return shouldPromote;
+    }
+
+    bool MobileTransport::FinishUpgrade(MobileTransport& probe, int32_t fromRoute, uint16_t round, bool confirmOnCandidate)
+    {
+        const bool ready = confirmOnCandidate ? WaitForAlternateDirect(probe, fromRoute)
+                                              : ConfirmProbeOnRelay(round, probe.m_SessionToken);
+        if (ready && PromoteFromProbeTransport(probe, fromRoute, round)) return true;
+
+        // An older peer may have already switched before its first packet
+        // reached us. Cancel only that round on the original relay.
+        if (UsesPersistentRoutes() && !probe.m_ProbeFeedback.echo &&
+            fromRoute == static_cast<int32_t>(TransportRoute::CloudRelay))
+        {
+            uint8_t token[16];
+            {
+                std::lock_guard<std::mutex> lock(m_UpgradeMutex);
+                if (m_UpgradeStop || !m_RelayMode.load() || m_ActiveUpgradeProbe.get() != &probe ||
+                    (probe.m_ProbeCancelled.load() && !m_RelayPreferred)) return false;
+                std::memcpy(token, m_SessionToken, sizeof(token));
+            }
+            SendUpgradeControl(proto::P2pUpgradeOp::ReturnToRelay, round, token, "", true);
+        }
+        return false;
     }
 
     void MobileTransport::TickDirectPath()
@@ -3805,11 +4022,14 @@ namespace osmium::mobile
         if (promotedAt == 0 || m_RelayMode.load(std::memory_order_acquire) ||
             !m_AutomaticRelayFallback.load(std::memory_order_acquire)) return;
 
-        const auto lastDirect = m_LastAuthRxMs.load(std::memory_order_relaxed);
+        if ((GetPeerCaps() & proto::kPeerCapDirectRecovery) != 0)
+        {
+            if (GetRoute() == static_cast<int32_t>(TransportRoute::P2pIPv4) && m_P2pQuality.Enabled()) return;
 #if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT) || defined(OSMIUM_OHOS_CLIENT)
-        if ((GetPeerCaps() & proto::kPeerCapDirectRecovery) != 0 &&
-            (ManagesDirectRecovery() || m_ReceivingVideo.load(std::memory_order_relaxed))) return;
+            if (ManagesDirectRecovery() || m_ReceivingVideo.load(std::memory_order_relaxed)) return;
 #endif
+        }
+        const auto lastDirect = m_LastAuthRxMs.load(std::memory_order_relaxed);
         const bool shouldReturn = m_DirectHealth.ShouldReturn(now, promotedAt, lastDirect, m_LastStandbyRxMs,
             (std::max)(0, GetCongestionFeedbackLossX100()),
             m_VideoReassemblyStalled.load(std::memory_order_relaxed));
@@ -3821,9 +4041,8 @@ namespace osmium::mobile
             badSince != 0 && now < badSince + 3200) return;
 
         const auto epoch = m_RelayEpoch.load(std::memory_order_acquire);
-        if (SendUpgradeControl(proto::P2pUpgradeOp::ReturnToRelay, epoch, m_SessionToken, "", true,
-                               proto::kP2pUpgradeFlagStayOnRelay))
-            ReturnToRelay(epoch, true);
+        if (SendUpgradeControl(proto::P2pUpgradeOp::ReturnToRelay, epoch, m_SessionToken, "", true))
+            ReturnToRelay(epoch, false);
     }
 
     void MobileTransport::ReturnToRelay(uint16_t epoch, bool stayOnRelay)
@@ -3832,13 +4051,9 @@ namespace osmium::mobile
             std::lock_guard<std::mutex> lock(m_UpgradeMutex);
             if (IsLanPath() || m_RelayMode.load(std::memory_order_acquire) ||
                 m_DirectPromotedAt.load(std::memory_order_acquire) == 0 || epoch != m_RelayEpoch.load(std::memory_order_acquire)) return;
-#if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT) || defined(OSMIUM_OHOS_CLIENT)
-            const bool useCycleBudget = !ManagesDirectRecovery();
-#else
-            const bool useCycleBudget = true;
-#endif
-            if (stayOnRelay || (useCycleBudget && m_RelayCycles.RecordReturn(UsesPersistentRoutes())))
-                m_UpgradeDeclined = true;
+            if (stayOnRelay) m_UpgradeDeclined = true;
+            else if (m_LocalRole == proto::PeerRole::Client && (!m_RelayPreferred || m_AutomaticRelayRequested))
+                m_RelayRetry.OnFallback(NowMillis());
             m_AutomaticRelayRequested = false;
             if (m_ActiveUpgradeProbe) m_ActiveUpgradeProbe->m_ProbeCancelled.store(true);
             m_DirectPromotedAt.store(0, std::memory_order_release);
@@ -3944,7 +4159,7 @@ namespace osmium::mobile
         }
         m_DirectStandbyRxMs.store(0, std::memory_order_relaxed);
         m_DirectBadSince.store(0, std::memory_order_release);
-        SwitchMediaPath(wonRoute);
+        SwitchMediaPath(wonRoute, false, &probe.m_FirstDirect);
         m_RelayRecvCv.notify_all();
         {
             std::lock_guard<std::mutex> lock(m_RelaySendMutex);
@@ -3963,7 +4178,7 @@ namespace osmium::mobile
         SendRawEncrypted(proto::AppPacketType::Ping, &ping, sizeof(ping));
         SendRawEncrypted(proto::AppPacketType::Ping, &ping, sizeof(ping));
 
-        if (UsesPersistentRoutes() && fromRoute != static_cast<int32_t>(TransportRoute::CloudRelay))
+        if (UsesPersistentRoutes() && (probe.m_ProbeFeedback.echo || fromRoute != static_cast<int32_t>(TransportRoute::CloudRelay)))
         {
             relaypath::AnnounceDirectCommit(round, probe.m_SessionToken,
                 [&](const proto::P2pUpgradeHeader& commit)
@@ -4066,7 +4281,7 @@ namespace osmium::mobile
                 if ((hdr->flags & proto::kP2pUpgradeFlagResumeDirect) != 0)
                 {
                     m_UpgradeDeclined = false;
-                    m_RelayCycles = {};
+                    m_RelayRetry = {};
                     // A restarted client loop numbers its rounds from one again.
                     m_LastHostProbeRound = 0;
                 }
@@ -4096,6 +4311,7 @@ namespace osmium::mobile
             uint8_t tok[16];
             memcpy(tok, hdr->probeToken, 16);
             const uint16_t roundId = hdr->roundId;
+            const int delayMs = fromRelay ? relaypath::PunchTiming::HostDelayMs(hdr->flags) : 0;
             std::lock_guard<std::mutex> lock(m_UpgradeMutex);
             if (m_UpgradeStop || m_Closed.load(std::memory_order_acquire) ||
                 GetRoute() != fromRoute)
@@ -4103,7 +4319,7 @@ namespace osmium::mobile
                 m_HostUpgradeRunning = false;
                 return;
             }
-            m_HostUpgradeThread = std::thread([this, roundId, tok, candJson = std::move(candJson),
+            m_HostUpgradeThread = std::thread([this, roundId, tok, delayMs, candJson = std::move(candJson),
                                                 stunHost, stunPort, fromRoute]()
             {
                 auto clearRunning = [&]()
@@ -4151,6 +4367,7 @@ namespace osmium::mobile
                     return;
                 }
 
+                probe->m_PunchDelayMs.store(delayMs);
                 int32_t route = 0;
                 std::string ep;
                 probe->SetHostRole();
@@ -4159,14 +4376,9 @@ namespace osmium::mobile
                     GetRoute() == fromRoute)
                 {
                     const bool confirmOnCandidate = UsesPersistentRoutes();
-                    const bool verified = VerifyProbeDirectEncrypted(*probe, confirmOnCandidate);
                     budget.unlock();
-                    if (verified &&
-                        (confirmOnCandidate ? WaitForAlternateDirect(*probe, fromRoute) :
-                            ConfirmProbeOnRelay(roundId, tok)))
-                    {
-                        PromoteFromProbeTransport(*probe, fromRoute, roundId);
-                    }
+                    const bool verified = VerifyProbeDirectEncrypted(*probe, confirmOnCandidate);
+                    if (verified) FinishUpgrade(*probe, fromRoute, roundId, confirmOnCandidate);
                 }
                 probe->Close();
                 clearRunning();
@@ -4184,6 +4396,7 @@ namespace osmium::mobile
         const bool persistent = UsesPersistentRoutes();
         uint16_t roundId = 0;
         unsigned failures = 0;
+        unsigned silentRounds = 0;
         int32_t previousRoute = 0;
         while (persistent || roundId < 6)
         {
@@ -4193,39 +4406,42 @@ namespace osmium::mobile
             bool resumeDirect = false;
             std::string stunHost;
             uint16_t stunPort = 0;
+            std::unique_lock<std::mutex> budget(relaypath::BackgroundPunchMutex(proto::PeerRole::Client),
+                                                std::defer_lock);
             int32_t waitMs = 0;
             {
                 std::unique_lock<std::mutex> lock(m_UpgradeMutex);
                 m_UpgradeCv.wait(lock, [this]
                 {
                     const bool relay = m_RelayMode.load(std::memory_order_acquire);
-                    return m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) ||
+                    return !m_UpgradeEnabled || m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) ||
                         (relay ? !m_RelayPreferred : CanStartProbe(false));
                 });
-                if (m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) || IsLanPath()) break;
+                if (!m_UpgradeEnabled || m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) || IsLanPath()) break;
                 fromRoute = GetRoute();
                 fromRelay = fromRoute == static_cast<int32_t>(TransportRoute::CloudRelay);
 #if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT) || defined(OSMIUM_OHOS_CLIENT)
                 if (persistent && m_Ipv4StandbyEnabled.load(std::memory_order_acquire) &&
                     fromRoute == static_cast<int32_t>(TransportRoute::PublicIPv6))
                     m_Ipv4StandbyActive.store(true, std::memory_order_release);
-                ipv4Standby = m_Ipv4StandbyActive.load(std::memory_order_acquire);
+                ipv4Standby = !fromRelay && m_Ipv4StandbyActive.load(std::memory_order_acquire);
 #endif
                 const bool firstOnRoute = fromRoute != previousRoute;
-                if (firstOnRoute) failures = 0;
+                if (firstOnRoute) failures = silentRounds = 0;
                 waitMs = persistent
                     ? (firstOnRoute ? (std::max)(m_UpgradeInitialDelayMs, fromRelay ? 1000 : 3500)
                                     : relaypath::RetryDelayMs(m_UpgradeIntervalMs, failures > 0 ? failures - 1 : 0))
                     : (roundId == 0 ? m_UpgradeInitialDelayMs : m_UpgradeIntervalMs);
                 if (ipv4Standby) waitMs = firstOnRoute ? 0 : (1500 << std::min(failures, 3U));
+                if (fromRelay) waitMs = m_RelayRetry.DelayMs(NowMillis(), waitMs);
                 if (std::exchange(m_ResumeProbeNow, false))
                 {
-                    failures = 0;
+                    failures = silentRounds = 0;
                     waitMs = (std::min)(waitMs, 1000);
                 }
                 auto stopped = [this, fromRoute]
                 {
-                    return m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) ||
+                    return !m_UpgradeEnabled || m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire) ||
                         (m_RelayPreferred && fromRoute == static_cast<int32_t>(TransportRoute::CloudRelay)) ||
                         GetRoute() != fromRoute;
                 };
@@ -4238,6 +4454,10 @@ namespace osmium::mobile
                     return stopped() || m_ResumeProbeNow || (!fromRelay && firstOnRoute &&
                         m_DirectBadSince.load(std::memory_order_acquire) != 0);
                 });
+                // A busy local puncher is not a failed network attempt.
+                while (!stopped() && !budget.try_lock())
+                    m_UpgradeCv.wait_for(lock, std::chrono::milliseconds(250), stopped);
+                if (m_ResumeProbeNow) failures = silentRounds = 0;
                 m_ResumeProbeNow = false;
                 if (stopped())
                 {
@@ -4259,15 +4479,11 @@ namespace osmium::mobile
                 m_UpgradeAnswerCandidates.clear();
             }
 
-            std::unique_lock<std::mutex> budget(relaypath::BackgroundPunchMutex(proto::PeerRole::Client),
-                                                std::try_to_lock);
-            if (!budget.owns_lock()) continue;
-
             auto probe = std::make_shared<MobileTransport>(m_EnableIPv6Direct);
             probe->m_BackgroundProbe = true;
             {
                 std::lock_guard<std::mutex> lock(m_UpgradeMutex);
-                if (m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire)) break;
+                if (!m_UpgradeEnabled || m_UpgradeStop || m_UpgradeDeclined || m_Closed.load(std::memory_order_acquire)) break;
                 if (GetRoute() != fromRoute) continue;
                 m_ActiveUpgradeProbe = probe;
 #if defined(__ANDROID__) || defined(OSMIUM_IOS_CLIENT) || defined(OSMIUM_OHOS_CLIENT)
@@ -4296,7 +4512,9 @@ namespace osmium::mobile
             }
 
             LOGI("Background %s probe round %u", ipv4Standby ? "IPv4 standby" : "P2P", roundId);
-            const auto flags = static_cast<uint8_t>((ipv4Standby ? proto::kP2pUpgradeFlagIpv4Standby : 0) |
+            const auto timing = fromRelay && persistent
+                ? relaypath::PunchTiming::ForRelay(GetLastRttMs(), silentRounds) : relaypath::PunchTiming{};
+            const auto flags = static_cast<uint8_t>(timing.offerFlags | (ipv4Standby ? proto::kP2pUpgradeFlagIpv4Standby : 0) |
                 (resumeDirect ? proto::kP2pUpgradeFlagResumeDirect : 0));
             if (!SendUpgradeControl(proto::P2pUpgradeOp::Offer, roundId, probeToken, clientCands, false, flags))
             {
@@ -4341,18 +4559,16 @@ namespace osmium::mobile
                 }
                 int32_t route = 0;
                 std::string ep;
+                probe->SetPunchHint(timing.clientDelayMs, false);
                 if (!hostCands.empty() && probe->ConnectPeerP2P(probeToken, hostCands.c_str(), 2200, route, ep) &&
                     !m_Closed.load(std::memory_order_acquire) &&
                     GetRoute() == fromRoute)
                 {
                     const bool confirmOnCandidate = UsesPersistentRoutes();
-                    const bool verified = VerifyProbeDirectEncrypted(*probe, confirmOnCandidate);
                     budget.unlock();
+                    const bool verified = VerifyProbeDirectEncrypted(*probe, confirmOnCandidate);
                     if (verified && ipv4Standby) LOGI("IPv4 P2P standby verified (round=%u)", roundId);
-                    if (verified &&
-                        (confirmOnCandidate ? WaitForAlternateDirect(*probe, fromRoute) :
-                            ConfirmProbeOnRelay(roundId, probeToken)) &&
-                        PromoteFromProbeTransport(*probe, fromRoute, roundId))
+                    if (verified && FinishUpgrade(*probe, fromRoute, roundId, confirmOnCandidate))
                     {
                         probe->Close();
                         std::lock_guard<std::mutex> lock(m_UpgradeMutex);
@@ -4363,6 +4579,7 @@ namespace osmium::mobile
                         continue;
                     }
                 }
+                silentRounds = probe->m_NoPunchReply ? silentRounds + 1 : 0;
             }
 
             probe->Close();

@@ -1454,6 +1454,22 @@ namespace osmium
             SetServiceStatus(g_SvcStatusHandle, &st);
         }
 
+        bool IsInnoInstalling()
+        {
+            const std::wstring directory = GetParentDir(GetCurrentExePath());
+            if (directory.empty()) return false;
+            const std::wstring guard = directory + L"\\.osmium-inno.lock";
+            HANDLE file = CreateFileW(guard.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                      nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (file == INVALID_HANDLE_VALUE)
+            {
+                const DWORD error = GetLastError();
+                return error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
+            }
+            CloseHandle(file);
+            return false;
+        }
+
         class SessionAgentSupervisor
         {
         public:
@@ -1480,7 +1496,7 @@ namespace osmium
 
             bool EnsureAgentForSession(DWORD sessionId)
             {
-                if (sessionId == 0 || sessionId == 0xFFFFFFFF)
+                if (sessionId == 0 || sessionId == 0xFFFFFFFF || IsInnoInstalling())
                 {
                     return false;
                 }
@@ -1722,6 +1738,11 @@ namespace osmium
         VOID WINAPI SystemSvcMain(DWORD, LPWSTR*)
         {
             g_SvcStatusHandle = RegisterServiceCtrlHandlerExW(kServiceName, SystemSvcCtrlHandlerEx, nullptr);
+            if (IsInnoInstalling())
+            {
+                ReportSvcStatus(SERVICE_STOPPED);
+                return;
+            }
             g_SvcStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
             g_SvcSessionKickEvent = CreateEventW(nullptr, FALSE, TRUE, nullptr);
             ReportSvcStatus(SERVICE_RUNNING, NO_ERROR, 0, true);
@@ -1732,6 +1753,11 @@ namespace osmium
                 HANDLE waitHandles[2] = {g_SvcStopEvent, g_SvcSessionKickEvent};
                 while (WaitForSingleObject(g_SvcStopEvent, 0) == WAIT_TIMEOUT)
                 {
+                    if (IsInnoInstalling())
+                    {
+                        SetEvent(g_SvcStopEvent);
+                        break;
+                    }
                     DWORD activeSid = WTSGetActiveConsoleSessionId();
                     if (activeSid != 0 && activeSid != 0xFFFFFFFF)
                     {

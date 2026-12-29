@@ -62,6 +62,247 @@ import 'app_localizations_zh.dart';
 /// be consistent with the languages listed in the AppLocalizations.supportedLocales
 /// property.
 abstract class AppLocalizations {
+  String get cloudProviderLabel;
+  String get cloudProviderLambda;
+  String get cloudProviderAnd;
+  String get cloudProviderAliyun;
+  String get hardwareKeyTitle;
+  String get hardwareKeyCreate;
+  String get hardwareKeySignIn;
+  String get hardwareKeyPick;
+  String get hardwareKeyLabel;
+  String get hardwareKeyCreateHelp;
+  String get hardwareKeyNoLocal;
+  String get hardwareKeyFailed;
+  String get hardwareKeyAdded;
+  String get hardwareKeyNameLimit;
+  String get termAdmin;
+  String get termAdminHost;
+  String get termAdminPrompt;
+  String get termAdminInfo;
+  String get termAdminDenied;
+  String get termAdminRequested;
+  String get termLeftKey;
+  String get termRightKey;
+  String get termUpKey;
+  String get termDownKey;
+  String get termTitle;
+  String get termList;
+  String get termLocal;
+  String get termNew;
+  String get termRefresh;
+  String get termOpen;
+  String get termDetach;
+  String get termTerminate;
+  String get termEndConfirm;
+  String get termCancel;
+  String get termOK;
+  String get termEmpty;
+  String get termLoading;
+  String get termDefault;
+  String get termPowerShell;
+  String get termCmd;
+  String get termShell;
+  String get termGit;
+  String get termGitBash;
+  String get termAttached;
+  String get termIdle;
+  String get termUnavailable;
+  String get termDenied;
+  String get termBusy;
+  String get termWait;
+  String get termEnded;
+  String get termTimeout;
+  String get termOld;
+  String get termIdleTime;
+  String get termIdleInfo;
+  String get termMinutes;
+  String get termHours;
+  String get termSeconds;
+  String get termRetained;
+  String get termElapsed;
+  String get termLeft;
+  String get termManage;
+  String get termBack;
+  String get termKeys;
+  String get termCopy;
+  String get termPaste;
+  String get termPasteConfirm;
+  String get termClear;
+  String get termInterrupt;
+  String get termUp;
+  String get termDown;
+  String get termFind;
+  String get termZoomIn;
+  String get termZoomOut;
+  String get termResetFont;
+  String get termKeyboard;
+  String get termExpired;
+  String get termDefaultInfo;
+  String get termQuick;
+  String get termAuth;
+  String get termLocalInfo;
+  String get termMore;
+  String get termCtrl;
+  String get termAlt;
+  String get termTab;
+  String get termEsc;
+  String get termHome;
+  String get termEnd;
+  String get termEnter;
+  String get termSwitch;
+  String get termTooLong;
+  String get termSession;
+  String get termLocalOnly;
+  String get inkMode;
+  String get inkPencil;
+  String get inkWatercolor;
+  String get inkCrayon;
+  String get inkArrow;
+  String get inkRectangle;
+  String get inkOval;
+  String get inkErase;
+  String get inkUndo;
+  String get inkRedo;
+  String get inkColor;
+  String get inkWidth;
+  String get inkClear;
+  String get inkClose;
+  String get inkShared;
+  String get inkPrivate;
+  String get inkThrough;
+  String get inkDraw;
+  String get inkMove;
+  String get inkTools;
+  String get inkLocalOnly;
+  String get steamAccount;
+  String get steamSwitch;
+  String get steamGuest;
+  String get steamLibrary;
+  String get steamLibraryHint;
+  String get steamSearch;
+  String get steamRefresh;
+  String get steamInstalled;
+  String get steamAdded;
+  String get steamSelect;
+  String get steamAdd;
+  String get steamEmpty;
+  String get steamPartial;
+  String get steamMissing;
+  String get steamGameMissing;
+  String get steamOfflineHost;
+  String get steamNotSupported;
+  String get steamUnavailable;
+  String get steamDisabled;
+  String get steamBusy;
+  String get steamRestart;
+  String get steamInvalidClient;
+  String get steamTitle;
+  String get steamGlobal;
+  String get steamSpecific;
+  String get steamInherit;
+  String get steamAsk;
+  String get steamOnline;
+  String get steamOffline;
+  String get steamRemember;
+  String get steamNote;
+  String get steamPolicyHint;
+  String get steamSettings;
+  String get steamOverrides;
+  String get steamSaveFailed;
+  String get steamChoose;
+  String get steamConfirm;
+  String get steamCancel;
+  String get steamBack;
+  String get steamNext;
+  String get steamPrevious;
+  String get steamManage;
+  String get steamLaunch;
+  String get steamPublisher;
+  String get steamVersion;
+  String get steamBuild;
+  String get steamSize;
+  String get steamId;
+  String get steamAbout;
+  String get steamCommunity;
+  String get steamWorkshop;
+  String get steamOpenWorkshop;
+  String get steamNoWorkshop;
+  String get steamNoDescription;
+  String get steamUnknown;
+  String get steamAuthHint;
+  String get steamTarget;
+  String get steamNoHost;
+  String get steamLoading;
+  String get steamOpenError;
+  String get steamDetails;
+  String get steamAlreadyAdded;
+  String get steamSaved;
+  String get crashReporting;
+  String get crashReportingHint;
+  String get crashReportingFailed;
+  String get factorPassword;
+  String get factorOtp;
+  String get factorFailed;
+  String get factorPhoneTitle;
+  String get factorPhoneDenied;
+  String get factorPhoneExpired;
+  String get factorPhoneDisable;
+  String get factorPhoneDisabled;
+  String get factorPhoneConfirm;
+  String get factorPhoneSeconds;
+  String get factorPhoneUseCode;
+  String get hardwareKeyCancel;
+  String get factorPhoneRequest;
+  String get factorPhoneEnter;
+  String get factorPhoneDevice;
+  String get factorPhoneAddress;
+  String get factorPhoneMethod;
+  String get factorPhoneCode;
+  String get factorPhoneApprove;
+  String get factorPhoneReject;
+  String get factorPhoneApproved;
+  String get factorPhoneAwaiting;
+  String get factorPhoneOther;
+  String get factorPhonePair;
+  String get factorPhoneReplace;
+  String get factorPhonePaired;
+  String get factorPhoneNotPaired;
+  String get factorPhonePairedElsewhere;
+  String get factorPhoneNeedsTotp;
+  String get factorTotpSetup;
+  String get factorTotpHelp;
+  String get factorTotpReady;
+  String get factorPasswordNeeded;
+  String get factorPhoneCheck;
+  String get factorPhoneNone;
+  String get factorPhoneWrong;
+  String get factorEmailSend;
+  String get factorEmailCode;
+  String get factorEmailSent;
+  String get factorEmailRetry;
+  String get factorEmailWrong;
+  String get factorEmailExisting;
+  String get feedbackTitle;
+  String get feedbackSuggest;
+  String get feedbackNew;
+  String get feedbackMine;
+  String get feedbackUpdate;
+  String get feedbackUpload;
+  String get feedbackLatest;
+  String get feedbackLocal;
+  String get feedbackHint;
+  String get feedbackSizeExceeded;
+  String get feedbackLegacy;
+  String get feedbackHost;
+  String get feedbackController;
+  String get feedbackEmpty;
+  String get feedbackManual;
+  String get feedbackOpenFailed;
+  String get feedbackWeb;
+  String get feedbackReadFailed;
+  String get feedbackStartHint;
+
   AppLocalizations(String locale)
     : localeName = intl.Intl.canonicalizedLocale(locale.toString());
 
@@ -98,41 +339,166 @@ abstract class AppLocalizations {
     Locale('zh'),
   ];
 
-  String get superScreen;
-
-  String get layoutShareEmail;
-
-  String get layoutCopyCode;
-
-  String get layoutCodeInfo;
-
-  String get layoutCodeCopied;
-
-  String get layoutCodeImport;
-
-  String get layoutCodeInvalid;
-
+  /// No description provided for @touchRipples.
+  ///
+  /// In en, this message translates to:
+  /// **'Tap feedback'**
   String get touchRipples;
 
+  /// No description provided for @switchMapping.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch layout'**
   String get switchMapping;
 
+  /// No description provided for @inputModeHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard works without a driver. If an app ignores input, try the HID driver (HIDMaestro) or USB compatibility (USBIP-WIN2). Both require permission and the corresponding driver on the remote PC.'**
   String get inputModeHelp;
+
+  /// No description provided for @layoutShareEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Send by email'**
+  String get layoutShareEmail;
+
+  /// No description provided for @layoutCopyCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy layout code'**
+  String get layoutCopyCode;
+
+  /// No description provided for @layoutCodeInfo.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload a private copy outside the marketplace. One other account can claim the code within 7 days.'**
+  String get layoutCodeInfo;
+
+  /// No description provided for @layoutCodeCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Layout code copied. Valid for 7 days.'**
+  String get layoutCodeCopied;
+
+  /// No description provided for @layoutCodeImport.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter layout code'**
+  String get layoutCodeImport;
+
+  /// No description provided for @layoutCodeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Code invalid, expired or already claimed'**
+  String get layoutCodeInvalid;
+
+  /// No description provided for @superScreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Super Screen'**
+  String get superScreen;
+
+  /// No description provided for @superScreenStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable Super Screen'**
   String get superScreenStart;
+
+  /// No description provided for @superScreenAdjust.
+  ///
+  /// In en, this message translates to:
+  /// **'Adjust Super Screen'**
   String get superScreenAdjust;
+
+  /// No description provided for @superScreenExit.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit Super Screen'**
   String get superScreenExit;
+
+  /// No description provided for @superScreenHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Only the virtual display stays on. The remote PC screens may briefly light up when changing modes. Exiting or disconnecting restores the layout. Same account only. Choose 30-240 Hz, up to 144 Hz at 4K.'**
   String get superScreenHint;
+
+  /// No description provided for @superScreenLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'This screen'**
   String get superScreenLocal;
+
+  /// No description provided for @superScreenPreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a preset or customize below'**
   String get superScreenPreset;
+
+  /// No description provided for @superScreenInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter even sizes from 320 to 3840 px, up to 2160 on the short side. Use 30-240 Hz within the 4K 144 Hz pixel rate.'**
   String get superScreenInvalid;
+
+  /// No description provided for @superScreenWidth.
+  ///
+  /// In en, this message translates to:
+  /// **'Width'**
   String get superScreenWidth;
+
+  /// No description provided for @superScreenHeight.
+  ///
+  /// In en, this message translates to:
+  /// **'Height'**
   String get superScreenHeight;
+
+  /// No description provided for @superScreenHz.
+  ///
+  /// In en, this message translates to:
+  /// **'Hz'**
   String get superScreenHz;
+
+  /// No description provided for @superScreenDriver.
+  ///
+  /// In en, this message translates to:
+  /// **'Install the virtual display driver in the remote PC settings first.'**
   String get superScreenDriver;
+
+  /// No description provided for @superScreenPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Switching displays…'**
   String get superScreenPending;
+
+  /// No description provided for @superScreenReady.
+  ///
+  /// In en, this message translates to:
+  /// **'Super Screen is on'**
   String get superScreenReady;
+
+  /// No description provided for @superScreenRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Displays restored'**
   String get superScreenRemoved;
+
+  /// No description provided for @superScreenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not switch displays. Check the remote PC display settings.'**
   String get superScreenFailed;
+
+  /// No description provided for @superScreenRestricted.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to the same account, unlock the PC and exit other virtual display modes.'**
   String get superScreenRestricted;
+
+  /// No description provided for @superScreenTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'No confirmation yet. Check the display status.'**
   String get superScreenTimeout;
 
   /// No description provided for @appTitle.
@@ -255,6 +621,10 @@ abstract class AppLocalizations {
   /// **'Show buttons'**
   String get showButtons;
 
+  /// No description provided for @hideButtons.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide buttons'**
   String get hideButtons;
 
   /// No description provided for @gameMode.
@@ -392,7 +762,7 @@ abstract class AppLocalizations {
   /// No description provided for @sessionDebugLogsHint.
   ///
   /// In en, this message translates to:
-  /// **'View and share saved session logs'**
+  /// **'View, share or delete saved session logs'**
   String get sessionDebugLogsHint;
 
   /// No description provided for @sessionDebugLogsEmpty.
@@ -419,12 +789,6 @@ abstract class AppLocalizations {
   /// **'Couldn\'t open the system share sheet'**
   String get sessionDebugLogShareFailed;
 
-  /// No description provided for @exportDialogTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Save key layout'**
-  String get exportDialogTitle;
-
   /// No description provided for @sessionDebugLogDelete.
   ///
   /// In en, this message translates to:
@@ -436,6 +800,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t delete this log'**
   String get sessionDebugLogDeleteFailed;
+
+  /// No description provided for @exportDialogTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Save key layout'**
+  String get exportDialogTitle;
 
   /// No description provided for @importDialogTitle.
   ///
@@ -599,32 +969,88 @@ abstract class AppLocalizations {
   /// **'Combo'**
   String get comboKey;
 
+  /// No description provided for @touchComboHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Select keys in press order'**
   String get touchComboHint;
 
+  /// No description provided for @touchKeysAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All keys'**
   String get touchKeysAll;
 
+  /// No description provided for @touchKeysMain.
+  ///
+  /// In en, this message translates to:
+  /// **'Main keys'**
   String get touchKeysMain;
 
+  /// No description provided for @touchKeysModifiers.
+  ///
+  /// In en, this message translates to:
+  /// **'Modifiers'**
   String get touchKeysModifiers;
 
+  /// No description provided for @touchKeysSymbols.
+  ///
+  /// In en, this message translates to:
+  /// **'Symbols'**
   String get touchKeysSymbols;
 
+  /// No description provided for @touchKeysNavigation.
+  ///
+  /// In en, this message translates to:
+  /// **'Navigation'**
   String get touchKeysNavigation;
 
+  /// No description provided for @touchKeysFunction.
+  ///
+  /// In en, this message translates to:
+  /// **'F1-F24'**
   String get touchKeysFunction;
 
+  /// No description provided for @touchKeysNumpad.
+  ///
+  /// In en, this message translates to:
+  /// **'Numpad'**
   String get touchKeysNumpad;
 
+  /// No description provided for @touchKeysMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Media'**
   String get touchKeysMedia;
 
+  /// No description provided for @touchKeysBrowser.
+  ///
+  /// In en, this message translates to:
+  /// **'Browser'**
   String get touchKeysBrowser;
 
+  /// No description provided for @touchKeysInputMethod.
+  ///
+  /// In en, this message translates to:
+  /// **'IME'**
   String get touchKeysInputMethod;
 
+  /// No description provided for @touchKeysExtra.
+  ///
+  /// In en, this message translates to:
+  /// **'Special keys'**
   String get touchKeysExtra;
 
+  /// No description provided for @mouseX1.
+  ///
+  /// In en, this message translates to:
+  /// **'Side button X1'**
   String get mouseX1;
 
+  /// No description provided for @mouseX2.
+  ///
+  /// In en, this message translates to:
+  /// **'Side button X2'**
   String get mouseX2;
 
   /// No description provided for @mouse.
@@ -657,10 +1083,22 @@ abstract class AppLocalizations {
   /// **'Right button'**
   String get mouseRight;
 
+  /// No description provided for @touchWheelUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Wheel up'**
   String get touchWheelUp;
 
+  /// No description provided for @touchWheelDown.
+  ///
+  /// In en, this message translates to:
+  /// **'Wheel down'**
   String get touchWheelDown;
 
+  /// No description provided for @touchToggleButtons.
+  ///
+  /// In en, this message translates to:
+  /// **'Show or hide buttons'**
   String get touchToggleButtons;
 
   /// No description provided for @shortMouseLeft.
@@ -945,14 +1383,34 @@ abstract class AppLocalizations {
   /// **'Download APK'**
   String get downloadApk;
 
+  /// No description provided for @downloadHap.
+  ///
+  /// In en, this message translates to:
+  /// **'Download HAP'**
   String get downloadHap;
 
+  /// No description provided for @exportReceivedFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Export received file'**
   String get exportReceivedFile;
 
+  /// No description provided for @noReceivedFiles.
+  ///
+  /// In en, this message translates to:
+  /// **'No received files yet'**
   String get noReceivedFiles;
 
+  /// No description provided for @receivedFileSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'File saved'**
   String get receivedFileSaved;
 
+  /// No description provided for @receivedFileExportFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the file. Please try again.'**
   String get receivedFileExportFailed;
 
   /// No description provided for @copied.
@@ -1370,13 +1828,13 @@ abstract class AppLocalizations {
   /// No description provided for @pointerSizeHost.
   ///
   /// In en, this message translates to:
-  /// **'Host size'**
+  /// **'Remote'**
   String get pointerSizeHost;
 
   /// No description provided for @pointerSizeController.
   ///
   /// In en, this message translates to:
-  /// **'Controller size'**
+  /// **'Local'**
   String get pointerSizeController;
 
   /// No description provided for @magnifier.
@@ -1402,12 +1860,47 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Auto-show keyboard'**
   String get autoShowKeyboard;
+
+  /// No description provided for @physicalKeyboardShortcuts.
+  ///
+  /// In en, this message translates to:
+  /// **'Physical keyboard shortcuts'**
   String get physicalKeyboardShortcuts;
+
+  /// No description provided for @physicalKeyboardShortcutsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable in Accessibility settings to send shortcuts like Win+R while the remote session is in focus.'**
   String get physicalKeyboardShortcutsHint;
+
+  /// No description provided for @iosPhysicalKeyboardShortcutsHint.
+  ///
+  /// In en, this message translates to:
+  /// **'External keyboard input goes to the remote device while the session is in focus. iOS handles its reserved shortcuts.'**
   String get iosPhysicalKeyboardShortcutsHint;
+
+  /// No description provided for @physicalKeyboardShortcutsEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'On'**
   String get physicalKeyboardShortcutsEnabled;
+
+  /// No description provided for @physicalKeyboardAccessibilityUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open Accessibility settings'**
   String get physicalKeyboardAccessibilityUnavailable;
+
+  /// No description provided for @altCapsLockAsAltTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Map Alt+CapsLock to Alt+Tab'**
   String get altCapsLockAsAltTab;
+
+  /// No description provided for @altCapsLockAsAltTabHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Send Alt+CapsLock as remote Alt+Tab on a physical keyboard when the system intercepts Alt+Tab.'**
   String get altCapsLockAsAltTabHint;
 
   /// No description provided for @captureExternalMouse.
@@ -1422,6 +1915,10 @@ abstract class AppLocalizations {
   /// **'External mouse sensitivity'**
   String get externalMouseSensitivity;
 
+  /// No description provided for @externalScrollSensitivity.
+  ///
+  /// In en, this message translates to:
+  /// **'External scroll sensitivity'**
   String get externalScrollSensitivity;
 
   /// No description provided for @ime.
@@ -1484,10 +1981,22 @@ abstract class AppLocalizations {
   /// **'Display'**
   String get display2;
 
+  /// No description provided for @hostDisplayScale.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows scaling'**
   String get hostDisplayScale;
 
+  /// No description provided for @hostDisplayScaleFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not change the Windows display scale.'**
   String get hostDisplayScaleFailed;
 
+  /// No description provided for @hostDisplayScaleUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Windows has not confirmed the display scale change.'**
   String get hostDisplayScaleUnconfirmed;
 
   /// No description provided for @streamResolution.
@@ -1520,12 +2029,34 @@ abstract class AppLocalizations {
   /// **'Auto bitrate'**
   String get autoBitrate;
 
-  String get androidHdrToneMapping;
-
+  /// No description provided for @harmonyKeyboardHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Physical keyboard input goes to the remote device while focused. HarmonyOS handles reserved shortcuts.'**
   String get harmonyKeyboardHint;
 
+  /// No description provided for @harmonySdrHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote video is displayed in SDR.'**
   String get harmonySdrHint;
+
+  /// No description provided for @androidHdrToneMapping.
+  ///
+  /// In en, this message translates to:
+  /// **'The host tone-maps HDR to SDR for Android.'**
+  String get androidHdrToneMapping;
+
+  /// No description provided for @yuv420DecodeFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'YUV 4:4:4 decoding failed. Switching this session to 4:2:0.'**
   String get yuv420DecodeFallback;
+
+  /// No description provided for @windowsFpsLimitNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'The requested frame rate of {requested} FPS exceeds the Windows host limit of {limit} FPS.'**
   String windowsFpsLimitNotice(int requested, int limit);
 
   /// No description provided for @unlock500MbpsCap.
@@ -1581,16 +2112,71 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Virtual audio device'**
   String get virtualAudioDevice;
+
+  /// No description provided for @inputBackend.
+  ///
+  /// In en, this message translates to:
+  /// **'Input mode'**
   String get inputBackend;
+
+  /// No description provided for @inputSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Standard'**
   String get inputSystem;
+
+  /// No description provided for @inputDriver.
+  ///
+  /// In en, this message translates to:
+  /// **'USB compatibility'**
   String get inputDriver;
+
+  /// No description provided for @inputHidMaestro.
+  ///
+  /// In en, this message translates to:
+  /// **'HID driver'**
   String get inputHidMaestro;
+
+  /// No description provided for @inputHidMaestroDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable HIDMaestro on the Windows host as administrator, then reconnect.'**
   String get inputHidMaestroDisabled;
+
+  /// No description provided for @inputHidMaestroFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'HIDMaestro is unavailable. Using USBIP-WIN2.'**
   String get inputHidMaestroFallback;
+
+  /// No description provided for @inputDriverNotAllowed.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow the virtual keyboard and mouse driver on the host, then reconnect.'**
   String get inputDriverNotAllowed;
+
+  /// No description provided for @inputDriverRestricted.
+  ///
+  /// In en, this message translates to:
+  /// **'Driver input is unavailable on this desktop. Using user mode.'**
   String get inputDriverRestricted;
+
+  /// No description provided for @inputDriverMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'USBIP-WIN2 is not installed on the host.'**
   String get inputDriverMissing;
+
+  /// No description provided for @inputDriverPreparing.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting the virtual keyboard and mouse…'**
   String get inputDriverPreparing;
+
+  /// No description provided for @inputDriverUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Driver connection failed. Using user mode. Select a driver to retry.'**
   String get inputDriverUnavailable;
 
   /// No description provided for @sendClipboard.
@@ -1628,16 +2214,71 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Lock'**
   String get lock;
+
+  /// No description provided for @lockPin.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic PIN unlock'**
   String get lockPin;
+
+  /// No description provided for @lockPinHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Store this PC’s numeric Windows Hello PIN encrypted on this device only. On future connections, fill it once if the PC is locked and PIN sign-in is selected.'**
   String get lockPinHint;
+
+  /// No description provided for @lockPinEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled. The PIN is encrypted on this device only. Enter a new PIN to replace it or delete it to turn off automatic unlock.'**
   String get lockPinEnabled;
+
+  /// No description provided for @lockPinPaused.
+  ///
+  /// In en, this message translates to:
+  /// **'The last unlock was not confirmed. Autofill is paused. Check and save the PIN again, or delete it from this device.'**
   String get lockPinPaused;
+
+  /// No description provided for @lockPinDigits.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a 4–127 digit PIN'**
   String get lockPinDigits;
+
+  /// No description provided for @lockPinSave.
+  ///
+  /// In en, this message translates to:
+  /// **'Save and enable'**
   String get lockPinSave;
+
+  /// No description provided for @lockPinManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic unlock was not confirmed. Sign in manually and check your PIN settings.'**
   String get lockPinManual;
+
+  /// No description provided for @lockPinNotReady.
+  ///
+  /// In en, this message translates to:
+  /// **'No PIN field detected. Check that the PC’s system input service is running and PIN sign-in is selected.'**
   String get lockPinNotReady;
+
+  /// No description provided for @lockPinStorageError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not access secure storage on this device. Check your PIN settings.'**
   String get lockPinStorageError;
+
+  /// No description provided for @lockPinSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN saved securely on this device for future connections.'**
   String get lockPinSaved;
+
+  /// No description provided for @lockPinRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'PIN removed from this device.'**
   String get lockPinRemoved;
 
   /// No description provided for @restartHost.
@@ -1862,11 +2503,27 @@ abstract class AppLocalizations {
   /// **'Reconnect'**
   String get reconnect;
 
+  /// No description provided for @resumeInterruptedSession.
+  ///
+  /// In en, this message translates to:
+  /// **'Resume interrupted connection'**
   String get resumeInterruptedSession;
 
+  /// No description provided for @reconnectingNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection lost. Reconnecting…'**
   String get reconnectingNetwork;
 
+  /// No description provided for @waitForPairedLan.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the paired device to return to the local network…'**
   String get waitForPairedLan;
+
+  String get showNetworkQualityWarnings;
+
+  String get dismissNetworkWarning;
 
   /// No description provided for @weakNetworkNotice.
   ///
@@ -2840,8 +3497,16 @@ abstract class AppLocalizations {
   /// **'Precision mouse'**
   String get precisionMouse;
 
+  /// No description provided for @precisionMouseAcceleration.
+  ///
+  /// In en, this message translates to:
+  /// **'Mouse acceleration'**
   String get precisionMouseAcceleration;
 
+  /// No description provided for @defaultPrecisionMouseAcceleration.
+  ///
+  /// In en, this message translates to:
+  /// **'Default precision mouse acceleration'**
   String get defaultPrecisionMouseAcceleration;
 
   /// No description provided for @precisionMagnifier.
@@ -2940,10 +3605,22 @@ abstract class AppLocalizations {
   /// **'Switch the current session to a relay.'**
   String get sessionUseRelayHint;
 
+  /// No description provided for @sessionAutomaticRelayFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to relay during a session'**
   String get sessionAutomaticRelayFallback;
 
+  /// No description provided for @sessionAutomaticRelayFallbackHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.'**
   String get sessionAutomaticRelayFallbackHint;
 
+  /// No description provided for @sessionLanDirectOnlyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable on LAN'**
   String get sessionLanDirectOnlyHint;
 
   /// No description provided for @sessionRelaySwitching.
@@ -2964,25 +3641,53 @@ abstract class AppLocalizations {
   /// **'Could not switch to a relay. Continuing on the current connection.'**
   String get sessionRelaySwitchFailed;
 
+  /// No description provided for @sessionDirectSwitching.
+  ///
+  /// In en, this message translates to:
+  /// **'Trying a direct connection'**
   String get sessionDirectSwitching;
 
+  /// No description provided for @sessionDirectSwitched.
+  ///
+  /// In en, this message translates to:
+  /// **'Switched to a direct connection'**
   String get sessionDirectSwitched;
 
+  /// No description provided for @sessionDirectSwitchFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not connect directly. Continuing on the relay.'**
   String get sessionDirectSwitchFailed;
+
+  /// No description provided for @bypassLocalProxy.
+  ///
+  /// In en, this message translates to:
+  /// **'Bypass local proxy'**
+  String get bypassLocalProxy;
+
+  /// No description provided for @bypassLocalProxyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Prefer Wi-Fi or Ethernet for LAN connections. If you still cannot connect, allow local network access in your VPN settings.'**
+  String get bypassLocalProxyHint;
+
+  /// No description provided for @ipv6Direct.
+  ///
+  /// In en, this message translates to:
+  /// **'IPv6 direct connections'**
+  String get ipv6Direct;
+
+  /// No description provided for @ipv6DirectHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Both devices must enable this for new connections to use IPv6. Direct connections use IPv4 by default. LAN connections always use IPv4.'**
+  String get ipv6DirectHint;
 
   /// No description provided for @conservativePunching.
   ///
   /// In en, this message translates to:
   /// **'Conservative punching'**
   String get conservativePunching;
-
-  String get ipv6Direct;
-
-  String get ipv6DirectHint;
-
-  String get bypassLocalProxy;
-
-  String get bypassLocalProxyHint;
 
   /// No description provided for @turnOnWhenTheRouterDropsOrStuttersLowersP2pProbe.
   ///
@@ -3002,8 +3707,16 @@ abstract class AppLocalizations {
   /// **'Server address'**
   String get serverAddress;
 
+  /// No description provided for @showControllerOnlyDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Show controller-only devices'**
   String get showControllerOnlyDevices;
 
+  /// No description provided for @showControllerOnlyDevicesHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Show phones, tablets, and web clients in the device list. They can only start remote sessions.'**
   String get showControllerOnlyDevicesHint;
 
   /// No description provided for @defaultOfficialServer.
@@ -3042,15 +3755,23 @@ abstract class AppLocalizations {
   /// **'Network status OSD'**
   String get networkOsd;
 
+  /// No description provided for @osdSignalProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'Signal {protocol}'**
+  String osdSignalProtocol(String protocol);
+
+  /// No description provided for @osdRelayProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay {protocol}'**
+  String osdRelayProtocol(String protocol);
+
   /// No description provided for @networkOsdTitle.
   ///
   /// In en, this message translates to:
   /// **'Network status'**
   String get networkOsdTitle;
-
-  String osdSignalProtocol(String protocol);
-
-  String osdRelayProtocol(String protocol);
 
   /// No description provided for @networkOsdSize.
   ///
@@ -3087,6 +3808,156 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Loss {value}%'**
   String networkOsdLoss(String value);
+
+  /// No description provided for @viewDetailedStats.
+  ///
+  /// In en, this message translates to:
+  /// **'View detailed stats'**
+  String get viewDetailedStats;
+
+  /// No description provided for @statNetworkLatency.
+  ///
+  /// In en, this message translates to:
+  /// **'Network latency'**
+  String get statNetworkLatency;
+
+  /// No description provided for @statFrameLatency.
+  ///
+  /// In en, this message translates to:
+  /// **'Frame latency'**
+  String get statFrameLatency;
+
+  /// No description provided for @statFrameRate.
+  ///
+  /// In en, this message translates to:
+  /// **'Frame rate'**
+  String get statFrameRate;
+
+  /// No description provided for @statBandwidth.
+  ///
+  /// In en, this message translates to:
+  /// **'Bandwidth'**
+  String get statBandwidth;
+
+  /// No description provided for @statPacketLoss.
+  ///
+  /// In en, this message translates to:
+  /// **'Packet loss'**
+  String get statPacketLoss;
+
+  /// No description provided for @statConnectionTime.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection time'**
+  String get statConnectionTime;
+
+  /// No description provided for @statTransportChannel.
+  ///
+  /// In en, this message translates to:
+  /// **'Transport'**
+  String get statTransportChannel;
+
+  /// No description provided for @statEncryptedChannel.
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted channel'**
+  String get statEncryptedChannel;
+
+  /// No description provided for @statSignalProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'Signaling'**
+  String get statSignalProtocol;
+
+  /// No description provided for @statRelayProtocol.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay protocol'**
+  String get statRelayProtocol;
+
+  /// No description provided for @statHostIp.
+  ///
+  /// In en, this message translates to:
+  /// **'Host IP'**
+  String get statHostIp;
+
+  /// No description provided for @statClientIp.
+  ///
+  /// In en, this message translates to:
+  /// **'Client IP'**
+  String get statClientIp;
+
+  /// No description provided for @statClientVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Client version'**
+  String get statClientVersion;
+
+  /// No description provided for @statClientSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'Client OS'**
+  String get statClientSystem;
+
+  /// No description provided for @statResolution.
+  ///
+  /// In en, this message translates to:
+  /// **'Resolution'**
+  String get statResolution;
+
+  /// No description provided for @statCodecMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Codec'**
+  String get statCodecMode;
+
+  /// No description provided for @statColorFormat.
+  ///
+  /// In en, this message translates to:
+  /// **'Color format'**
+  String get statColorFormat;
+
+  /// No description provided for @statDecoder.
+  ///
+  /// In en, this message translates to:
+  /// **'Decoder'**
+  String get statDecoder;
+
+  /// No description provided for @statHardwareDecode.
+  ///
+  /// In en, this message translates to:
+  /// **'Hardware'**
+  String get statHardwareDecode;
+
+  /// No description provided for @statRouteLanDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'UDP LAN Direct'**
+  String get statRouteLanDirect;
+
+  /// No description provided for @statRouteIpv6Direct.
+  ///
+  /// In en, this message translates to:
+  /// **'UDP IPv6 Direct'**
+  String get statRouteIpv6Direct;
+
+  /// No description provided for @statRouteP2pDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'UDP P2P Direct'**
+  String get statRouteP2pDirect;
+
+  /// No description provided for @statRouteRelay.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud Relay'**
+  String get statRouteRelay;
+
+  /// No description provided for @statRouteRelayWithLocation.
+  ///
+  /// In en, this message translates to:
+  /// **'Cloud Relay ({location})'**
+  String statRouteRelayWithLocation(String location);
 
   /// No description provided for @compact2.
   ///
@@ -3130,20 +4001,52 @@ abstract class AppLocalizations {
   /// **'About'**
   String get about;
 
+  /// No description provided for @aboutGithubRepository.
+  ///
+  /// In en, this message translates to:
+  /// **'GitHub source code'**
   String get aboutGithubRepository;
 
+  /// No description provided for @aboutGithubContributors.
+  ///
+  /// In en, this message translates to:
+  /// **'GitHub contributors'**
   String get aboutGithubContributors;
 
+  /// No description provided for @aboutViewContributors.
+  ///
+  /// In en, this message translates to:
+  /// **'View all contributors on GitHub'**
   String get aboutViewContributors;
 
+  /// No description provided for @aboutVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'App version'**
   String get aboutVersion;
 
+  /// No description provided for @aboutBuildHash.
+  ///
+  /// In en, this message translates to:
+  /// **'Build Git hash'**
   String get aboutBuildHash;
 
+  /// No description provided for @aboutBuildInfoUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unavailable'**
   String get aboutBuildInfoUnavailable;
 
+  /// No description provided for @aboutOpenSourceLicenses.
+  ///
+  /// In en, this message translates to:
+  /// **'Open-source licenses'**
   String get aboutOpenSourceLicenses;
 
+  /// No description provided for @aboutLinkFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to open the link'**
   String get aboutLinkFailed;
 
   /// No description provided for @checkForUpdates.
@@ -3236,6 +4139,10 @@ abstract class AppLocalizations {
   /// **'Email code'**
   String get emailCode;
 
+  /// No description provided for @emailCodeSpamHint.
+  ///
+  /// In en, this message translates to:
+  /// **'If the email does not arrive, check your spam or junk folder.'**
   String get emailCodeSpamHint;
 
   /// No description provided for @signInPassword8128Characters.
@@ -3283,7 +4190,6 @@ abstract class AppLocalizations {
   /// No description provided for @aLoginKeyLetsYouSignInToOsmiumWithoutAPasswordOr.
   ///
   /// In en, this message translates to:
-  /// **'A login key lets you sign in to Osmium without a password or two-step verification.'**
   String get aLoginKeyLetsYouSignInToOsmiumWithoutAPasswordOr;
 
   /// No description provided for @noLoginKeysYet.
@@ -3424,18 +4330,46 @@ abstract class AppLocalizations {
   /// **'Change avatar'**
   String get changeAvatar;
 
+  /// No description provided for @avatarTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar'**
   String get avatarTitle;
 
+  /// No description provided for @downloadAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'Download avatar'**
   String get downloadAvatar;
 
+  /// No description provided for @avatarSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar saved'**
   String get avatarSaved;
 
+  /// No description provided for @avatarSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the avatar. Please try again.'**
   String get avatarSaveFailed;
 
+  /// No description provided for @removeAvatarConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove your current avatar and restore the default one?'**
   String get removeAvatarConfirm;
 
+  /// No description provided for @noAvatar.
+  ///
+  /// In en, this message translates to:
+  /// **'No avatar yet'**
   String get noAvatar;
 
+  /// No description provided for @avatarProfileRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Link an email address and set a password to change your avatar.'**
   String get avatarProfileRequired;
 
   /// No description provided for @passwordRequired.
@@ -3491,6 +4425,14 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Google account'**
   String get googleAccount;
+
+  String get githubAccount;
+
+  String get microsoftAccount;
+
+  String get appleAccount;
+
+  String get appleSignIn;
 
   /// No description provided for @qqAccount.
   ///
@@ -3573,6 +4515,7 @@ abstract class AppLocalizations {
   /// No description provided for @serverAddressHint.
   ///
   /// In en, this message translates to:
+  /// **'Leave empty to use the official server ({url}). Enter an HTTPS URL or domain.'**
   String serverAddressHint(Object url);
 
   /// No description provided for @auto.
@@ -3611,8 +4554,16 @@ abstract class AppLocalizations {
   /// **'{seconds} s'**
   String durationSeconds(Object seconds);
 
+  /// No description provided for @nameChangeCooldownWait.
+  ///
+  /// In en, this message translates to:
+  /// **'Try changing your display name again in {wait}.'**
   String nameChangeCooldownWait(Object wait);
 
+  /// No description provided for @avatarChangeCooldownWait.
+  ///
+  /// In en, this message translates to:
+  /// **'Try changing your avatar again in {wait}.'**
   String avatarChangeCooldownWait(Object wait);
 
   /// No description provided for @emailChangeCooldownWait.
@@ -3657,8 +4608,16 @@ abstract class AppLocalizations {
   /// **'Daily sign-up limit reached'**
   String get dailySignUpLimitReached;
 
+  /// No description provided for @displayNameChangeCooldown.
+  ///
+  /// In en, this message translates to:
+  /// **'Your display name was changed recently. Try again later.'**
   String get displayNameChangeCooldown;
 
+  /// No description provided for @avatarChangeCooldown.
+  ///
+  /// In en, this message translates to:
+  /// **'Your avatar was changed recently. Try again later.'**
   String get avatarChangeCooldown;
 
   /// No description provided for @emailCanBeChangedOnceEvery24HoursTryAgainLater.
@@ -4889,12 +5848,28 @@ abstract class AppLocalizations {
   /// **'Aim while holding'**
   String get touchLayoutAimDrag;
 
+  /// No description provided for @touchButtonName.
+  ///
+  /// In en, this message translates to:
+  /// **'Button name'**
   String get touchButtonName;
 
+  /// No description provided for @touchButtonReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
   String get touchButtonReset;
 
+  /// No description provided for @touchRenamePreset.
+  ///
+  /// In en, this message translates to:
+  /// **'Rename layout'**
   String get touchRenamePreset;
 
+  /// No description provided for @touchButtonTextRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Button text failed review. Edit the text and try again.'**
   String get touchButtonTextRejected;
 
   /// No description provided for @touchLayoutConfirmDelete.
@@ -4969,28 +5944,76 @@ abstract class AppLocalizations {
   /// **'Key layouts'**
   String get layoutExchangeTitle;
 
+  /// No description provided for @layoutExchangeDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Template details'**
   String get layoutExchangeDetails;
 
+  /// No description provided for @layoutExchangePublisher.
+  ///
+  /// In en, this message translates to:
+  /// **'Publisher'**
   String get layoutExchangePublisher;
 
+  /// No description provided for @layoutExchangeComponents.
+  ///
+  /// In en, this message translates to:
+  /// **'Template components'**
   String get layoutExchangeComponents;
 
+  /// No description provided for @layoutExchangeLike.
+  ///
+  /// In en, this message translates to:
+  /// **'Like'**
   String get layoutExchangeLike;
 
+  /// No description provided for @layoutExchangeUnlike.
+  ///
+  /// In en, this message translates to:
+  /// **'Unlike'**
   String get layoutExchangeUnlike;
 
+  /// No description provided for @layoutExchangeFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorite'**
   String get layoutExchangeFavorite;
 
+  /// No description provided for @layoutExchangeUnfavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove favorite'**
   String get layoutExchangeUnfavorite;
 
+  /// No description provided for @layoutExchangeFavoritesOnly.
+  ///
+  /// In en, this message translates to:
+  /// **'Favorites only'**
   String get layoutExchangeFavoritesOnly;
 
+  /// No description provided for @layoutExchangeUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'Update template'**
   String get layoutExchangeUpdate;
 
+  /// No description provided for @layoutExchangeUpdated.
+  ///
+  /// In en, this message translates to:
+  /// **'Template updated.'**
   String get layoutExchangeUpdated;
 
+  /// No description provided for @layoutExchangeUpdateRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'The update did not pass moderation. The previous version was kept.'**
   String get layoutExchangeUpdateRejected;
 
+  /// No description provided for @layoutExchangeTemplateEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Add at least one button to the template.'**
   String get layoutExchangeTemplateEmpty;
 
   /// No description provided for @layoutExchangeInbox.
@@ -5014,7 +6037,7 @@ abstract class AppLocalizations {
   /// No description provided for @layoutExchangeShare.
   ///
   /// In en, this message translates to:
-  /// **'Share by email'**
+  /// **'Share layout'**
   String get layoutExchangeShare;
 
   /// No description provided for @layoutExchangePublish.
@@ -5122,13 +6145,13 @@ abstract class AppLocalizations {
   /// No description provided for @layoutExchangeShareSubmitted.
   ///
   /// In en, this message translates to:
-  /// **'Share request submitted.'**
+  /// **'Request submitted. Recipients can check the workshop inbox without waiting for email.'**
   String get layoutExchangeShareSubmitted;
 
   /// No description provided for @layoutExchangeShareLimit.
   ///
   /// In en, this message translates to:
-  /// **'You have reached the daily limit of 1,000 shares.'**
+  /// **'Daily sharing limit reached. Try again tomorrow.'**
   String get layoutExchangeShareLimit;
 
   /// No description provided for @layoutExchangeMarketLimit.
@@ -5298,243 +6321,821 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cloud status unconfirmed'**
   String get layoutWorkshopCloudStatusUnknown;
+
+  /// No description provided for @layoutWorkshopUploadToCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Upload to cloud'**
   String get layoutWorkshopUploadToCloud;
+
+  /// No description provided for @layoutWorkshopRemoveFromCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from cloud'**
   String get layoutWorkshopRemoveFromCloud;
+
+  /// No description provided for @layoutWorkshopRemoveFromCloudHint.
+  ///
+  /// In en, this message translates to:
+  /// **'This device will keep a copy you can use locally.'**
   String get layoutWorkshopRemoveFromCloudHint;
+
+  /// No description provided for @layoutWorkshopRemovedFromCloud.
+  ///
+  /// In en, this message translates to:
+  /// **'Removed from cloud. A local copy is saved.'**
   String get layoutWorkshopRemovedFromCloud;
+
+  /// No description provided for @clipboardInlineLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard sync limit'**
   String get clipboardInlineLimit;
+
+  /// No description provided for @clipboardInlineLimitDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Contents larger than this limit show a size error.'**
   String get clipboardInlineLimitDetails;
+
+  /// No description provided for @clipboardSettingRange.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a whole number from 1 to {maximum}.'**
   String clipboardSettingRange(int maximum);
+
+  /// No description provided for @clipboardSyncing.
+  ///
+  /// In en, this message translates to:
+  /// **'Syncing clipboard…'**
   String get clipboardSyncing;
+
+  /// No description provided for @clipboardSynced.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard synced'**
   String get clipboardSynced;
+
+  /// No description provided for @clipboardTooLargeToPaste.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard content is too large to paste'**
   String get clipboardTooLargeToPaste;
+
+  /// No description provided for @clipboardTransferFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard not synced'**
   String get clipboardTransferFailed;
+
+  /// No description provided for @clipboardHostDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard sync is disabled on the remote device'**
   String get clipboardHostDenied;
+
+  /// No description provided for @clipboardTransferDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Clipboard sync disabled'**
   String get clipboardTransferDisabled;
+
+  /// No description provided for @themeColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme color'**
   String get themeColor;
+
+  /// No description provided for @themeColorCustom.
+  ///
+  /// In en, this message translates to:
+  /// **'Custom color'**
   String get themeColorCustom;
+
+  /// No description provided for @themeColorReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
   String get themeColorReset;
+
+  /// No description provided for @themeColorHexHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Hex color (e.g. #64748B)'**
   String get themeColorHexHint;
+
+  /// No description provided for @themeColorInvalidHex.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a 6-digit hex color such as #64748B.'**
   String get themeColorInvalidHex;
+
+  /// No description provided for @themeColorPreview.
+  ///
+  /// In en, this message translates to:
+  /// **'Preview'**
   String get themeColorPreview;
+
+  /// No description provided for @themeColorTiffanyCream.
+  ///
+  /// In en, this message translates to:
+  /// **'Tiffany Blue and Cream'**
   String get themeColorTiffanyCream;
+
+  /// No description provided for @themeColorMint.
+  ///
+  /// In en, this message translates to:
+  /// **'Mint'**
   String get themeColorMint;
+
+  /// No description provided for @themeColorSkyBlue.
+  ///
+  /// In en, this message translates to:
+  /// **'Sky Blue'**
   String get themeColorSkyBlue;
+
+  /// No description provided for @themeColorIndigo.
+  ///
+  /// In en, this message translates to:
+  /// **'Indigo'**
   String get themeColorIndigo;
+
+  /// No description provided for @themeColorViolet.
+  ///
+  /// In en, this message translates to:
+  /// **'Violet'**
   String get themeColorViolet;
+
+  /// No description provided for @themeColorSakura.
+  ///
+  /// In en, this message translates to:
+  /// **'Sakura'**
   String get themeColorSakura;
+
+  /// No description provided for @themeColorCoral.
+  ///
+  /// In en, this message translates to:
+  /// **'Coral'**
   String get themeColorCoral;
+
+  /// No description provided for @themeColorAmber.
+  ///
+  /// In en, this message translates to:
+  /// **'Amber'**
   String get themeColorAmber;
+
+  /// No description provided for @themeColorEmerald.
+  ///
+  /// In en, this message translates to:
+  /// **'Emerald'**
   String get themeColorEmerald;
+
+  /// No description provided for @themeColorSlate.
+  ///
+  /// In en, this message translates to:
+  /// **'Slate'**
   String get themeColorSlate;
+
+  /// No description provided for @cropAvatarTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Crop avatar'**
   String get cropAvatarTitle;
+
+  /// No description provided for @cropAvatarHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Drag or pinch to adjust the avatar area'**
   String get cropAvatarHint;
+
+  /// No description provided for @cropAvatarRotate.
+  ///
+  /// In en, this message translates to:
+  /// **'Rotate'**
   String get cropAvatarRotate;
+
+  /// No description provided for @cropAvatarReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset'**
   String get cropAvatarReset;
+
+  /// No description provided for @cropAvatarCancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
   String get cropAvatarCancel;
+
+  /// No description provided for @cropAvatarConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm & upload'**
   String get cropAvatarConfirm;
 
+  /// No description provided for @editDeviceAnnotations.
+  ///
+  /// In en, this message translates to:
+  /// **'Note and color tag'**
   String get editDeviceAnnotations;
 
+  /// No description provided for @deviceNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Device note'**
   String get deviceNote;
 
+  /// No description provided for @deviceTagColor.
+  ///
+  /// In en, this message translates to:
+  /// **'Tag color'**
   String get deviceTagColor;
 
+  /// No description provided for @deviceAnnotationsSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save. Try again later.'**
   String get deviceAnnotationsSaveFailed;
 
+  /// No description provided for @deviceTagNone.
+  ///
+  /// In en, this message translates to:
+  /// **'Default color'**
   String get deviceTagNone;
 
+  /// No description provided for @deviceTagBlue.
+  ///
+  /// In en, this message translates to:
+  /// **'Blue'**
   String get deviceTagBlue;
 
+  /// No description provided for @deviceTagGreen.
+  ///
+  /// In en, this message translates to:
+  /// **'Green'**
   String get deviceTagGreen;
 
+  /// No description provided for @deviceTagOrange.
+  ///
+  /// In en, this message translates to:
+  /// **'Orange'**
   String get deviceTagOrange;
 
+  /// No description provided for @deviceTagRed.
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
   String get deviceTagRed;
 
+  /// No description provided for @deviceTagPurple.
+  ///
+  /// In en, this message translates to:
+  /// **'Purple'**
   String get deviceTagPurple;
 
+  /// No description provided for @deviceNoteLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'The note can contain up to {limit} characters'**
   String deviceNoteLimit(int limit);
 
+  /// No description provided for @messageCenter.
+  ///
+  /// In en, this message translates to:
+  /// **'Message center'**
   String get messageCenter;
 
+  /// No description provided for @messageCenterUnread.
+  ///
+  /// In en, this message translates to:
+  /// **'Message center, new messages'**
   String get messageCenterUnread;
 
+  /// No description provided for @messageCenterEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No messages'**
   String get messageCenterEmpty;
 
+  /// No description provided for @messageCenterLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load messages. Try again.'**
   String get messageCenterLoadFailed;
 
+  /// No description provided for @messageCenterMore.
+  ///
+  /// In en, this message translates to:
+  /// **'Load more'**
   String get messageCenterMore;
 
+  /// No description provided for @avatarReviewPending.
+  ///
+  /// In en, this message translates to:
+  /// **'In review'**
   String get avatarReviewPending;
 
+  /// No description provided for @avatarReviewApproved.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar approved and updated.'**
   String get avatarReviewApproved;
 
+  /// No description provided for @avatarReviewRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar not approved. See the message center.'**
   String get avatarReviewRejected;
 
+  /// No description provided for @avatarReviewUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar review is unavailable. Upload again later.'**
   String get avatarReviewUnavailable;
 
+  /// No description provided for @avatarReviewRejectedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Avatar not approved'**
   String get avatarReviewRejectedTitle;
 
+  /// No description provided for @layoutIconPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Icon under review. The preset will publish automatically if approved.'**
   String get layoutIconPending;
 
+  /// No description provided for @layoutIconUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Icon review is unavailable. Please submit again later.'**
   String get layoutIconUnavailable;
 
+  /// No description provided for @layoutIconUpdateRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'New icon not approved. Your previous preset is unchanged.'**
   String get layoutIconUpdateRejected;
 
+  /// No description provided for @layoutIconRejectedTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Key mapping icon not approved'**
   String get layoutIconRejectedTitle;
 
+  /// No description provided for @layoutIconRejectedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your key mapping icon was not approved. The change is not public. Choose a different icon that meets the community guidelines and resubmit your preset.'**
   String get layoutIconRejectedBody;
 
+  /// No description provided for @avatarReviewRejectedBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Your previous avatar is unchanged. Choose a clear, still image that meets the community guidelines and upload it in your account settings.'**
   String get avatarReviewRejectedBody;
 
+  /// No description provided for @layoutShareMessageTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'New key layout shared with you'**
   String get layoutShareMessageTitle;
 
+  /// No description provided for @layoutShareMessageBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This user shared the key layout “{name}” with you.'**
   String layoutShareMessageBody(String name);
 
+  /// No description provided for @layoutShareGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to Me - Key Layouts - Inbox. Open the layout, review its controls and tap Accept layout within 30 days of sharing.'**
   String get layoutShareGuide;
 
+  /// No description provided for @layoutShareAccepted.
+  ///
+  /// In en, this message translates to:
+  /// **'You accepted this layout. You can find it in My layouts.'**
   String get layoutShareAccepted;
 
+  /// No description provided for @layoutShareSender.
+  ///
+  /// In en, this message translates to:
+  /// **'Sender'**
   String get layoutShareSender;
 
+  /// No description provided for @layoutShareMissingEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'No email linked'**
   String get layoutShareMissingEmail;
 
+  /// No description provided for @layoutShareDisclosure.
+  ///
+  /// In en, this message translates to:
+  /// **'Use the address linked to the recipient account. They can see your username, avatar and email.'**
   String get layoutShareDisclosure;
 
-  String get messageCenterMarkAllRead;
-
+  /// No description provided for @messageCenterDelete.
+  ///
+  /// In en, this message translates to:
+  /// **'Delete message'**
   String get messageCenterDelete;
 
+  /// No description provided for @messageCenterDeleteTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Permanently delete this message?'**
   String get messageCenterDeleteTitle;
 
+  /// No description provided for @messageCenterDeleteBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This will remove the message from your cloud inbox and all signed-in devices. This cannot be undone.'**
   String get messageCenterDeleteBody;
 
+  /// No description provided for @messageCenterDeleteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete the message. Refresh and try again.'**
   String get messageCenterDeleteFailed;
 
+  /// No description provided for @messageCenterDeleteSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to delete messages.'**
   String get messageCenterDeleteSignIn;
 
+  /// No description provided for @messageCenterMarkAllRead.
+  ///
+  /// In en, this message translates to:
+  /// **'Mark all as read'**
+  String get messageCenterMarkAllRead;
+
+  /// No description provided for @appBackground.
+  ///
+  /// In en, this message translates to:
+  /// **'Background image'**
   String get appBackground;
 
+  /// No description provided for @appBackgroundHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Osmium saves a local copy. Removing it keeps the original.'**
   String get appBackgroundHint;
 
+  /// No description provided for @appBackgroundFile.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a local image'**
   String get appBackgroundFile;
 
+  /// No description provided for @appBackgroundUrl.
+  ///
+  /// In en, this message translates to:
+  /// **'Use an image URL'**
   String get appBackgroundUrl;
 
+  /// No description provided for @appBackgroundUrlHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a direct image URL. HTTPS is recommended.'**
   String get appBackgroundUrlHint;
 
+  /// No description provided for @appBackgroundImportError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the background. Check the file or link and use an image up to 64 MB.'**
   String get appBackgroundImportError;
 
+  /// No description provided for @appBackgroundRemoveError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not delete the background copy. Please try again.'**
   String get appBackgroundRemoveError;
 
+  /// No description provided for @appBackgroundAccent.
+  ///
+  /// In en, this message translates to:
+  /// **'Match the background color'**
   String get appBackgroundAccent;
 
+  /// No description provided for @appBackgroundAccentHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Update the accent color when the background changes.'**
   String get appBackgroundAccentHint;
 
-  String get signInToSyncDevices;
-
-  String get lanDevices;
-
-  String get lanTab;
-
-  String get lanScanSettings;
-
-  String get lanLayout;
-
-  String get lanTabLayout;
-
-  String get lanHomeLayout;
-
-  String get lanEmpty;
-
-  String get offlineDevices;
-
-  String get lanPairedTab;
-
-  String get scanQrCode;
-
-  String get scanFromAlbum;
-
-  String get noQrCodeInImage;
-
-  String get invalidQrCode;
-
-  String get lanScanPair;
-
-  String get lanScanHint;
-
-  String get lanAlreadyPaired;
-
-  String get lanPairSuccess;
-
-  String get lanEntryHint;
-
-  String get lanIntro;
-
-  String get lanSearch;
-
-  String get lanScanning;
-
-  String get lanNearby;
-
-  String get lanSaved;
-
-  String get lanOffline;
-
-  String get lanNoPeers;
-
-  String get lanManual;
-
-  String get lanAddress;
-
-  String get lanPort;
-
-  String get lanProbe;
-
-  String get lanPair;
-
-  String get lanVerify;
-
-  String get lanVerifyHint;
-
-
-  String get lanReject;
-
-  String get lanForget;
-
-  String get lanForgetHint;
-
-  String get lanControl;
-
-  String get lanUnavailable;
-
-  String get lanInvalidAddress;
-
-  String get lanIdentityMismatch;
-
-  String get lanPairClosed;
-
-  String get lanDenied;
-
-  String get lanRevoked;
-
-  String get lanBusy;
-
-  String get lanPairingRateLimited;
-
-  String get lanInvalidPairingCode;
-
-  String get lanFull;
-
-  String get lanStorage;
-
-  String get lanMedia;
-
-  String get lanTimeout;
-
+  /// No description provided for @appBackgroundNeutral.
+  ///
+  /// In en, this message translates to:
+  /// **'No distinct color found. Your previous accent is still in use.'**
   String get appBackgroundNeutral;
 
+  /// No description provided for @signInToSyncDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to sync your devices and connect with one tap.'**
+  String get signInToSyncDevices;
+
+  /// No description provided for @lanDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN devices'**
+  String get lanDevices;
+
+  /// No description provided for @lanTab.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN'**
+  String get lanTab;
+
+  /// No description provided for @lanScanSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan & settings'**
+  String get lanScanSettings;
+
+  /// No description provided for @lanLayout.
+  ///
+  /// In en, this message translates to:
+  /// **'Show devices in'**
+  String get lanLayout;
+
+  /// No description provided for @lanTabLayout.
+  ///
+  /// In en, this message translates to:
+  /// **'LAN tab'**
+  String get lanTabLayout;
+
+  /// No description provided for @lanHomeLayout.
+  ///
+  /// In en, this message translates to:
+  /// **'Home shortcut'**
+  String get lanHomeLayout;
+
+  /// No description provided for @lanEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No paired computers'**
+  String get lanEmpty;
+
+  /// No description provided for @offlineDevices.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline'**
+  String get offlineDevices;
+
+  /// No description provided for @lanPairedTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired. Connect from the LAN tab.'**
+  String get lanPairedTab;
+
+  /// No description provided for @scanQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan QR code'**
+  String get scanQrCode;
+
+  /// No description provided for @scanFromAlbum.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose from photos'**
+  String get scanFromAlbum;
+
+  /// No description provided for @noQrCodeInImage.
+  ///
+  /// In en, this message translates to:
+  /// **'No QR code found in this image'**
+  String get noQrCodeInImage;
+
+  /// No description provided for @invalidQrCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Invalid or unsupported QR code'**
+  String get invalidQrCode;
+
+  /// No description provided for @lanScanPair.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan to pair'**
+  String get lanScanPair;
+
+  /// No description provided for @lanScanHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan the pairing code on a trusted computer'**
+  String get lanScanHint;
+
+  /// No description provided for @lanAlreadyPaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Already paired. Ready to connect.'**
+  String get lanAlreadyPaired;
+
+  /// No description provided for @lanPairSuccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing successful'**
+  String get lanPairSuccess;
+
+  /// No description provided for @lanEntryHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair on this network without signing in'**
+  String get lanEntryHint;
+
+  /// No description provided for @lanIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable LAN control on the computer. This phone can only start connections.'**
+  String get lanIntro;
+
+  /// No description provided for @lanSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh'**
+  String get lanSearch;
+
+  /// No description provided for @lanScanning.
+  ///
+  /// In en, this message translates to:
+  /// **'Looking for computers…'**
+  String get lanScanning;
+
+  /// No description provided for @lanNearby.
+  ///
+  /// In en, this message translates to:
+  /// **'Nearby computers'**
+  String get lanNearby;
+
+  /// No description provided for @lanSaved.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired'**
+  String get lanSaved;
+
+  /// No description provided for @lanOffline.
+  ///
+  /// In en, this message translates to:
+  /// **'Offline or LAN control disabled'**
+  String get lanOffline;
+
+  /// No description provided for @lanNoPeers.
+  ///
+  /// In en, this message translates to:
+  /// **'No computers found. Join the same network or add one manually.'**
+  String get lanNoPeers;
+
+  /// No description provided for @lanManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Add manually'**
+  String get lanManual;
+
+  /// No description provided for @lanAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Local IPv4 address'**
+  String get lanAddress;
+
+  /// No description provided for @lanPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Port'**
+  String get lanPort;
+
+  /// No description provided for @lanProbe.
+  ///
+  /// In en, this message translates to:
+  /// **'Find'**
+  String get lanProbe;
+
+  /// No description provided for @lanPair.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair'**
+  String get lanPair;
+
+  /// No description provided for @lanVerify.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for confirmation'**
+  String get lanVerify;
+
+  /// No description provided for @lanVerifyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Approve on the computer only if the codes match.'**
+  String get lanVerifyHint;
+
+  /// No description provided for @lanReject.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel pairing'**
+  String get lanReject;
+
+  /// No description provided for @lanForget.
+  ///
+  /// In en, this message translates to:
+  /// **'Forget'**
+  String get lanForget;
+
+  /// No description provided for @lanForgetHint.
+  ///
+  /// In en, this message translates to:
+  /// **'You will need to pair again. To revoke access, also forget this phone on the computer.'**
+  String get lanForgetHint;
+
+  /// No description provided for @lanControl.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect'**
+  String get lanControl;
+
+  /// No description provided for @lanUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No response. Check your network, permissions and LAN settings.'**
+  String get lanUnavailable;
+
+  /// No description provided for @lanInvalidAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a local IPv4 address and a port from 1024 to 65535.'**
+  String get lanInvalidAddress;
+
+  /// No description provided for @lanIdentityMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'The device certificate does not match. Verify the computer before pairing again.'**
+  String get lanIdentityMismatch;
+
+  /// No description provided for @lanPairClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow new pairings on the computer or update its app.'**
+  String get lanPairClosed;
+
+  /// No description provided for @lanDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing declined or canceled.'**
+  String get lanDenied;
+
+  /// No description provided for @lanRevoked.
+  ///
+  /// In en, this message translates to:
+  /// **'Access was revoked. Forget the old pairing and pair again.'**
+  String get lanRevoked;
+
+  /// No description provided for @lanBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'Device busy. Try again later.'**
+  String get lanBusy;
+
+  /// No description provided for @lanPairingRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many pairing attempts. Try again later.'**
+  String get lanPairingRateLimited;
+
+  /// No description provided for @lanInvalidPairingCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Code expired. Scan again.'**
+  String get lanInvalidPairingCode;
+
+  /// No description provided for @lanFull.
+  ///
+  /// In en, this message translates to:
+  /// **'Pairing list full. Remove an old device first.'**
+  String get lanFull;
+
+  /// No description provided for @lanStorage.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to read or save pairing information on this device.'**
+  String get lanStorage;
+
+  /// No description provided for @lanMedia.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not establish an encrypted media connection on the LAN.'**
+  String get lanMedia;
+
+  /// No description provided for @lanTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'The LAN connection timed out. Try again.'**
+  String get lanTimeout;
+
+  /// No description provided for @vpnConnectionWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'A VPN is active and may affect the speed and stability of P2P and relay connections. Consider turning it off temporarily during remote sessions.'**
   String get vpnConnectionWarning;
 }
 

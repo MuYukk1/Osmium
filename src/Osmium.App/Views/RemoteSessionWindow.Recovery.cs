@@ -15,11 +15,14 @@ public sealed partial class RemoteSessionWindow
         public bool? Fullscreen;
         public bool Immersive;
         public PortMappingRule[] Mappings = [];
+        public bool OpenTerminal;
+        public uint TerminalId;
     }
 
     internal Continuity? Continuation { get; init; }
     private long _mediaStartedAt;
     private long _healthySince;
+    private int? _networkRevision;
     private bool _healthAvailable = true;
 
     private bool CheckStreamHealth()
@@ -33,6 +36,16 @@ public sealed partial class RemoteSessionWindow
                 HandleRemoteSessionEnded(LocalizationService.GetString("Session_PipelineInitFailed"));
             return true;
         }
+
+        int revision = Continuation.Recovery.Revision;
+        if (_networkRevision.HasValue && _networkRevision != revision &&
+            IsUsingVideoRelay && !_relaySwitchPending && !_launchArgs.RelayOnly && !Continuation.Recovery.RelayPinned)
+        {
+            var settings = App.Engine.SettingsService.Settings;
+            if (!settings.AdvancedSettingsUnlocked || settings.AdvRelayAutoUpgradeP2p)
+                _launchArgs.ArmDirectUpgrade?.Invoke();
+        }
+        _networkRevision = revision;
 
         int actions = 0;
         if (_healthAvailable)
@@ -59,6 +72,13 @@ public sealed partial class RemoteSessionWindow
         if (!_firstVideoFrameSeen || !_sessionMutuallyEstablished || Continuation is not { } state) return;
         state.Hint ??= new InterruptedSession(_launchArgs.TargetDeviceId, IsViewOnly);
         state.StartFailures = 0;
+        if (state.OpenTerminal && ShellMapping != null)
+        {
+            state.OpenTerminal = false;
+            uint resume = state.TerminalId;
+            state.TerminalId = 0;
+            OpenTerminalManager(resume);
+        }
         if (state.Fullscreen is not bool fullscreen) return;
         state.Fullscreen = null;
         if (state.Immersive && !_isImmersiveFullscreen) ToggleImmersiveFullscreen();

@@ -45,7 +45,7 @@ public sealed class QuickLaunchHostStartedEventArgs : EventArgs
     }
 }
 
-public sealed class QuickLaunchHostService : IDisposable
+public sealed partial class QuickLaunchHostService : IDisposable
 {
     private const int IconSize = 64;
     private const int MaxIconDataChars = 90000;
@@ -131,6 +131,7 @@ public sealed class QuickLaunchHostService : IDisposable
         _log = log;
 
         _signaling.QuickLaunchBrowseRequestReceived += OnBrowseRequest;
+        if (!_settings.IsServiceHostMode) _signaling.SteamLibraryRequested = ReadHostLibraryAsync;
         _signaling.QuickLaunchValidateRequestReceived += OnValidateRequest;
         _signaling.QuickLaunchStartRequestReceived += OnStartRequest;
         _signaling.QuickLaunchCancelReceived += OnCancelReceived;
@@ -262,7 +263,9 @@ public sealed class QuickLaunchHostService : IDisposable
         string exePath,
         string appName,
         Action<string>? onStatus = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? steamMode = null,
+        string? steamAction = null)
     {
         string normTarget = DeviceIdentity.NormalizeDeviceId(targetDeviceId);
         string reqId = Guid.NewGuid().ToString("N");
@@ -277,7 +280,7 @@ public sealed class QuickLaunchHostService : IDisposable
         _pendingStarts[reqId] = tracker;
         try
         {
-            bool sent = await _signaling.SendQuickLaunchStartRequestAsync(reqId, normTarget, appId, exePath, appName);
+            bool sent = await _signaling.SendQuickLaunchStartRequestAsync(reqId, normTarget, appId, exePath, appName, steamMode, steamAction);
             if (!sent)
             {
                 return new QuickLaunchStartResponse
@@ -570,6 +573,12 @@ public sealed class QuickLaunchHostService : IDisposable
         if (LaunchBlock(req) is { } blocked)
         {
             await FailLaunchAsync(req, blocked.Code, blocked.Reason);
+            return;
+        }
+
+        if (SteamShortcut.GetId(req.ExePath) is { } steamId)
+        {
+            await StartSteamOnHostAsync(steamId, req, guard);
             return;
         }
 
@@ -1290,6 +1299,7 @@ public sealed class QuickLaunchHostService : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
         _signaling.QuickLaunchBrowseRequestReceived -= OnBrowseRequest;
+        _signaling.SteamLibraryRequested = null;
         _signaling.QuickLaunchValidateRequestReceived -= OnValidateRequest;
         _signaling.QuickLaunchStartRequestReceived -= OnStartRequest;
         _signaling.QuickLaunchCancelReceived -= OnCancelReceived;

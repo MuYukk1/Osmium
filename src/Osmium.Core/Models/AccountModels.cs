@@ -706,6 +706,12 @@ public sealed class AccountPasswordSetData
 
 public sealed class AccountOtpSentData
 {
+    [JsonPropertyName("retry_after")]
+    public int RetryAfterSeconds { get; set; }
+
+    [JsonPropertyName("masked_email")]
+    public string MaskedEmail { get; set; } = string.Empty;
+
     [JsonPropertyName("expires_in")]
     public int ExpiresIn
     {
@@ -921,6 +927,15 @@ public sealed class AccountDeviceUpdateResultData
 {
     [JsonPropertyName("status")]
     public string Status { get; init; } = string.Empty;
+
+    [JsonPropertyName("current_version")]
+    public string? CurrentVersion { get; init; }
+
+    [JsonPropertyName("latest_version")]
+    public string? LatestVersion { get; init; }
+
+    [JsonPropertyName("server_estimate")]
+    public bool ServerEstimate { get; init; }
 }
 
 public sealed class AccountDevicesListData
@@ -1427,6 +1442,15 @@ public sealed class QrLoginStatusData
 
 public sealed class OAuthProvidersData
 {
+    [JsonPropertyName("github")]
+    public bool GitHub { get; set; }
+
+    [JsonPropertyName("apple")]
+    public bool Apple { get; set; }
+
+    [JsonPropertyName("microsoft")]
+    public bool Microsoft { get; set; }
+
     [JsonPropertyName("google")]
     public bool Google
     {

@@ -62,6 +62,12 @@ Future<Object?> fetchMessageJson(
 bool _isRejection(Map json) =>
     json['kind'] == 'avatar_rejected' || json['kind'] == 'layout_icon_rejected';
 
+bool _isShare(Map json) =>
+    (json['id'] as int) < 0 &&
+    !_isRejection(json) &&
+    json['kind'] != 'login_ip' &&
+    json['kind'] != 'feedback_mention';
+
 typedef ReviewNotice = ({String title, String body}) Function(String kind);
 
 class InboxMessage {
@@ -73,7 +79,7 @@ class InboxMessage {
   ) : id = json['id'] as int,
       title = _isRejection(json)
           ? rejection(json['kind'] as String).title
-          : (json['id'] as int) < 0 && json['kind'] != 'login_ip'
+          : _isShare(json)
           ? shareTitle()
           : json['title'] as String,
       preview = _isRejection(json)
@@ -118,8 +124,7 @@ class ShareSender {
 
 class MessageDocument {
   MessageDocument.fromJson(Map json, this.message)
-    : sender =
-          message.id < 0 && !_isRejection(json) && json['kind'] != 'login_ip'
+    : sender = _isShare(json)
           ? ShareSender.fromJson(json['sender'] as Map)
           : null,
       accepted = json['accepted'] == true,
@@ -695,7 +700,11 @@ class MessageCenter extends ChangeNotifier {
     final uri = scope.origin.replace(
       path: path,
       queryParameters: private && body == null
-          ? {...?query, 'loginAlerts': _language() == 'zh' ? 'zh' : 'en'}
+          ? {
+              ...?query,
+              'loginAlerts': _language() == 'zh' ? 'zh' : 'en',
+              'feedbackMentions': '1',
+            }
           : query,
     );
     Future<Object?> send(bool force) async {

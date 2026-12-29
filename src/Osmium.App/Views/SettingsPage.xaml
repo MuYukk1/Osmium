@@ -222,8 +222,17 @@
 
                         <Border Style="{StaticResource OsmiumGroupedCardContainerStyle}">
                             <StackPanel>
-                                <controls:SettingsRowCard x:Name="RowSharedClipboardDefault" IsGrouped="True"
+                                <controls:SettingsRowCard x:Name="RowSessionClipboard" IsGrouped="True"
                                                           Glyph="&#xE49E;">
+                                    <ToggleSwitch x:Name="SessionClipboardSwitch"
+                                                  Style="{StaticResource OsmiumCompactToggleStyle}"
+                                                  Toggled="SessionClipboardSwitch_Toggled" />
+                                </controls:SettingsRowCard>
+
+                                <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+
+                                <controls:SettingsRowCard x:Name="RowSharedClipboardDefault" IsGrouped="True"
+                                                          ShowIcon="False">
                                     <ToggleSwitch x:Name="SharedClipboardDefaultSwitch"
                                                   Style="{StaticResource OsmiumCompactToggleStyle}"
                                                   Toggled="SettingSwitch_Toggled" />
@@ -322,6 +331,14 @@
                                         CornerRadius="6"
                                         Click="ClearLogsBtn_Click" />
                             </StackPanel>
+                        </controls:SettingsRowCard>
+                        <controls:SettingsRowCard x:Name="RowCrashReporting" Glyph="&#xE9D9;">
+                            <ToggleSwitch x:Name="CrashReportingSwitch"
+                                          Style="{StaticResource OsmiumCompactToggleStyle}"
+                                          Toggled="CrashReportingSwitch_Toggled" />
+                        </controls:SettingsRowCard>
+                        <controls:SettingsRowCard x:Name="RowSteamPreferences" Glyph="&#xE7FC;">
+                            <Button x:Name="BtnSteamPreferences" CornerRadius="7" Click="BtnSteamPreferences_Click" />
                         </controls:SettingsRowCard>
                     </StackPanel>
 
@@ -483,6 +500,15 @@
 
                                     <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
 
+                                    <controls:SettingsRowCard x:Name="RowTermTimeout" IsGrouped="True" ShowIcon="False">
+                                        <NumberBox x:Name="TermMinutes" Width="110" Minimum="1" Maximum="10080"
+                                                   SpinButtonPlacementMode="Compact" ValueChanged="TermMinutes_Changed"/>
+                                    </controls:SettingsRowCard>
+                                    <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+                                    <controls:SettingsRowCard x:Name="RowLocalTerm" IsGrouped="True" ShowIcon="False">
+                                        <Button x:Name="OpenLocalTerm" CornerRadius="8" Click="OpenLocalTerm_Click"/>
+                                    </controls:SettingsRowCard>
+                                    <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
                                     <controls:SettingsRowCard x:Name="RowHostCursor" IsGrouped="True" ShowIcon="False">
                                         <ToggleSwitch x:Name="HostCaptureCursorSwitch"
                                                       Style="{StaticResource OsmiumCompactToggleStyle}"
@@ -1706,6 +1732,16 @@
                             </StackPanel>
                         </Border>
 
+                        <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Spacing="6" Margin="0,12,0,0">
+                            <TextBlock x:Name="AboutCloudLabel" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock x:Name="AboutCloudLambda" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <TextBlock x:Name="AboutCloudJoin" FontSize="13" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <Image Source="ms-appx:///Assets/icons/aliyun.png" Width="16" Height="13"
+                                   VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                            <TextBlock x:Name="AboutCloudAliyun" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
                         <TextBlock x:Name="AboutFooterCopyrightText"
                                    FontSize="12"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"

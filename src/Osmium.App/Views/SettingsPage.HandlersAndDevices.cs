@@ -41,30 +41,28 @@ public sealed partial class SettingsPage : Page
         string? stagingPath = null;
         try
         {
-            var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(window.AppWindow.Id);
-            foreach (string ext in new[] { ".jpg", ".jpeg", ".png", ".bmp" }) picker.FileTypeFilter.Add(ext);
-            var picked = await picker.PickSingleFileAsync();
-            if (picked == null || App.Engine.Coordinator.IsHostSettingsLocked) return;
+            string? path = await ImageFilePicker.PickAsync(window, ImageFilePicker.Wallpaper);
+            if (path == null || !IsLoaded || App.Engine.Coordinator.IsHostSettingsLocked) return;
 
-            var jpeg = await WindowsWallpaperHelper.ReadPrivacyWallpaperAsync(picked.Path);
+            var jpeg = await Task.Run(() => WindowsWallpaperHelper.ReadPrivacyWallpaperAsync(path));
             if (jpeg == null) throw new InvalidDataException("Invalid privacy wallpaper image");
-            if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+            if (!IsLoaded || App.Engine.Coordinator.IsHostSettingsLocked) return;
 
             string name = WindowsWallpaperHelper.PrivacyWallpaperFileName;
             string target = Path.Combine(settings.DataDirectory, name);
             stagingPath = Path.Combine(settings.DataDirectory, $"{Guid.NewGuid():N}.tmp");
             await File.WriteAllBytesAsync(stagingPath, jpeg);
-            if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+            if (!IsLoaded || App.Engine.Coordinator.IsHostSettingsLocked) return;
             File.Move(stagingPath, target, overwrite: true);
             stagingPath = null;
-            ServiceAutoStartHelper.SyncProfileFileToService(target, name);
             settings.Settings.HostUsePrivacyWallpaper = true;
             settings.SaveSettings();
+            await Task.Run(() => ServiceAutoStartHelper.SyncProfileFileToService(target, name));
         }
         catch (Exception ex)
         {
             App.Engine.Logging.Warn($"Could not set privacy screen wallpaper: {ex.Message}");
-            if (XamlRoot != null)
+            if (IsLoaded && XamlRoot != null)
             {
                 var dialog = new ContentDialog
                 {
@@ -94,7 +92,7 @@ public sealed partial class SettingsPage : Page
             }
 
             _selectingPrivacyWallpaper = false;
-            RefreshPrivacyWallpaperButtons();
+            if (IsLoaded) RefreshPrivacyWallpaperButtons();
         }
     }
 
@@ -664,6 +662,33 @@ public sealed partial class SettingsPage : Page
         if (!_loading) App.Engine.SettingsService.SetOsdPositionLocked(OsdPositionLockSwitch.IsOn);
     }
 
+    private void RefreshSessionClipboardControls(bool locked)
+    {
+        var service = App.Engine.SettingsService;
+        bool allowed = service.SessionClipboardAllowed;
+        RowSessionClipboard.Description = LocalizationService.GetString(
+            locked ? "Set_SessionClipboardLocked" : "Set_SessionClipboardDesc");
+        SessionClipboardSwitch.IsEnabled = !service.IsServiceHostMode && (!locked || allowed);
+        SharedClipboardDefaultSwitch.IsEnabled = allowed;
+        SharedClipboardImagesSwitch.IsEnabled = allowed && !locked;
+        SharedClipboardMaxSizeBox.IsEnabled = allowed && !locked;
+        FileTransferDefaultSwitch.IsEnabled = allowed;
+        FileTransferDirectionCombo.IsEnabled = allowed;
+        HostAllowFileTransferSwitch.IsEnabled = allowed && !locked;
+    }
+
+    private void SessionClipboardSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        var service = App.Engine.SettingsService;
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
+        if (!SessionClipboardSwitch.IsOn || !locked)
+            service.SetSessionClipboardAllowed(SessionClipboardSwitch.IsOn);
+        if (SessionClipboardSwitch.IsOn != service.SessionClipboardAllowed)
+            SessionClipboardSwitch.IsOn = service.SessionClipboardAllowed;
+        RefreshSessionClipboardControls(locked);
+    }
+
     private void SettingSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading) return;
@@ -916,6 +941,23 @@ public sealed partial class SettingsPage : Page
             LangRestartBar.Message = ex.Message;
             LangRestartBar.IsOpen = true;
         }
+    }
+
+    private async void BtnSteamPreferences_Click(object sender, RoutedEventArgs e)
+    {
+        BtnSteamPreferences.IsEnabled = false;
+        try { await SteamPreferencesDialog.ManageAsync(this); }
+        finally { BtnSteamPreferences.IsEnabled = true; }
+    }
+
+    private void CrashReportingSwitch_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading || sender is not ToggleSwitch toggle || toggle.IsOn == CrashReports.Enabled) return;
+        if (CrashReports.SetEnabled(toggle.IsOn)) return;
+        toggle.IsOn = CrashReports.Enabled;
+        LangRestartBar.Severity = InfoBarSeverity.Error;
+        LangRestartBar.Message = LocalizationService.GetString("Set_CrashReportingFailed");
+        LangRestartBar.IsOpen = true;
     }
 
     private async void ClearLogsBtn_Click(object sender, RoutedEventArgs e)

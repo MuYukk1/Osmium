@@ -76,12 +76,14 @@ public sealed partial class SignalingClient : IDisposable
 
     private void ProcessMessage(HttpsSignalChannel socket, string json)
     {
+        if (socket != _ws) return;
         try
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
             if (!root.TryGetProperty("type", out var typeEl)) return;
             string type = typeEl.GetString() ?? string.Empty;
+            if (_registerInFlight) ObserveRegistration(socket, type);
 
             switch (type)
             {
@@ -97,7 +99,7 @@ public sealed partial class SignalingClient : IDisposable
                         }
                     }
 
-                    MarkHeartbeatAlive();
+                    MarkHeartbeatAlive(socket);
                     if (State == SignalingConnectionState.Connected) RequestRelayPathProbe();
                     break;
                 }
@@ -123,7 +125,7 @@ public sealed partial class SignalingClient : IDisposable
                     break;
                 case "registered":
                 {
-                    if (socket != _ws) break;
+                    if (socket != _ws || !_registerInFlight) break;
                     RequestRelayPathProbe(true);
                     EncryptionRequired = root.TryGetProperty("encryptionRequired", out var encryptionPolicy) &&
                                          encryptionPolicy.ValueKind == JsonValueKind.True;
@@ -184,11 +186,10 @@ public sealed partial class SignalingClient : IDisposable
                     else if (assignedId.Length is >= 6 and <= 12 &&
                              !string.Equals(assignedId, _deviceId, StringComparison.Ordinal))
                     {
-                        _isTransportRegistered = true;
+                        if (!FinishRegistration(socket, "registered")) break;
                         SetGuestControllerPolicy(root.TryGetProperty("guestControllerEnabled", out var guestSetting) &&
                                                  guestSetting.ValueKind == JsonValueKind.True);
                         _authenticatedLogin = null;
-                        _registerInFlight = false;
                         _log.Info(
                             $"Re-registering signaling socket with updated device ID {_deviceId} (previous ack was for {assignedId})");
                         _ = ReRegisterActiveSocketAsync();
@@ -205,10 +206,9 @@ public sealed partial class SignalingClient : IDisposable
                                                cd.ValueKind == JsonValueKind.Number
                         ? Math.Max(0, cd.GetInt32())
                         : 0;
-                    _registerInFlight = false;
+                    if (!FinishRegistration(socket, "registered")) break;
                     _peerSessionSocket = root.TryGetProperty("peerSessionActions", out var peerActions) &&
                                          peerActions.ValueKind == JsonValueKind.True ? socket : null;
-                    _isTransportRegistered = true;
                     _supportsSessionEndAck = root.TryGetProperty("sessionEndAck", out var endAck) &&
                                              endAck.ValueKind == JsonValueKind.True;
                     _authenticatedLogin = accountAuthed && sentRegisterLtoken.Length > 0 &&
@@ -221,7 +221,6 @@ public sealed partial class SignalingClient : IDisposable
 
                     LastError = string.Empty;
                     Interlocked.Exchange(ref _consecutiveFailures, 0);
-                    CompletePendingRegister(true);
                     CompletePendingPong(true);
                     SetState(SignalingConnectionState.Connected, $"Connected ({ObservedPublicIp})");
 
@@ -252,8 +251,7 @@ public sealed partial class SignalingClient : IDisposable
                     }
 
                     ConnectCooldownUpdated?.Invoke(registeredCooldownMs, "REGISTERED");
-                    _log.Info(
-                        $"Registered on signaling server as {_deviceId} (accountAuthenticated={IsAccountAuthenticated}, STUN {AdvertisedStunHost}:{AdvertisedStunPort})");
+                    _log.Info($"Registered on signaling server (accountAuthenticated={IsAccountAuthenticated})");
                     break;
                 }
                 case "auth_updated":
@@ -439,8 +437,14 @@ public sealed partial class SignalingClient : IDisposable
                     PowerWolRelayReceived?.Invoke(args);
                     break;
                 }
+                case "remote_update_check_req":
+                    ReceiveRemoteUpdate(socket, root, checkOnly: true);
+                    break;
                 case "remote_update_req":
-                    ReceiveRemoteUpdate(socket, root);
+                    ReceiveRemoteUpdate(socket, root, checkOnly: false);
+                    break;
+                case "quick_launch_steam_req":
+                    ReceiveSteamLibrary(socket, root);
                     break;
                 case "quick_launch_apps_sync":
                 {
@@ -517,6 +521,10 @@ public sealed partial class SignalingClient : IDisposable
                 {
                     var args = new QuickLaunchStartRequestEventArgs
                     {
+                        SteamMode = root.TryGetProperty("steamMode", out var mode) && mode.ValueKind == JsonValueKind.String
+                            ? mode.GetString() : null,
+                        SteamAction = root.TryGetProperty("steamAction", out var action) && action.ValueKind == JsonValueKind.String
+                            ? action.GetString() : null,
                         RequestId = root.TryGetProperty("requestId", out var rid) &&
                                     rid.ValueKind == JsonValueKind.String
                             ? rid.GetString() ?? string.Empty
@@ -1083,6 +1091,15 @@ public sealed partial class SignalingClient : IDisposable
                         ConnectRejected?.Invoke(new ConnectRejectEventArgs
                             { SessionId = sid, Code = code, Reason = msg });
                     }
+                    else if (_registerInFlight &&
+                             s.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined or JsonValueKind.String)
+                    {
+                        // Registration errors have no session ID. Keep untrusted
+                        // server-provided text out of registration diagnostics.
+                        int registrationCode = int.TryParse(code, out int value) && value is >= 1000 and <= 9999
+                            ? value : 0;
+                        FinishRegistration(socket, "rejected", registrationCode, ReadRegistrationDelay(root));
+                    }
 
                     SignalingErrorReceived?.Invoke(code, msg);
                     break;
@@ -1093,18 +1110,6 @@ public sealed partial class SignalingClient : IDisposable
         {
             _log.Warn($"Failed to parse signaling message: {ex.Message}");
         }
-    }
-
-    private TaskCompletionSource<bool> BeginPendingRegister()
-    {
-        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_heartbeatLock)
-        {
-            _pendingRegister?.TrySetResult(false);
-            _pendingRegister = tcs;
-        }
-
-        return tcs;
     }
 
     private static RelayNodeInfo? ParseRelayNode(JsonElement node)
@@ -1122,34 +1127,12 @@ public sealed partial class SignalingClient : IDisposable
         return new RelayNodeInfo(Read("label"), location, Read("isp"), Read("address"));
     }
 
-    private void CompletePendingRegister(bool registered)
-    {
-        TaskCompletionSource<bool>? tcs;
-        lock (_heartbeatLock)
-        {
-            tcs = _pendingRegister;
-            _pendingRegister = null;
-        }
-
-        tcs?.TrySetResult(registered);
-    }
-
-    private void ClearPendingRegister(TaskCompletionSource<bool> expected)
-    {
-        lock (_heartbeatLock)
-        {
-            if (ReferenceEquals(_pendingRegister, expected))
-            {
-                _pendingRegister = null;
-            }
-        }
-    }
-
-    private TaskCompletionSource<bool> BeginPendingPong()
+    private TaskCompletionSource<bool>? BeginPendingPong(HttpsSignalChannel ws)
     {
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_heartbeatLock)
         {
+            if (ws != _ws) return null;
             _pendingPong?.TrySetResult(false);
             _pendingPong = tcs;
         }
@@ -1180,10 +1163,14 @@ public sealed partial class SignalingClient : IDisposable
         }
     }
 
-    private void MarkHeartbeatAlive()
+    private void MarkHeartbeatAlive(HttpsSignalChannel socket)
     {
-        Interlocked.Exchange(ref _consecutiveFailures, 0);
-        CompletePendingPong(true);
+        lock (_heartbeatLock)
+        {
+            if (socket != _ws || !_isTransportRegistered) return;
+            Interlocked.Exchange(ref _consecutiveFailures, 0);
+            CompletePendingPong(true);
+        }
 
         if (_isTransportRegistered && State != SignalingConnectionState.Connected)
         {
@@ -1309,39 +1296,7 @@ public sealed partial class SignalingClient : IDisposable
         Action markHeartbeatAbort,
         CancellationToken ct)
     {
-        bool registered;
-        using (var regTimeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-        {
-            regTimeoutCts.CancelAfter(ConnectTimeout);
-            try
-            {
-                registered = await registerTcs.Task.WaitAsync(regTimeoutCts.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                registered = false;
-            }
-            finally
-            {
-                ClearPendingRegister(registerTcs);
-            }
-        }
-
-        if (!registered)
-        {
-            int failures = RecordFailure(SignalingConnectionState.Error, "Signaling registration timeout");
-            _log.Warn($"Signaling registration timed out ({failures}/{OfflineFailureThreshold})");
-            markHeartbeatAbort();
-            try
-            {
-                ws.Abort();
-            }
-            catch
-            {
-            }
-
-            return;
-        }
+        if (!await registerTcs.Task.WaitAsync(ct)) return;
 
         bool firstTick = true;
         while (!ct.IsCancellationRequested)
@@ -1354,7 +1309,8 @@ public sealed partial class SignalingClient : IDisposable
             await DelayWithWakeAsync(waitDelay, isHeartbeatWait: true, ct);
             if (ct.IsCancellationRequested) break;
 
-            var pongTcs = BeginPendingPong();
+            var pongTcs = BeginPendingPong(ws);
+            if (pongTcs == null) return;
             bool sent;
             try
             {
@@ -1396,7 +1352,7 @@ public sealed partial class SignalingClient : IDisposable
 
             if (alive)
             {
-                MarkHeartbeatAlive();
+                MarkHeartbeatAlive(ws);
                 continue;
             }
 
@@ -1428,6 +1384,7 @@ public sealed partial class SignalingClient : IDisposable
         {
             int heartbeatAborted = 0;
             HttpsSignalChannel? activeWs = null;
+            Registration? registration = null;
 
             try
             {
@@ -1516,51 +1473,22 @@ public sealed partial class SignalingClient : IDisposable
                     }
                 }
 
-                _ws = ws;
-                _isTransportRegistered = false;
-                _authenticatedLogin = null;
-                _registerInFlight = true;
-                var registerTcs = BeginPendingRegister();
-                var profile = _powerProfile;
-                string reqDeviceId = _deviceId;
-                string reqLtoken = _ltoken;
-                _previousRegisterDeviceId = _lastRegisterDeviceId;
-                _lastRegisterDeviceId = reqDeviceId;
-                _lastRegisterLtoken = reqLtoken;
-                _registeredLtoken = reqLtoken;
-                _pendingFallbackDeviceSecret = DeviceIdentity.GenerateDeviceSecret();
-                _registeredStandaloneFiles = CanHostStandaloneFiles();
-                bool registerSent = await SendJsonAsync(ws, new
+                TaskCompletionSource<bool> registerTcs;
+                lock (_heartbeatLock)
                 {
-                    type = "register",
-                    routeIpv4 = _routeIpv4.Address,
-                    deviceId = reqDeviceId,
-                    deviceSecret = _deviceSecret,
-                    fallbackDeviceSecret = _pendingFallbackDeviceSecret,
-                    instanceId = _instanceId,
-                    supportsDeviceIdReassign = true,
-                    deviceName = _deviceName,
-                    allowInput = _allowRemote && CanHostInput(),
-                    allowRemote = _allowRemote,
-                    allowStandaloneFiles = _registeredStandaloneFiles,
-                    allowQuickLaunch = _allowQuickLaunch,
-                    capabilities = new { remoteUpdate = CanReceiveRemoteUpdate },
-                    clientVersion = AppVersionInfo.Current,
-                    osVersion = Environment.OSVersion.VersionString,
-                    ltoken = reqLtoken,
-                    powerProfile = profile == null
-                        ? null
-                        : new
-                        {
-                            allowRemotePower = profile.AllowRemotePower,
-                            wolMacs = profile.AllowRemotePower ? profile.MacAddresses : new List<string>(),
-                            wolBroadcasts = profile.AllowRemotePower ? profile.BroadcastAddresses : new List<string>(),
-                            wolReady = profile.AllowRemotePower && profile.WolReady
-                        }
-                }, ct);
-                if (!registerSent)
+                    if (ct.IsCancellationRequested || loopCts != _loopCts) break;
+                    _ws = ws;
+                    _isTransportRegistered = false;
+                    _authenticatedLogin = null;
+                    _registerInFlight = true;
+                    registration = _registration = new Registration(ws);
+                    registerTcs = registration.Begin();
+                }
+                // A stalled HTTP POST shares the same deadline as its reply.
+                _ = WatchRegistrationAsync(ws, registerTcs);
+                if (!await SendRegistrationAsync(ws, ct))
                 {
-                    _registerInFlight = false;
+                    FinishRegistration(ws, "send-failed", expected: registerTcs);
                     throw new IOException("Failed to send register payload");
                 }
 
@@ -1586,7 +1514,8 @@ public sealed partial class SignalingClient : IDisposable
                     }
                 }
 
-                if (!ct.IsCancellationRequested && Volatile.Read(ref heartbeatAborted) == 0)
+                if (!ct.IsCancellationRequested && Volatile.Read(ref heartbeatAborted) == 0 &&
+                    registration.Failure == null)
                 {
                     int failures = RecordFailure(SignalingConnectionState.Disconnected, "Signaling connection closed");
                     _log.Warn($"Signaling connection closed ({failures}/{OfflineFailureThreshold})");
@@ -1600,7 +1529,7 @@ public sealed partial class SignalingClient : IDisposable
             {
                 if (ct.IsCancellationRequested) break;
 
-                if (Volatile.Read(ref heartbeatAborted) == 0)
+                if (Volatile.Read(ref heartbeatAborted) == 0 && registration?.Failure == null)
                 {
                     LastError = ex.Message;
                     int failures = RecordFailure(SignalingConnectionState.Error, ex.Message);
@@ -1609,18 +1538,27 @@ public sealed partial class SignalingClient : IDisposable
             }
             finally
             {
-                CompletePendingRegister(false);
-                CompletePendingPong(false);
-                if (activeWs != null && ReferenceEquals(_ws, activeWs))
+                lock (_heartbeatLock)
                 {
-                    _isTransportRegistered = false;
-                    _authenticatedLogin = null;
-                    _registerInFlight = false;
-                    Interlocked.CompareExchange(ref _ws, null, activeWs);
+                    if (activeWs != null && ReferenceEquals(_ws, activeWs))
+                    {
+                        _ws = null;
+                        ClearTransportState();
+                    }
                 }
             }
 
-            if (ct.IsCancellationRequested) break;
+            if (ct.IsCancellationRequested || loopCts != _loopCts) break;
+
+            if (registration?.Failure is { } failure)
+            {
+                LastError = failure;
+                RecordFailure(SignalingConnectionState.Error, failure);
+                // A network notification must not bypass server cooldowns.
+                try { await Task.Delay(registration.RetryMs, ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+                continue;
+            }
 
             bool immediateRetry = Volatile.Read(ref heartbeatAborted) != 0 &&
                                   Volatile.Read(ref _consecutiveFailures) < OfflineFailureThreshold;
@@ -1663,6 +1601,7 @@ public sealed partial class SignalingClient : IDisposable
         NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
         Stop();
+        _installation.Dispose();
         _sendLock.Dispose();
     }
 }

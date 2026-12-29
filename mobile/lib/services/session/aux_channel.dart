@@ -260,7 +260,7 @@ class AuxTransferChannel {
   int _maxFileMb = 512;
   int _maxClipboardMb = 16;
   int _clipboardInlineMb = 5;
-  final Uint8List? _localClipboardSource;
+  Uint8List? _localClipboardSource;
   final Future<void> Function(Uint8List)? _clipboardSourceConnected;
   final Future<void> Function(Uint8List)? _clearSessionClipboard;
   final Future<void> Function()? _cancelPendingClipboardWrite;
@@ -317,6 +317,20 @@ class AuxTransferChannel {
 
   /// Sends one port mapping packet; the host accepts at most 16 KiB plus the
   /// five byte header and rejects anything smaller.
+  Future<bool> sendTerminalPacket(Uint8List packet) async {
+    if (_disposed || packet.length < 5 || packet.length > _maxPortPacketBytes) return false;
+    final completion = Completer<ClipboardReceipt>();
+    _startOutgoingTransfer(
+      type: AuxTransferType.portMapping,
+      totalBytes: packet.length,
+      itemCount: 1,
+      summary: 'port',
+      payload: packet,
+      completion: completion,
+    );
+    return await completion.future == ClipboardReceipt.synced;
+  }
+
   bool sendPortPacket(Uint8List packet) {
     if (_disposed || packet.length < 5 || packet.length > _maxPortPacketBytes) {
       return false;
@@ -738,12 +752,22 @@ class AuxTransferChannel {
     final wasShared = clipboardSharingActive;
     _peerClipboard = peer;
     if (wasShared && !clipboardSharingActive) _disableClipboardSharing();
-    if (previous == null && _localClipboardSource != null) {
-      final lease = ClipboardSourceLease(peer.source);
-      _clipboardSourceLease = lease;
-      final connected = _clipboardSourceConnected;
-      if (lease.isFirst && connected != null) unawaited(connected(peer.source));
-    }
+    if (previous == null) _connectClipboardSource();
+  }
+
+  void attachClipboardSource(Uint8List source) {
+    if (_disposed || _localClipboardSource != null) return;
+    _localClipboardSource = source;
+    _connectClipboardSource();
+  }
+
+  void _connectClipboardSource() {
+    final peer = _peerClipboard;
+    if (peer == null || _localClipboardSource == null || _clipboardSourceLease != null) return;
+    final lease = ClipboardSourceLease(peer.source);
+    _clipboardSourceLease = lease;
+    final connected = _clipboardSourceConnected;
+    if (lease.isFirst && connected != null) unawaited(connected(peer.source));
   }
 
   void _handleTransferStart(Uint8List data) {

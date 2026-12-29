@@ -10,6 +10,10 @@ public sealed class LoggingService : IDisposable
     private StreamWriter? _writer;
     private bool _disposed;
     private readonly object _lock = new();
+    private readonly object _metricLock = new();
+    private Task _metricWrites = Task.CompletedTask;
+    private int _logGeneration;
+    private int _queuedMetrics;
     private readonly ConcurrentQueue<string> _recentLines = new();
 
     public event Action<string>? LogLineAdded;
@@ -49,6 +53,34 @@ public sealed class LoggingService : IDisposable
     public void Warn(string message) => Write("WARN", message);
     public void Error(string message) => Write("ERROR", message);
     public void RawNative(string message) => Write("NATIVE", message);
+
+    internal void RecordSessionMetric(string message)
+    {
+        int generation = Volatile.Read(ref _logGeneration);
+        lock (_metricLock)
+        {
+            if (_queuedMetrics >= 64) return;
+            _queuedMetrics++;
+            _metricWrites = _metricWrites.ContinueWith(_ =>
+            {
+                lock (_metricLock) _queuedMetrics--;
+                lock (_lock)
+                {
+                    if (_disposed || _logGeneration != generation) return;
+                    try
+                    {
+                        _writer?.WriteLine($"{DateTime.Now:HH:mm:ss.fff} [INFO] {message}");
+                    }
+                    catch (IOException) { }
+                }
+            }, TaskScheduler.Default);
+        }
+    }
+
+    internal Task FlushSessionMetricsAsync()
+    {
+        lock (_metricLock) return _metricWrites;
+    }
 
     public IReadOnlyList<string> GetRecentLines() => _recentLines.ToArray();
 
@@ -100,6 +132,7 @@ public sealed class LoggingService : IDisposable
         lock (_lock)
         {
             if (_disposed) return (0, 0);
+            Interlocked.Increment(ref _logGeneration);
 
             try
             {

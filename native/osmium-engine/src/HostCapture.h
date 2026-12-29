@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace osmium
@@ -27,6 +28,7 @@ namespace osmium
         int height = 0;
         int stride = 0;
         uint64_t captureTimeUs = 0;
+        uint64_t prefetchedUs = 0;
 
         uint64_t pixelRevision = 0;
         bool updated = false;
@@ -52,6 +54,8 @@ namespace osmium
 
         bool Initialize(int displayIndex, bool captureCursor, const std::wstring& targetDeviceName = L"");
         bool InitializeDesktopPair(int displayIndex);
+        // Join before using the capture again. Encoder setup only needs GetDevice().
+        std::jthread BeginInitialGdiFrame(const std::atomic<bool>& privacyActive);
         void Shutdown();
         bool IsDesktopPair() const { return m_DesktopPair[0] != nullptr; }
         bool IsDesktopPairValid() const { return IsDesktopPair() && m_DesktopPairValid; }
@@ -196,6 +200,7 @@ namespace osmium
         float m_SdrWhiteScale = 1.0f;
         uint64_t m_LastWhiteQueryMs = 0;
         uint64_t m_LastDuplRetryMs = 0;
+        bool m_DuplicationUnsupported = false;
         HostVideoProgress m_Progress;
         uint64_t m_DuplicationGeneration = 0;
         uint64_t m_LastDuplFailureMs = 0;
@@ -207,6 +212,14 @@ namespace osmium
         uint64_t m_NextMonitorCaptureMs = 0;
         bool m_ReadbackTimedOut = false;
         uint64_t m_GdiFallbackUntilMs = 0;
+        struct InitialGdiFrame
+        {
+            CapturedFrame frame;
+            std::wstring device;
+            RECT bounds{};
+            bool cursor = false;
+        };
+        std::unique_ptr<InitialGdiFrame> m_InitialGdi;
         HBITMAP m_GdiBitmap = nullptr;
         void* m_GdiBits = nullptr;
         int m_GdiWidth = 0;

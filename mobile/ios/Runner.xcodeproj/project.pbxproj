@@ -9,6 +9,9 @@
 /* Begin PBXBuildFile section */
 		E85008000000000000000001 /* OsmiumNativeBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E85008000000000000000002 /* OsmiumNativeBridge.swift */; };
 		3C083FBC95E84DBA91EC5381 /* NativeClipboardFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB1465BCCA44E70A490333E /* NativeClipboardFormat.swift */; };
+		4246A437AF126F03B81FE04C = {isa = PBXBuildFile; fileRef = 67340777B60420E1FA839444; };
+		EB5AB1C309454F848F572115 = {isa = PBXBuildFile; fileRef = 3A34707D9A2F4462BCD5716F; };
+		C6EB8DAB744C47C9A84151BB = {isa = PBXBuildFile; fileRef = B19DCA299EA2418AB46E97F5; };
 		E85008000000000000000005 /* OsmiumInputBridge.m in Sources */ = {isa = PBXBuildFile; fileRef = E85008000000000000000006 /* OsmiumInputBridge.m */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
@@ -46,6 +49,9 @@
 /* Begin PBXFileReference section */
 		E85008000000000000000002 /* OsmiumNativeBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OsmiumNativeBridge.swift; sourceTree = "<group>"; };
 		CEB1465BCCA44E70A490333E /* NativeClipboardFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/NativeClipboardFormat.swift; sourceTree = SOURCE_ROOT; };
+		67340777B60420E1FA839444 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/OsmiumAppleLogin.swift; sourceTree = SOURCE_ROOT; };
+		3A34707D9A2F4462BCD5716F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/OsmiumDeviceKey.swift; sourceTree = SOURCE_ROOT; };
+		B19DCA299EA2418AB46E97F5 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../../shared/apple/OsmiumCrashDiagnostics.swift; sourceTree = SOURCE_ROOT; };
 		E85008000000000000000003 /* Profile.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Profile.xcconfig; path = Flutter/Profile.xcconfig; sourceTree = "<group>"; };
 		E85008000000000000000006 /* OsmiumInputBridge.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = OsmiumInputBridge.m; sourceTree = "<group>"; };
 		E85008000000000000000007 /* OsmiumInputBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = OsmiumInputBridge.h; sourceTree = "<group>"; };
@@ -130,6 +136,9 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				E85008000000000000000002 /* OsmiumNativeBridge.swift */,
 				CEB1465BCCA44E70A490333E /* NativeClipboardFormat.swift */,
+				67340777B60420E1FA839444,
+				3A34707D9A2F4462BCD5716F,
+				B19DCA299EA2418AB46E97F5,
 				E85008000000000000000006 /* OsmiumInputBridge.m */,
 				E85008000000000000000007 /* OsmiumInputBridge.h */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
@@ -302,6 +311,9 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				E85008000000000000000001 /* OsmiumNativeBridge.swift in Sources */,
 				3C083FBC95E84DBA91EC5381 /* NativeClipboardFormat.swift in Sources */,
+				4246A437AF126F03B81FE04C,
+				EB5AB1C309454F848F572115,
+				C6EB8DAB744C47C9A84151BB,
 				E85008000000000000000005 /* OsmiumInputBridge.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
