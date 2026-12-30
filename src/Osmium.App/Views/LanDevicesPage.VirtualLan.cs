@@ -146,9 +146,12 @@ public sealed partial class LanDevicesPage : Page
         VlanP2pOnlySwitch.IsOn = s.VirtualLanP2pOnly;
         VlanUdpBroadcastSwitch.IsOn = s.VirtualLanUdpBroadcast;
         VlanBootstrapNodesBox.Text = s.VirtualLanBootstrapNodes;
-
         var snap = EasyTier.GetSnapshot();
         _lastVlanState = snap.State;
+        if (snap.State == EasyTierRoomState.Stopped && EasyTierService.ParseBootstrapNodes(s.VirtualLanBootstrapNodes).Count == 0)
+        {
+            VlanAdvancedNodesExpander.IsExpanded = true;
+        }
         if (!string.IsNullOrWhiteSpace(snap.RoomCode))
         {
             VlanRoomCodeBox.Text = snap.RoomCode;
@@ -205,10 +208,8 @@ public sealed partial class LanDevicesPage : Page
         VlanUdpBroadcastSwitch.OffContent = LocalizationService.GetString("VLan_Disabled");
         VlanAdvancedNodesExpander.Header = LocalizationService.GetString("VLan_AdvancedNodesHeader");
         VlanBootstrapNodesHint.Text = LocalizationService.GetString("VLan_BootstrapNodesHint");
-        VlanBootstrapNodesBox.PlaceholderText = string.Join("\n", EasyTierService.DefaultPublicBootstrapNodes);
+        VlanBootstrapNodesBox.PlaceholderText = LocalizationService.GetString("VLan_BootstrapNodesPlaceholder");
         VlanTestNodesButton.Content = LocalizationService.GetString(_vlanProbingNodes ? "VLan_TestingNodes" : "VLan_TestNodes");
-        VlanApplyFastestNodesButton.Content = LocalizationService.GetString("VLan_ApplyFastestNodes");
-        VlanResetDefaultNodesButton.Content = LocalizationService.GetString("VLan_ResetDefaultNodes");
         VlanRecentRoomsTitle.Text = LocalizationService.GetString("VLan_RecentRooms");
         VlanPeersTitle.Text = LocalizationService.GetString("VLan_PeersTitle");
         RenderNodeProbeResults();
@@ -265,10 +266,7 @@ public sealed partial class LanDevicesPage : Page
         VlanP2pOnlySwitch.IsEnabled = !busy && !canLeave;
         VlanUdpBroadcastSwitch.IsEnabled = !busy && !canLeave;
         VlanBootstrapNodesBox.IsEnabled = !busy && !canLeave;
-        VlanResetDefaultNodesButton.IsEnabled = !busy && !canLeave && !_vlanProbingNodes;
         VlanTestNodesButton.IsEnabled = !_vlanProbingNodes;
-        VlanApplyFastestNodesButton.IsEnabled = !busy && !canLeave && !_vlanProbingNodes &&
-            _lastNodeProbeResults.Any(r => r.Reachable);
 
         VlanJoinLeaveButton.IsEnabled = !busy;
         VlanJoinLeaveButton.Content = LocalizationService.GetString(canLeave ? "VLan_LeaveRoom" : "VLan_JoinRoom");
@@ -390,7 +388,27 @@ public sealed partial class LanDevicesPage : Page
     private async void VlanTestNodesButton_Click(object sender, RoutedEventArgs e)
     {
         if (_vlanProbingNodes) return;
+
+        string nodesText = VlanBootstrapNodesBox.Text.Trim();
+        var candidateNodes = EasyTierService.ParseBootstrapNodes(nodesText);
+        if (candidateNodes.Count == 0)
+        {
+            _lastNodeProbeResults = [];
+            RenderNodeProbeResults();
+            ShowVlanNotice(InfoBarSeverity.Warning, LocalizationService.GetString("VLan_NodesRequired"));
+            VlanBootstrapNodesBox.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        var s = App.Engine.SettingsService.Settings;
+        if (!string.Equals(s.VirtualLanBootstrapNodes, nodesText, StringComparison.Ordinal))
+        {
+            s.VirtualLanBootstrapNodes = nodesText;
+            App.Engine.SettingsService.SaveSettings();
+        }
+
         _vlanProbingNodes = true;
+        VlanStatusInfoBar.IsOpen = false;
         VlanTestNodesButton.Content = LocalizationService.GetString("VLan_TestingNodes");
         VlanProbeProgressRing.IsActive = true;
         VlanProbeProgressRing.Visibility = Visibility.Visible;
@@ -402,7 +420,6 @@ public sealed partial class LanDevicesPage : Page
             _vlanProbeCts?.Dispose();
             _vlanProbeCts = new CancellationTokenSource();
 
-            var candidateNodes = EasyTierService.ParseBootstrapNodes(VlanBootstrapNodesBox.Text);
             _lastNodeProbeResults = await EasyTierService.ProbeBootstrapNodesAsync(candidateNodes, _vlanProbeCts.Token);
             if (!_active) return;
 
@@ -428,44 +445,6 @@ public sealed partial class LanDevicesPage : Page
         }
     }
 
-    private void VlanApplyFastestNodesButton_Click(object sender, RoutedEventArgs e)
-    {
-        var fastest = _lastNodeProbeResults.Where(r => r.Reachable).Select(r => r.Uri).ToList();
-        if (fastest.Count == 0)
-        {
-            ShowVlanNotice(InfoBarSeverity.Warning, LocalizationService.GetString("VLan_NoReachableNodes"));
-            return;
-        }
-
-        // Preserve any non-TCP/untested fallback nodes at the bottom instead of silently deleting them.
-        foreach (var r in _lastNodeProbeResults.Where(r => !r.Reachable))
-        {
-            if (!fastest.Contains(r.Uri, StringComparer.OrdinalIgnoreCase))
-            {
-                fastest.Add(r.Uri);
-            }
-        }
-
-        string formatted = string.Join("\n", fastest);
-        VlanBootstrapNodesBox.Text = formatted;
-        var s = App.Engine.SettingsService.Settings;
-        s.VirtualLanBootstrapNodes = formatted;
-        App.Engine.SettingsService.SaveSettings();
-        int reachableCount = _lastNodeProbeResults.Count(r => r.Reachable);
-        ShowVlanNotice(InfoBarSeverity.Success, LocalizationService.Format("VLan_NodesOptimizedFmt", reachableCount));
-    }
-
-    private void VlanResetDefaultNodesButton_Click(object sender, RoutedEventArgs e)
-    {
-        VlanBootstrapNodesBox.Text = string.Empty;
-        _lastNodeProbeResults = [];
-        RenderNodeProbeResults();
-        var s = App.Engine.SettingsService.Settings;
-        s.VirtualLanBootstrapNodes = string.Empty;
-        App.Engine.SettingsService.SaveSettings();
-        RenderVirtualLanSnapshot(EasyTier.GetSnapshot());
-    }
-
     private async void VlanJoinLeaveButton_Click(object sender, RoutedEventArgs e)
     {
         var snap = EasyTier.GetSnapshot();
@@ -479,6 +458,15 @@ public sealed partial class LanDevicesPage : Page
             return;
         }
 
+        string nodesText = VlanBootstrapNodesBox.Text.Trim();
+        if (EasyTierService.ParseBootstrapNodes(nodesText).Count == 0)
+        {
+            VlanAdvancedNodesExpander.IsExpanded = true;
+            ShowVlanNotice(InfoBarSeverity.Warning, LocalizationService.GetString("VLan_NodesRequired"));
+            VlanBootstrapNodesBox.Focus(FocusState.Programmatic);
+            return;
+        }
+
         string code = EasyTierService.NormalizeRoomCode(VlanRoomCodeBox.Text);
         if (code.Length < 4)
         {
@@ -489,7 +477,7 @@ public sealed partial class LanDevicesPage : Page
         var s = App.Engine.SettingsService.Settings;
         s.VirtualLanP2pOnly = VlanP2pOnlySwitch.IsOn;
         s.VirtualLanUdpBroadcast = VlanUdpBroadcastSwitch.IsOn;
-        s.VirtualLanBootstrapNodes = VlanBootstrapNodesBox.Text.Trim();
+        s.VirtualLanBootstrapNodes = nodesText;
         App.Engine.SettingsService.SaveSettings();
 
         VlanStatusInfoBar.IsOpen = false;

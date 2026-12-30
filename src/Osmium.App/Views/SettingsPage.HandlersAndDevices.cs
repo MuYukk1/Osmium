@@ -159,17 +159,18 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void PopulateNetworkAdapterCombo(string currentAdapterId)
-    {
-        PreferredNetworkAdapterCombo.Items.Clear();
-        var noneItem = new ComboBoxItem
-        {
-            Content = LocalizationService.GetString("Set_PreferredAdapterNone"),
-            Tag = string.Empty
-        };
-        PreferredNetworkAdapterCombo.Items.Add(noneItem);
-        ComboBoxItem selected = noneItem;
+    private IReadOnlyList<(string Id, string Label)> _cachedNetworkAdapters = [];
+    private int _networkAdapterRefreshVersion;
+    private int _systemServiceRefreshVersion;
+    private int _driverStatusRefreshVersion;
+    private bool _hostSystemServiceReady;
+    private bool _hostUsbDriverReady;
+    private bool _hostVddReady;
+    private bool _hostVddInstalled;
 
+    private static IReadOnlyList<(string Id, string Label)> CollectActiveNetworkAdapters()
+    {
+        var result = new List<(string Id, string Label)>();
         try
         {
             foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
@@ -195,21 +196,65 @@ public sealed partial class SettingsPage : Page
                 }
 
                 if (string.IsNullOrEmpty(ipv4)) continue;
-                var item = new ComboBoxItem
-                {
-                    Content = $"{nic.Name} ({ipv4})",
-                    Tag = nic.Id
-                };
-                PreferredNetworkAdapterCombo.Items.Add(item);
-                if (!string.IsNullOrWhiteSpace(currentAdapterId) &&
-                    string.Equals(nic.Id, currentAdapterId, StringComparison.OrdinalIgnoreCase))
-                {
-                    selected = item;
-                }
+                result.Add((nic.Id, $"{nic.Name} ({ipv4})"));
             }
         }
         catch
         {
+        }
+
+        return result;
+    }
+
+    private void RefreshNetworkAdaptersAsync()
+    {
+        int version = Interlocked.Increment(ref _networkAdapterRefreshVersion);
+        _ = Task.Run(CollectActiveNetworkAdapters).ContinueWith(t =>
+        {
+            if (t.IsFaulted) return;
+            var adapters = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || version != _networkAdapterRefreshVersion) return;
+                _cachedNetworkAdapters = adapters;
+                bool prev = _loading;
+                _loading = true;
+                try
+                {
+                    PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
+                }
+                finally
+                {
+                    _loading = prev;
+                }
+            });
+        });
+    }
+
+    private void PopulateNetworkAdapterCombo(string currentAdapterId)
+    {
+        PreferredNetworkAdapterCombo.Items.Clear();
+        var noneItem = new ComboBoxItem
+        {
+            Content = LocalizationService.GetString("Set_PreferredAdapterNone"),
+            Tag = string.Empty
+        };
+        PreferredNetworkAdapterCombo.Items.Add(noneItem);
+        ComboBoxItem selected = noneItem;
+
+        foreach (var (id, label) in _cachedNetworkAdapters)
+        {
+            var item = new ComboBoxItem
+            {
+                Content = label,
+                Tag = id
+            };
+            PreferredNetworkAdapterCombo.Items.Add(item);
+            if (!string.IsNullOrWhiteSpace(currentAdapterId) &&
+                string.Equals(id, currentAdapterId, StringComparison.OrdinalIgnoreCase))
+            {
+                selected = item;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(currentAdapterId) && ReferenceEquals(selected, noneItem))
@@ -238,15 +283,7 @@ public sealed partial class SettingsPage : Page
                 ? Visibility.Visible : Visibility.Collapsed;
             if (s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto)
             {
-                _loading = true;
-                try
-                {
-                    PopulateNetworkAdapterCombo(s.PreferredNetworkAdapterId);
-                }
-                finally
-                {
-                    _loading = false;
-                }
+                RefreshNetworkAdaptersAsync();
             }
             App.Engine.SettingsService.SaveSettings();
             App.Engine.ApplyNetworkPreferences();
@@ -979,10 +1016,10 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void RefreshHostSystemServiceRowStatus()
+    private void ApplyHostSystemServiceRowUi()
     {
         if (RowHostSystemService == null) return;
-        bool ready = SystemServiceHelper.IsServiceReady();
+        bool ready = _hostSystemServiceReady;
         RowHostSystemService.Description = ready
             ? LocalizationService.GetString("Host_SystemServiceReady")
             : LocalizationService.GetString("Host_SystemServiceMissing");
@@ -993,6 +1030,24 @@ public sealed partial class SettingsPage : Page
         bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
         InstallSystemServiceBtn.IsEnabled = !locked;
         UninstallSystemServiceBtn.IsEnabled = ready && !locked;
+    }
+
+    private void RefreshHostSystemServiceRowStatus()
+    {
+        if (RowHostSystemService == null) return;
+        ApplyHostSystemServiceRowUi();
+        int version = Interlocked.Increment(ref _systemServiceRefreshVersion);
+        _ = Task.Run(SystemServiceHelper.IsServiceReady).ContinueWith(t =>
+        {
+            if (t.IsFaulted) return;
+            bool ready = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || version != _systemServiceRefreshVersion) return;
+                _hostSystemServiceReady = ready;
+                ApplyHostSystemServiceRowUi();
+            });
+        });
     }
 
     private async Task ExecuteHostSystemServiceOpAsync(bool install)
@@ -1042,41 +1097,71 @@ public sealed partial class SettingsPage : Page
         await ExecuteHostSystemServiceOpAsync(install: false);
     }
 
+    private void ApplyHostDriverRowUi()
+    {
+        if (RowHostDrivers == null || RowHostVddDriver == null) return;
+        bool ready = _hostUsbDriverReady;
+        RowHostDrivers.Description = ready
+            ? LocalizationService.GetString("Host_DriversReady")
+            : LocalizationService.GetString("Host_DriversMissing");
+        InstallDriversBtn.Content = ready
+            ? LocalizationService.GetString("Host_DriversReinstallBtn")
+            : LocalizationService.GetString("Host_DriversInstallBtn");
+        UninstallDriversBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
+        InstallDriversBtn.IsEnabled = CanManageInputDrivers;
+        UninstallDriversBtn.IsEnabled = ready && CanManageInputDrivers;
+
+        bool vddReady = _hostVddReady;
+        bool vddInstalled = _hostVddInstalled;
+        bool supportsVdd = WindowsCompatibility.SupportsVirtualDisplay;
+        HostVddDriverDivider.Visibility = RowHostVddDriver.Visibility =
+            supportsVdd || vddInstalled ? Visibility.Visible : Visibility.Collapsed;
+        RowHostVddDriver.Description = vddReady
+            ? LocalizationService.GetString("Host_VddDriverReady")
+            : LocalizationService.GetString("Host_VddDriverMissing");
+        InstallVddDriverBtn.Content = vddReady
+            ? LocalizationService.GetString("Host_DriversReinstallBtn")
+            : LocalizationService.GetString("Host_DriversInstallBtn");
+        UninstallVddDriverBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
+        InstallVddDriverBtn.IsEnabled = !locked && supportsVdd;
+        UninstallVddDriverBtn.IsEnabled = (vddReady || vddInstalled) && !locked;
+    }
+
     private void RefreshHostDriverRowStatus()
     {
-        try
+        if (RowHostDrivers == null || RowHostVddDriver == null) return;
+        ApplyHostDriverRowUi();
+        int version = Interlocked.Increment(ref _driverStatusRefreshVersion);
+        _ = Task.Run(() =>
         {
-            Osmium.Core.Interop.NativeMethods.Osmium_GetDriverStatus(
-                out int hasUsb, out int _, out int _);
-            bool ready = hasUsb != 0;
-            RowHostDrivers.Description = ready
-                ? LocalizationService.GetString("Host_DriversReady")
-                : LocalizationService.GetString("Host_DriversMissing");
-            InstallDriversBtn.Content = ready
-                ? LocalizationService.GetString("Host_DriversReinstallBtn")
-                : LocalizationService.GetString("Host_DriversInstallBtn");
-            UninstallDriversBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
-            bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
-            InstallDriversBtn.IsEnabled = CanManageInputDrivers;
-            UninstallDriversBtn.IsEnabled = ready && CanManageInputDrivers;
-
-            bool vddReady = App.Engine.Coordinator.IsVirtualDisplayDriverReady(out bool vddInstalled, out _);
-            bool supportsVdd = WindowsCompatibility.SupportsVirtualDisplay;
-            HostVddDriverDivider.Visibility = RowHostVddDriver.Visibility =
-                supportsVdd || vddInstalled ? Visibility.Visible : Visibility.Collapsed;
-            RowHostVddDriver.Description = vddReady
-                ? LocalizationService.GetString("Host_VddDriverReady")
-                : LocalizationService.GetString("Host_VddDriverMissing");
-            InstallVddDriverBtn.Content = vddReady
-                ? LocalizationService.GetString("Host_DriversReinstallBtn")
-                : LocalizationService.GetString("Host_DriversInstallBtn");
-            UninstallVddDriverBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
-            InstallVddDriverBtn.IsEnabled = !locked && supportsVdd;
-            UninstallVddDriverBtn.IsEnabled = (vddReady || vddInstalled) && !locked;
-        }
-        catch
+            bool usbReady = false;
+            bool vddReady = false;
+            bool vddInstalled = false;
+            try
+            {
+                Osmium.Core.Interop.NativeMethods.Osmium_GetDriverStatus(
+                    out int hasUsb, out int _, out int _);
+                usbReady = hasUsb != 0;
+                vddReady = App.Engine.Coordinator.IsVirtualDisplayDriverReady(out vddInstalled, out _);
+            }
+            catch
+            {
+            }
+            return (usbReady, vddReady, vddInstalled);
+        }).ContinueWith(t =>
         {
-        }
+            if (t.IsFaulted) return;
+            var (usbReady, vddReady, vddInstalled) = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || version != _driverStatusRefreshVersion) return;
+                _hostUsbDriverReady = usbReady;
+                _hostVddReady = vddReady;
+                _hostVddInstalled = vddInstalled;
+                ApplyHostDriverRowUi();
+            });
+        });
     }
 
     private async void EnableEncryptionSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -1610,7 +1695,7 @@ public sealed partial class SettingsPage : Page
 
     private void RenderDeviceManagementPanel()
     {
-        if (SettingsDevicesListPanel == null) return;
+        if (SettingsDevicesListPanel == null || _currentTabIndex != DevicesTabIndex) return;
 
         var acc = App.Engine.AccountService;
         var settings = App.Engine.SettingsService.Settings;

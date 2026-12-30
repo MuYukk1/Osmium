@@ -9,22 +9,22 @@ public sealed partial class SettingsPage
 {
     private bool? _hidMaestroInstalled;
     private bool _updatingHidMaestro;
+    private int _hidMaestroRefreshVersion;
 
     private static bool CanManageInputDrivers => !InputDriverSetup.IsBusy &&
         !App.Engine.Coordinator.IsHostSettingsLocked && !App.Engine.Coordinator.IsHostStreaming;
 
     private void RefreshInputDriverSettings()
     {
-        _hidMaestroInstalled = null;
-        RefreshHidMaestroSetting();
+        RefreshHidMaestroSetting(forceRescan: true);
         RefreshHostDriverRowStatus();
     }
 
-    private void RefreshHidMaestroSetting()
+    private void ApplyHidMaestroUi()
     {
         if (HostHidMaestroSwitch == null) return;
         var settings = App.Engine.SettingsService.Settings;
-        bool installed = _hidMaestroInstalled ??= HidMaestroInput.HasMatchingDrivers();
+        bool installed = _hidMaestroInstalled ?? false;
         bool enabled = settings.HostAllowHidMaestro && installed;
         HostHidMaestroSwitch.IsEnabled = CanManageInputDrivers && (enabled ||
             (settings.HostAllowInputControl && settings.HostAllowVirtualKeyboard && HidMaestroInput.IsSupported));
@@ -39,6 +39,26 @@ public sealed partial class SettingsPage
             !HidMaestroInput.CanRun ? "Host_HidMaestroAdmin" : "Host_HidMaestroDesc");
     }
 
+    private void RefreshHidMaestroSetting(bool forceRescan = false)
+    {
+        if (HostHidMaestroSwitch == null) return;
+        ApplyHidMaestroUi();
+        if (_hidMaestroInstalled.HasValue && !forceRescan) return;
+
+        int version = Interlocked.Increment(ref _hidMaestroRefreshVersion);
+        _ = Task.Run(HidMaestroInput.HasMatchingDrivers).ContinueWith(t =>
+        {
+            if (t.IsFaulted) return;
+            bool installed = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || version != _hidMaestroRefreshVersion) return;
+                _hidMaestroInstalled = installed;
+                ApplyHidMaestroUi();
+            });
+        });
+    }
+
     private async void HostHidMaestroSwitch_Toggled(object sender, RoutedEventArgs e)
     {
         if (_loading || _updatingHidMaestro) return;
@@ -46,11 +66,13 @@ public sealed partial class SettingsPage
         bool enable = HostHidMaestroSwitch.IsOn;
         if (!CanManageInputDrivers || (enable && (!settings.HostAllowVirtualKeyboard || !settings.HostAllowInputControl)))
         {
-            RefreshHidMaestroSetting();
+            ApplyHidMaestroUi();
             return;
         }
 
-        if (enable && _hidMaestroInstalled != true)
+        bool installed = _hidMaestroInstalled ?? await Task.Run(HidMaestroInput.HasMatchingDrivers);
+        _hidMaestroInstalled = installed;
+        if (enable && !installed)
         {
             await InputDriverSetup.ExecuteAsync(InputDrivers.HidMaestro, install: true);
             return;
@@ -59,7 +81,7 @@ public sealed partial class SettingsPage
         settings.HostAllowHidMaestro = enable;
         settings.AutoInstallHidMaestro = enable;
         App.Engine.SettingsService.SaveSettings();
-        RefreshHidMaestroSetting();
+        ApplyHidMaestroUi();
     }
 
     private async void UninstallHidMaestroBtn_Click(object sender, RoutedEventArgs e) =>

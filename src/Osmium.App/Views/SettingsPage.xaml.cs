@@ -19,6 +19,7 @@ public sealed partial class SettingsPage : Page
     private const int CaptureSecurityTabIndex = 1;
     private const int RemotePowerTabIndex = 2;
     private const int VideoTabIndex = 3;
+    private const int NetworkTabIndex = 5;
     private const int DevicesTabIndex = 6;
     private const int SponsorTabIndex = 8;
 
@@ -37,18 +38,24 @@ public sealed partial class SettingsPage : Page
     private bool _suppressNavSelection = false;
     private int _currentTabIndex = 0;
     private Storyboard? _tabTransitionStoryboard;
+    private string? _localizedLanguage;
+    private bool _sponsorQrLoaded;
+    private IReadOnlyDictionary<string, string> _friendlyDisplays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private int _displayRefreshVersion;
+    private int _gpuRefreshVersion;
 
     public SettingsPage()
     {
         InitializeComponent();
         AccentPicker.ColorCommitted += AccentPicker_ColorCommitted;
-        SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
         LocalizationService.LanguageChanged += () => DispatcherQueue.TryEnqueue(() =>
         {
+            _localizedLanguage = null;
             ApplyLocalization();
             LoadValues();
+            EnsureTabDataLoaded(_currentTabIndex, forceRefresh: true);
         });
         if (App.MainWindowInstance != null)
         {
@@ -130,7 +137,10 @@ public sealed partial class SettingsPage : Page
         App.Engine.SettingsService.OsdPositionLockChanged += RefreshOsdPositionLock;
 
         _loading = true;
-        ApplyLocalization();
+        if (!string.Equals(_localizedLanguage, LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase))
+        {
+            ApplyLocalization();
+        }
         LoadValues();
         if (IsHostLockedTab(_currentTabIndex))
         {
@@ -139,7 +149,7 @@ public sealed partial class SettingsPage : Page
 
         ApplyTabSelectionImmediate(_currentTabIndex);
         if (_openAccessSecurity) RevealAccessSecurity();
-        ApplyHostSecurityLockState();
+        ApplyHostSecurityLockState(refreshAsync: false);
         if (App.IsPendingLanguageRestart)
         {
             LangRestartBar.Severity = InfoBarSeverity.Informational;
@@ -149,10 +159,7 @@ public sealed partial class SettingsPage : Page
 
         _loading = false;
 
-        if (_currentTabIndex == DevicesTabIndex && App.Engine.AccountService.IsLoggedIn)
-        {
-            _ = RefreshSettingsDevicesAsync();
-        }
+        EnsureTabDataLoaded(_currentTabIndex, forceRefresh: true);
     }
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
@@ -166,7 +173,9 @@ public sealed partial class SettingsPage : Page
         SystemServiceHelper.StatusChanged -= OnSystemServiceStatusChanged;
     }
 
-    private void ApplyHostSecurityLockState()
+    private void ApplyHostSecurityLockState() => ApplyHostSecurityLockState(refreshAsync: true);
+
+    private void ApplyHostSecurityLockState(bool refreshAsync)
     {
         if (NavTabCaptureSecurity == null) return;
         bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
@@ -212,7 +221,7 @@ public sealed partial class SettingsPage : Page
         RefreshPrivacyWallpaperButtons();
         HostAllowDriverMgmtSwitch.IsEnabled = !locked;
         HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn;
-        RefreshHidMaestroSetting();
+        ApplyHidMaestroUi();
         HostRequireDriverConfirmSwitch.IsEnabled = !locked && HostAllowDriverMgmtSwitch.IsOn;
         RefreshSessionClipboardControls(locked);
         HostAllowQuickLaunchSwitch.IsEnabled = !locked;
@@ -242,9 +251,20 @@ public sealed partial class SettingsPage : Page
         }
         else
         {
-            RefreshHostSystemServiceRowStatus();
-            RefreshHostDriverRowStatus();
-            RefreshHostRemotePowerRowStatus();
+            ApplyHostSystemServiceRowUi();
+            ApplyHostDriverRowUi();
+            if (refreshAsync)
+            {
+                if (_currentTabIndex == CaptureSecurityTabIndex)
+                {
+                    RefreshHostSystemServiceRowStatus();
+                    RefreshHostDriverRowStatus();
+                }
+                else if (_currentTabIndex == RemotePowerTabIndex)
+                {
+                    RefreshHostRemotePowerRowStatus();
+                }
+            }
         }
 
         RenderDeviceManagementPanel();
@@ -394,32 +414,111 @@ public sealed partial class SettingsPage : Page
         };
         storyboard.Begin();
 
-        if (targetIndex == RemotePowerTabIndex)
+        EnsureTabDataLoaded(targetIndex, forceRefresh: true);
+        DispatcherQueue.TryEnqueue(() => PopupCornerHelper.AttachToTree(targetPanel));
+    }
+
+    private void EnsureTabDataLoaded(int tabIndex, bool forceRefresh = false)
+    {
+        switch (tabIndex)
         {
-            RefreshHostRemotePowerRowStatus();
+            case 0:
+                _ = RefreshLocalLogSizeAsync();
+                break;
+            case CaptureSecurityTabIndex:
+                RefreshDisplaysAsync(includeGpus: false);
+                RefreshHostSystemServiceRowStatus();
+                RefreshHostDriverRowStatus();
+                RefreshHidMaestroSetting(forceRescan: forceRefresh);
+                break;
+            case RemotePowerTabIndex:
+                RefreshHostRemotePowerRowStatus();
+                break;
+            case VideoTabIndex:
+                RefreshDisplaysAsync(includeGpus: true);
+                break;
+            case NetworkTabIndex:
+                RefreshNetworkAdaptersAsync();
+                break;
+            case DevicesTabIndex:
+                RenderDeviceManagementPanel();
+                if (App.Engine.AccountService.IsLoggedIn)
+                {
+                    _ = RefreshSettingsDevicesAsync();
+                }
+                break;
+            case SponsorTabIndex:
+                if (!_sponsorQrLoaded)
+                {
+                    _sponsorQrLoaded = true;
+                    SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
+                }
+                break;
         }
-        else if (targetIndex == VideoTabIndex)
+    }
+
+    private void PopulateHostDisplayCombo()
+    {
+        var s = App.Engine.SettingsService.Settings;
+        HostDisplayCombo.Items.Clear();
+        foreach (var d in App.Engine.Displays)
         {
-            bool prev = _loading;
-            _loading = true;
-            App.Engine.RefreshGpus();
-            PopulateGpuCombos();
-            _loading = prev;
-        }
-        else if (targetIndex == DevicesTabIndex)
-        {
-            RenderDeviceManagementPanel();
-            if (App.Engine.AccountService.IsLoggedIn)
+            HostDisplayCombo.Items.Add(new ComboBoxItem
             {
-                _ = RefreshSettingsDevicesAsync();
-            }
+                Content = DisplayHelper.FormatDisplayOption(d, _friendlyDisplays),
+                Tag = d.Index
+            });
         }
 
-        DispatcherQueue.TryEnqueue(() => PopupCornerHelper.AttachToTree(targetPanel));
-        if (targetIndex == 0)
+        if (HostDisplayCombo.Items.Count == 0)
         {
-            _ = RefreshLocalLogSizeAsync();
+            HostDisplayCombo.Items.Add(new ComboBoxItem
+                { Content = LocalizationService.GetString("Host_DefaultDisplay"), Tag = 0 });
         }
+
+        SelectByTag(HostDisplayCombo, P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays).ToString());
+    }
+
+    private void RefreshDisplaysAsync(bool includeGpus)
+    {
+        int version = Interlocked.Increment(ref _displayRefreshVersion);
+        int gpuVersion = includeGpus ? Interlocked.Increment(ref _gpuRefreshVersion) : 0;
+        _ = Task.Run(() =>
+        {
+            App.Engine.RefreshDisplays();
+            var friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
+            if (includeGpus)
+            {
+                App.Engine.RefreshGpus();
+            }
+            return friendly;
+        }).ContinueWith(t =>
+        {
+            if (t.IsFaulted) return;
+            var friendly = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!IsLoaded || version != _displayRefreshVersion) return;
+                _friendlyDisplays = friendly;
+                var s = App.Engine.SettingsService.Settings;
+                bool prev = _loading;
+                _loading = true;
+                try
+                {
+                    PopulateHostDisplayCombo();
+                    PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                    PopulateFpsCombo(s.Fps);
+                    if (includeGpus && gpuVersion == _gpuRefreshVersion)
+                    {
+                        PopulateGpuCombos();
+                    }
+                }
+                finally
+                {
+                    _loading = prev;
+                }
+            });
+        });
     }
 
     private static int GetTabIndex(string tag) => tag switch
@@ -473,25 +572,7 @@ public sealed partial class SettingsPage : Page
         var s = App.Engine.SettingsService.Settings;
         var id = App.Engine.SettingsService.Identity;
 
-        App.Engine.RefreshDisplays();
-        HostDisplayCombo.Items.Clear();
-        var friendlyDisplays = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
-        foreach (var d in App.Engine.Displays)
-        {
-            HostDisplayCombo.Items.Add(new ComboBoxItem
-            {
-                Content = DisplayHelper.FormatDisplayOption(d, friendlyDisplays),
-                Tag = d.Index
-            });
-        }
-
-        if (HostDisplayCombo.Items.Count == 0)
-        {
-            HostDisplayCombo.Items.Add(new ComboBoxItem
-                { Content = LocalizationService.GetString("Host_DefaultDisplay"), Tag = 0 });
-        }
-
-        SelectByTag(HostDisplayCombo, P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays).ToString());
+        PopulateHostDisplayCombo();
         HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(s.HostDisplayBehavior)
             ? (int)s.HostDisplayBehavior
             : (int)HostDisplayBehavior.Unchanged;
@@ -533,8 +614,7 @@ public sealed partial class SettingsPage : Page
         HostAllowDriverMgmtSwitch.IsOn = s.HostAllowRemoteDriverMgmt;
         HostAllowVirtualKeyboardSwitch.IsOn = s.HostAllowVirtualKeyboard;
         HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && s.HostAllowInputControl;
-        _hidMaestroInstalled = null;
-        RefreshHidMaestroSetting();
+        ApplyHidMaestroUi();
         HostRequireDriverConfirmSwitch.IsOn = s.HostRequireDriverConfirm;
         HostRequireDriverConfirmSwitch.IsEnabled = !locked && s.HostAllowRemoteDriverMgmt;
         HostAllowFileTransferSwitch.IsOn = s.HostAllowFileTransfer;
@@ -548,9 +628,8 @@ public sealed partial class SettingsPage : Page
             s.HostPopupWindowOnConnect && s.HostPopupWindowOnlyNonSameAccount;
         HostLockWindowDuringRemoteSwitch.IsOn = s.HostLockWindowDuringRemote;
         HostLockScreenAfterSessionSwitch.IsOn = s.HostLockScreenAfterSession;
-        RefreshHostSystemServiceRowStatus();
-        RefreshHostDriverRowStatus();
-        RefreshHostRemotePowerRowStatus();
+        ApplyHostSystemServiceRowUi();
+        ApplyHostDriverRowUi();
 
         SignalingServerBox.Text = s.SignalingServerOverride;
         StunPortBox.Value = s.StunPortOverride;
@@ -579,7 +658,6 @@ public sealed partial class SettingsPage : Page
         SelectByTag(DisplayModeCombo, ((int)s.DisplayMode).ToString());
         SelectByTag(ClientCodecCombo, ((int)s.VideoCodec).ToString());
         SelectByTag(ClientDecoderCombo, ((int)s.VideoDecoderMode).ToString());
-        App.Engine.RefreshGpus();
         PopulateGpuCombos();
         SelectByTag(AudioChannelsCombo, ((int)s.AudioChannels).ToString());
         UpdateBossKeyText();
@@ -627,7 +705,6 @@ public sealed partial class SettingsPage : Page
         LaunchOnStartupSwitch.IsOn = StartupHelper.IsAutoStartEnabled();
         ServiceAutoStartSwitch.IsOn = StartupHelper.IsServiceAutoStartEnabled();
         UpdateServiceAutoStartRowVisibility();
-        _ = RefreshLocalLogSizeAsync();
         RenderDeviceManagementPanel();
         AboutBuildText.Text = AppVersionInfo.BuildIdentifier;
         LoadAdvancedValues();
@@ -639,6 +716,7 @@ public sealed partial class SettingsPage : Page
     {
         bool prev = _loading;
         _loading = true;
+        _localizedLanguage = LocalizationService.ActiveLanguage;
 
         SettingsTitleText.Text = LocalizationService.GetString("Settings_PageTitle");
         NavTabGeneral.Content = LocalizationService.GetString("Tab_General");
@@ -787,7 +865,7 @@ public sealed partial class SettingsPage : Page
         RowHostAllowVirtualKeyboard.Description = LocalizationService.GetString("Host_RowAllowVirtualKeyboardDesc");
         RowHostHidMaestro.Title = LocalizationService.GetString("Host_HidMaestro");
         UninstallHidMaestroBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
-        RefreshHidMaestroSetting();
+        ApplyHidMaestroUi();
         RowHostRequireDriverConfirm.Title = LocalizationService.GetString("Host_RowRequireDriverConfirm");
         RowHostRequireDriverConfirm.Description = LocalizationService.GetString("Host_RowRequireDriverConfirmDesc");
         SecStandaloneFileTransferTitle.Text = LocalizationService.GetString("FileTransfer_Title");
@@ -823,9 +901,8 @@ public sealed partial class SettingsPage : Page
         RowHostLockWindowDuringRemote.Description = LocalizationService.GetString("Set_HostLockWindowDesc");
         RowHostLockScreenAfterSession.Title = LocalizationService.GetString("Host_RowLockScreenAfterSession");
         RowHostLockScreenAfterSession.Description = LocalizationService.GetString("Host_RowLockScreenAfterSessionDesc");
-        RefreshHostSystemServiceRowStatus();
-        RefreshHostDriverRowStatus();
-        RefreshHostRemotePowerRowStatus();
+        ApplyHostSystemServiceRowUi();
+        ApplyHostDriverRowUi();
 
         HostMaxResCombo.Items.Clear();
         HostMaxResCombo.Items.Add(new ComboBoxItem

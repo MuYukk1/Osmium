@@ -216,20 +216,22 @@ public static class LanNetwork
                text.Contains("6to4");
     }
 
+    private const NetworkInterfaceType PropVirtualInterfaceType = (NetworkInterfaceType)53; // IF_TYPE_PROP_VIRTUAL (Wintun / EasyTier / WireGuard)
+
     private static bool IsVirtualMeshAdapter(NetworkInterface adapter)
     {
         if (IsLocalProxyAdapter(adapter) || IsHypervisorAdapter(adapter)) return false;
-        string text = $"{adapter.Name} {adapter.Description}".ToLowerInvariant();
-        if (text.Contains("osmiumlan") || text.Contains("easytier") || text.Contains("tailscale") ||
-            text.Contains("zerotier") || text.Contains("wireguard") || text.Contains("wintun") ||
-            text.Contains("radmin") || text.Contains("hamachi") || text.Contains("nebula") ||
-            text.Contains("netbird") || text.Contains("headscale") || text.Contains("openvpn") ||
-            text.Contains("tap-windows") || text.Contains("n2n") || text.Contains("tinc") ||
-            text.Contains("p2p") || text.Contains("mesh"))
+        if (adapter.NetworkInterfaceType is NetworkInterfaceType.Tunnel or PropVirtualInterfaceType)
         {
             return true;
         }
-        return adapter.NetworkInterfaceType == NetworkInterfaceType.Tunnel;
+        string text = $"{adapter.Name} {adapter.Description}".ToLowerInvariant();
+        return text.Contains("osmiumlan") || text.Contains("easytier") || text.Contains("tailscale") ||
+               text.Contains("zerotier") || text.Contains("wireguard") || text.Contains("wintun") ||
+               text.Contains("radmin") || text.Contains("hamachi") || text.Contains("nebula") ||
+               text.Contains("netbird") || text.Contains("headscale") || text.Contains("openvpn") ||
+               text.Contains("tap-windows") || text.Contains("n2n") || text.Contains("tinc") ||
+               text.Contains("p2p") || text.Contains("mesh") || text.Contains("tunnel");
     }
 
     public static bool IsPrivate(IPAddress address)

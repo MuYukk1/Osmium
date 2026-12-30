@@ -62,12 +62,7 @@ public sealed class EasyTierService : IDisposable
     private const string ActiveSessionFileName = "active_room_session.json";
     private const string RoomConfigFileName = "active_room.toml";
 
-    public static readonly string[] DefaultPublicBootstrapNodes =
-    [
-        "tcp://public.easytier.cn:11010",
-        "tcp://public.easytier.top:11010",
-        "tcp://public2.easytier.cn:54321"
-    ];
+    public static readonly string[] DefaultPublicBootstrapNodes = [];
 
     private static readonly char[] RoomCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".ToCharArray();
 
@@ -166,14 +161,13 @@ public sealed class EasyTierService : IDisposable
 
     public static IReadOnlyList<string> ParseBootstrapNodes(string? configuredText)
     {
-        if (string.IsNullOrWhiteSpace(configuredText)) return DefaultPublicBootstrapNodes;
-        var list = configuredText
+        if (string.IsNullOrWhiteSpace(configuredText)) return [];
+        return configuredText
             .Split(['\r', '\n', ',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Where(uri => uri.Contains("://", StringComparison.Ordinal))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Take(8)
             .ToArray();
-        return list.Length > 0 ? list : DefaultPublicBootstrapNodes;
     }
 
     public static async Task<IReadOnlyList<BootstrapNodeProbeResult>> ProbeBootstrapNodesAsync(
@@ -187,7 +181,7 @@ public sealed class EasyTierService : IDisposable
             .Take(12)
             .ToArray();
 
-        if (unique.Length == 0) unique = DefaultPublicBootstrapNodes;
+        if (unique.Length == 0) return [];
 
         var tasks = unique.Select(uri => ProbeSingleNodeAsync(uri, ct));
         var results = await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -385,6 +379,15 @@ public sealed class EasyTierService : IDisposable
         await _opLock.WaitAsync(ct).ConfigureAwait(false);
         try
         {
+            var s = _settings.Settings;
+            bool p2pOnly = p2pOnlyOverride ?? s.VirtualLanP2pOnly;
+            bool udpBroadcast = udpBroadcastOverride ?? s.VirtualLanUdpBroadcast;
+            var nodes = ParseBootstrapNodes(customNodesOverride ?? s.VirtualLanBootstrapNodes);
+            if (nodes.Count == 0)
+            {
+                return (false, "No EasyTier bootstrap nodes configured. Enter at least one valid node URI (e.g. tcp://host:11010).");
+            }
+
             await StopInternalAsync().ConfigureAwait(false);
 
             var (binOk, binErr) = await EnsureBinariesAsync(ct).ConfigureAwait(false);
@@ -393,10 +396,6 @@ public sealed class EasyTierService : IDisposable
                 return (false, string.IsNullOrEmpty(binErr) ? "EasyTier runtime unavailable." : binErr);
             }
 
-            var s = _settings.Settings;
-            bool p2pOnly = p2pOnlyOverride ?? s.VirtualLanP2pOnly;
-            bool udpBroadcast = udpBroadcastOverride ?? s.VirtualLanUdpBroadcast;
-            var nodes = ParseBootstrapNodes(customNodesOverride ?? s.VirtualLanBootstrapNodes);
             string hostname = SanitizeHostname(_settings.Identity.DeviceName);
             int rpcPort = AllocateLoopbackPort();
             var (netName, netSecret) = DeriveNetworkIdentity(code);
