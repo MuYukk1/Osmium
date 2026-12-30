@@ -1,3 +1,5 @@
+using System.Net.NetworkInformation;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -23,9 +25,10 @@ public sealed partial class SettingsPage : Page
     private const int DevicesTabIndex = 6;
     private const int SponsorTabIndex = 8;
     private const long ProbeCacheTtlMs = 15_000;
+    private const long HeavyProbeCacheTtlMs = 30_000;
 
-    private static bool IsProbeFresh(long lastTickMs) =>
-        lastTickMs > 0 && Environment.TickCount64 - lastTickMs < ProbeCacheTtlMs;
+    private static bool IsProbeFresh(long lastTickMs, long ttlMs = ProbeCacheTtlMs) =>
+        lastTickMs > 0 && Environment.TickCount64 - lastTickMs < ttlMs;
 
     internal static bool CanEditHostVideo => !App.Engine.Coordinator.IsHostSettingsLocked ||
         (App.Engine.SettingsService.Settings.AllowCaptureSettingsWhileControlled &&
@@ -51,6 +54,10 @@ public sealed partial class SettingsPage : Page
     private long _lastGpusProbeMs;
     private int _displaysProbeInFlight;
     private int _gpusProbeInFlight;
+    private DisplayAreaWatcher? _displayWatcher;
+    private bool _displayWatcherEnumerated;
+    private CancellationTokenSource? _displayChangeDebounceCts;
+    private CancellationTokenSource? _networkChangeDebounceCts;
 
     public SettingsPage()
     {
@@ -168,26 +175,149 @@ public sealed partial class SettingsPage : Page
 
         _loading = false;
 
-        EnsureTabDataLoaded(_currentTabIndex, forceRefresh: false);
-        ScheduleBackgroundPrewarm();
+        StartLiveHardwareWatchers();
+        if (_currentTabIndex == 0) _ = RefreshLocalLogSizeAsync();
+        else if (_currentTabIndex == DevicesTabIndex)
+        {
+            RenderDeviceManagementPanel();
+            if (App.Engine.AccountService.IsLoggedIn) _ = RefreshSettingsDevicesAsync();
+        }
+        else if (_currentTabIndex == SponsorTabIndex && !_sponsorQrLoaded)
+        {
+            _sponsorQrLoaded = true;
+            SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
+        }
+        ScheduleBackgroundPrewarm(revalidateEntry: true);
     }
 
-    private void ScheduleBackgroundPrewarm()
+    private void ScheduleBackgroundPrewarm(bool revalidateEntry = false)
     {
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (!IsLoaded) return;
-            RefreshDisplaysAsync(includeGpus: true, force: false);
-            RefreshHostSystemServiceRowStatus(force: false);
-            RefreshHostDriverRowStatus(force: false);
+            // Always revalidate lightweight hardware/OS state on re-entry (zero-flicker via SyncComboItems),
+            // while keeping heavy GPU/DriverStore probes on a 30s cooldown unless a live hot-plug event fires.
+            RefreshDisplaysAsync(includeGpus: true, forceDisplays: revalidateEntry, forceGpus: false);
+            RefreshHostSystemServiceRowStatus(force: revalidateEntry);
+            RefreshHostDriverRowStatus(force: revalidateEntry);
             RefreshHidMaestroSetting(forceRescan: false);
-            RefreshNetworkAdaptersAsync(force: false);
-            RefreshHostRemotePowerRowStatus(force: false);
+            RefreshNetworkAdaptersAsync(force: revalidateEntry);
+            RefreshHostRemotePowerRowStatus(force: revalidateEntry);
+        });
+    }
+
+    private void StartLiveHardwareWatchers()
+    {
+        NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+        NetworkChange.NetworkAddressChanged += OnSystemNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkAvailabilityChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnSystemNetworkAvailabilityChanged;
+
+        if (_displayWatcher != null) return;
+        try
+        {
+            _displayWatcherEnumerated = false;
+            var watcher = DisplayArea.CreateWatcher();
+            watcher.EnumerationCompleted += OnDisplayWatcherEnumerationCompleted;
+            watcher.Added += OnDisplayWatcherChanged;
+            watcher.Removed += OnDisplayWatcherChanged;
+            watcher.Updated += OnDisplayWatcherChanged;
+            watcher.Start();
+            _displayWatcher = watcher;
+        }
+        catch
+        {
+        }
+    }
+
+    private void StopLiveHardwareWatchers()
+    {
+        NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkAvailabilityChanged;
+
+        _displayChangeDebounceCts?.Cancel();
+        _displayChangeDebounceCts?.Dispose();
+        _displayChangeDebounceCts = null;
+        _networkChangeDebounceCts?.Cancel();
+        _networkChangeDebounceCts?.Dispose();
+        _networkChangeDebounceCts = null;
+
+        if (_displayWatcher is { } watcher)
+        {
+            _displayWatcher = null;
+            _displayWatcherEnumerated = false;
+            try
+            {
+                watcher.EnumerationCompleted -= OnDisplayWatcherEnumerationCompleted;
+                watcher.Added -= OnDisplayWatcherChanged;
+                watcher.Removed -= OnDisplayWatcherChanged;
+                watcher.Updated -= OnDisplayWatcherChanged;
+                if (watcher.Status is DisplayAreaWatcherStatus.Started or DisplayAreaWatcherStatus.EnumerationCompleted)
+                {
+                    watcher.Stop();
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void OnDisplayWatcherEnumerationCompleted(DisplayAreaWatcher sender, object args)
+    {
+        _displayWatcherEnumerated = true;
+    }
+
+    private void OnDisplayWatcherChanged(DisplayAreaWatcher sender, DisplayArea args)
+    {
+        if (!_displayWatcherEnumerated) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            _displayChangeDebounceCts?.Cancel();
+            _displayChangeDebounceCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _displayChangeDebounceCts = cts;
+            _ = Task.Delay(200, cts.Token).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded || !ReferenceEquals(_displayChangeDebounceCts, cts)) return;
+                    RefreshDisplaysAsync(includeGpus: true, forceDisplays: true, forceGpus: true);
+                });
+            });
+        });
+    }
+
+    private void OnSystemNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+        => OnSystemNetworkChanged(sender, EventArgs.Empty);
+
+    private void OnSystemNetworkChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            _networkChangeDebounceCts?.Cancel();
+            _networkChangeDebounceCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _networkChangeDebounceCts = cts;
+            _ = Task.Delay(200, cts.Token).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded || !ReferenceEquals(_networkChangeDebounceCts, cts)) return;
+                    RefreshNetworkAdaptersAsync(force: true);
+                    RefreshHostRemotePowerRowStatus(force: true);
+                });
+            });
         });
     }
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        StopLiveHardwareWatchers();
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         if (App.MainWindowInstance is { } window)
@@ -450,7 +580,7 @@ public sealed partial class SettingsPage : Page
                 _ = RefreshLocalLogSizeAsync();
                 break;
             case CaptureSecurityTabIndex:
-                RefreshDisplaysAsync(includeGpus: false, force: forceRefresh);
+                RefreshDisplaysAsync(includeGpus: false, forceDisplays: forceRefresh, forceGpus: false);
                 RefreshHostSystemServiceRowStatus(force: forceRefresh);
                 RefreshHostDriverRowStatus(force: forceRefresh);
                 RefreshHidMaestroSetting(forceRescan: forceRefresh);
@@ -459,7 +589,7 @@ public sealed partial class SettingsPage : Page
                 RefreshHostRemotePowerRowStatus(force: forceRefresh);
                 break;
             case VideoTabIndex:
-                RefreshDisplaysAsync(includeGpus: true, force: forceRefresh);
+                RefreshDisplaysAsync(includeGpus: true, forceDisplays: forceRefresh, forceGpus: forceRefresh);
                 break;
             case NetworkTabIndex:
                 RefreshNetworkAdaptersAsync(force: forceRefresh);
@@ -500,6 +630,8 @@ public sealed partial class SettingsPage : Page
 
         if (!same)
         {
+            // Never collapse an actively opened dropdown mid-selection.
+            if (combo.IsDropDownOpen) return;
             combo.Items.Clear();
             foreach (var (content, tag) in desired)
             {
@@ -541,10 +673,10 @@ public sealed partial class SettingsPage : Page
         SyncComboItems(HostDisplayCombo, desired, selectedIndex);
     }
 
-    private void RefreshDisplaysAsync(bool includeGpus, bool force = false)
+    private void RefreshDisplaysAsync(bool includeGpus, bool forceDisplays = false, bool forceGpus = false)
     {
-        bool needDisplays = force || (!IsProbeFresh(_lastDisplaysProbeMs) && Volatile.Read(ref _displaysProbeInFlight) == 0);
-        bool needGpus = includeGpus && (force || (!IsProbeFresh(_lastGpusProbeMs) && Volatile.Read(ref _gpusProbeInFlight) == 0));
+        bool needDisplays = forceDisplays || (!IsProbeFresh(_lastDisplaysProbeMs) && Volatile.Read(ref _displaysProbeInFlight) == 0);
+        bool needGpus = includeGpus && (forceGpus || (!IsProbeFresh(_lastGpusProbeMs, HeavyProbeCacheTtlMs) && Volatile.Read(ref _gpusProbeInFlight) == 0));
         if (!needDisplays && !needGpus) return;
 
         int version = needDisplays ? Interlocked.Increment(ref _displayRefreshVersion) : 0;

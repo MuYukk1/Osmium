@@ -49,7 +49,7 @@ public sealed partial class SettingsPage
     {
         if (HostHidMaestroSwitch == null) return;
         ApplyHidMaestroUi();
-        if (!forceRescan && ((_hidMaestroInstalled.HasValue && IsProbeFresh(_lastHidMaestroProbeMs)) ||
+        if (!forceRescan && ((_hidMaestroInstalled.HasValue && IsProbeFresh(_lastHidMaestroProbeMs, HeavyProbeCacheTtlMs)) ||
                              Volatile.Read(ref _hidMaestroProbeInFlight) != 0))
             return;
 
