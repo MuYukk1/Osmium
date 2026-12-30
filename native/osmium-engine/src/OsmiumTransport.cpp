@@ -2195,6 +2195,9 @@ namespace osmium
             if (localNominated || bestSock == INVALID_SOCKET) return;
             localNominated = true;
             lastNominateMs = nowMs;
+            OSM_LOG_INFO("Direct punch nominating %s (tier=%d, estRtt=%llums, preferred=%d)",
+                         SockAddrToString(bestPeer).c_str(), bestTier, bestEstRttMs,
+                         bestIsPreferred ? 1 : 0);
             for (int k = 0; k < 2; ++k)
             {
                 RawSendTo(bestSock, bestPeer, bestPeerLen, punchNomPkt, sizeof(punchNomPkt));
@@ -2808,9 +2811,6 @@ namespace osmium
                                         peerCandidates.size() > 1 && raceElapsed < 360ULL;
                                     if (!waitForLan && !waitForRttRace)
                                     {
-                                        OSM_LOG_INFO("Direct punch nominating %s (tier=%d, estRtt=%llums, preferred=%d)",
-                                                     SockAddrToString(bestPeer).c_str(), bestTier, bestEstRttMs,
-                                                     bestIsPreferred ? 1 : 0);
                                         beginNomination(rxNow);
                                     }
                                     else if (upgradeWaitDeadline == 0)

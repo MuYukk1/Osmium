@@ -4038,13 +4038,10 @@ namespace
                         const uint32_t probeLoss = wanP2pRoute ? wanLossPermille : lossPermille;
                         const auto probePath = relayRoute ? video::BitrateProbePath::Relay :
                             (lanRoute ? video::BitrateProbePath::Lan : video::BitrateProbePath::Wan);
-                        const bool allowGentleDesktopProbe =
-                            (requestedFps > 60 && hadUpdates) ||
-                            (wanP2pRoute && activeWanProfile < video::kWanFullProfile && offeredVideoKbps > 0);
                         const int32_t nextKbps = bitrateProbe.Observe(nowMs, rttMs, probeLoss, offeredVideoKbps,
                             effectiveBitrateKbps, ctx->Encoder().GetActiveBitrateKbps(),
                             relayRoute ? relayGuard.Ceiling(nowMs, configuredBitrateKbps) : configuredBitrateKbps,
-                            bitrateChangeForcesIdr, sendPressure, probePath, allowGentleDesktopProbe);
+                            bitrateChangeForcesIdr, sendPressure, probePath, requestedFps > 60 && hadUpdates);
                         if (nextKbps != effectiveBitrateKbps)
                         {
                             effectiveBitrateKbps = nextKbps;
@@ -6526,6 +6523,7 @@ namespace
         uint64_t blackholeWindowStartMs = 0;
         uint32_t blackholeStreak = 0;
         uint64_t lastBlackholeHintMs = 0;
+        uint64_t lastMultiChunkAssembledMs = 0;
         uint8_t lastPongVideoProg = 0;
         bool hasPongVideoProg = false;
         uint64_t videoStarveSinceMs = 0;
@@ -6543,6 +6541,7 @@ namespace
                 blackholeWindowStartMs = 0;
                 blackholeStreak = 0;
                 lastBlackholeHintMs = 0;
+                lastMultiChunkAssembledMs = 0;
                 hasPongVideoProg = false;
                 videoStarveSinceMs = 0;
                 if (routeChanged && route == static_cast<int32_t>(TransportRoute::CloudRelay))
@@ -6614,7 +6613,12 @@ namespace
                         const bool tailOnlyBlackhole = !isRelay && frame.totalChunks >= 4 &&
                             frame.receivedCount == 1 && frame.receivedMask.size() == frame.totalChunks &&
                             frame.receivedMask[frame.totalChunks - 1] != 0;
-                        if (tailOnlyBlackhole && rtt > 0)
+                        // A true MTU blackhole blocks all full-size chunks continuously; if multi-chunk
+                        // frames assembled recently, this is transient congestion loss rather than MTU.
+                        const bool noRecentMultiChunkSuccess =
+                            (lastMultiChunkAssembledMs == 0) ||
+                            (nowMs > lastMultiChunkAssembledMs && nowMs - lastMultiChunkAssembledMs >= 1500ULL);
+                        if (tailOnlyBlackhole && noRecentMultiChunkSuccess && rtt > 0)
                         {
                             if (blackholeWindowStartMs == 0 || nowMs - blackholeWindowStartMs > 4000ULL)
                             {
@@ -6700,10 +6704,12 @@ namespace
                 {
                     AssembledVideoFrame frame;
                     bool assembled = false;
+                    uint16_t chunkTotalForFrame = 0;
                     ctx->lastRecvVideoChunkMs.store(nowMs, std::memory_order_relaxed);
                     if (isVideoData)
                     {
                         const auto* hdr = reinterpret_cast<const proto::VideoChunkHeader*>(plain.data());
+                        chunkTotalForFrame = hdr->totalChunks;
                         if (hdr->frameId > maxSeenFrameId) maxSeenFrameId = hdr->frameId;
                         ctx->videoChunksRecv.fetch_add(1, std::memory_order_relaxed);
                         ctx->lastVideoChunkFrameId.store(hdr->frameId, std::memory_order_relaxed);
@@ -6728,6 +6734,7 @@ namespace
                     else
                     {
                         const auto* fh = reinterpret_cast<const proto::VideoFecHeader*>(plain.data());
+                        chunkTotalForFrame = fh->totalChunks;
                         if (fh->frameId > maxSeenFrameId) maxSeenFrameId = fh->frameId;
                         assembled = TryAssembleVideoFecChunk(
                             pending,
@@ -6742,6 +6749,11 @@ namespace
                     }
                     if (assembled)
                     {
+                        if (chunkTotalForFrame >= 4)
+                        {
+                            lastMultiChunkAssembledMs = nowMs;
+                            blackholeStreak = 0;
+                        }
                         frame.assembledUs = NowMicros();
                         ctx->lastAssembledFrameMs.store(nowMs, std::memory_order_relaxed);
                         ctx->receivedFrames.fetch_add(1);
@@ -9965,6 +9977,7 @@ OSMIUM_API int32_t Osmium_RunClientSession(
         uint32_t sdlBlackholeStreak = 0;
         uint64_t sdlLastBlackholeHintMs = 0;
         uint64_t sdlLastAssembledFrameMs = 0;
+        uint64_t sdlLastMultiChunkAssembledMs = 0;
         uint8_t sdlLastPongVideoProg = 0;
         bool sdlHasPongVideoProg = false;
         uint64_t sdlVideoStarveSinceMs = 0;
@@ -9981,6 +9994,7 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 sdlBlackholeWindowStartMs = 0;
                 sdlBlackholeStreak = 0;
                 sdlLastBlackholeHintMs = 0;
+                sdlLastMultiChunkAssembledMs = 0;
                 sdlHasPongVideoProg = false;
                 sdlVideoStarveSinceMs = 0;
             }
@@ -10031,7 +10045,12 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                         const bool tailOnlyBlackhole = !isRelay && frame.totalChunks >= 4 &&
                             frame.receivedCount == 1 && frame.receivedMask.size() == frame.totalChunks &&
                             frame.receivedMask[frame.totalChunks - 1] != 0;
-                        if (tailOnlyBlackhole && rtt > 0)
+                        // A true MTU blackhole blocks all full-size chunks continuously; if multi-chunk
+                        // frames assembled recently, this is transient congestion loss rather than MTU.
+                        const bool noRecentMultiChunkSuccess =
+                            (sdlLastMultiChunkAssembledMs == 0) ||
+                            (nowMs > sdlLastMultiChunkAssembledMs && nowMs - sdlLastMultiChunkAssembledMs >= 1500ULL);
+                        if (tailOnlyBlackhole && noRecentMultiChunkSuccess && rtt > 0)
                         {
                             if (sdlBlackholeWindowStartMs == 0 || nowMs - sdlBlackholeWindowStartMs > 4000ULL)
                             {
@@ -10080,9 +10099,11 @@ OSMIUM_API int32_t Osmium_RunClientSession(
             {
                 AssembledVideoFrame frame;
                 bool assembled = false;
+                uint16_t sdlChunkTotal = 0;
                 if (isVideoData)
                 {
                     const auto* hdr = reinterpret_cast<const proto::VideoChunkHeader*>(plain.data());
+                    sdlChunkTotal = hdr->totalChunks;
                     if (hdr->frameId > maxSeenFrameId) maxSeenFrameId = hdr->frameId;
                     assembled = TryAssembleVideoChunk(
                         pending,
@@ -10098,6 +10119,7 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 else
                 {
                     const auto* fh = reinterpret_cast<const proto::VideoFecHeader*>(plain.data());
+                    sdlChunkTotal = fh->totalChunks;
                     if (fh->frameId > maxSeenFrameId) maxSeenFrameId = fh->frameId;
                     assembled = TryAssembleVideoFecChunk(
                         pending,
@@ -10113,6 +10135,11 @@ OSMIUM_API int32_t Osmium_RunClientSession(
                 if (assembled)
                 {
                     sdlLastAssembledFrameMs = nowMs;
+                    if (sdlChunkTotal >= 4)
+                    {
+                        sdlLastMultiChunkAssembledMs = nowMs;
+                        sdlBlackholeStreak = 0;
+                    }
                     receivedFrames.fetch_add(1);
                     uint32_t queueDropped;
                     {
