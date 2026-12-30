@@ -1057,7 +1057,7 @@ public sealed partial class SettingsPage : Page
         AboutCloudJoin.Text = LocalizationService.GetString("About_CloudProviderAnd");
         AboutCloudAliyun.Text = LocalizationService.GetString("About_CloudProviderAliyun");
         AboutFooterCopyrightText.Text = LocalizationService.GetString("About_Copyright");
-        AboutVersionText.Text = LocalizationService.Format("About_VersionFmt", AppVersionInfo.Current);
+        AboutVersionText.Text = AppVersionInfo.DisplayVersion;
         RowAboutVersion.Title = LocalizationService.GetString("About_RowVersion");
         RowAboutBuild.Title = LocalizationService.GetString("About_RowBuild");
         RowAboutCheckUpdate.Title = LocalizationService.GetString("About_RowCheckUpdate");
@@ -1511,7 +1511,7 @@ public sealed partial class SettingsPage : Page
     }
 
     private void AboutRepoOsmiumLink_Click(object sender, RoutedEventArgs e)
-        => OpenExternalUrl("https://github.com/OsmiumRemote/Osmium");
+        => OpenExternalUrl(AppVersionInfo.ForkRepositoryUrl);
 
     private async void BtnAboutCheckUpdate_Click(object sender, RoutedEventArgs e)
     {

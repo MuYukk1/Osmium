@@ -34,8 +34,9 @@ public partial class App
         _checkingForUpdate = true;
         try
         {
-            var endpoint = GetUpdateEndpoint();
-            _pendingUpdate = await UpdateService.CheckAsync(endpoint, AppVersionInfo.Current, _updateLifetime.Token);
+            string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+            _pendingUpdate = await UpdateService.CheckGitHubReleaseAsync(
+                AppVersionInfo.OsmiumXVersion, arch, _updateLifetime.Token);
         }
         catch (OperationCanceledException)
         {
@@ -93,16 +94,9 @@ public partial class App
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
             deadline.CancelAfter(TimeSpan.FromSeconds(8));
-            var result = await StartupWindowsUpdate.GetOfferAsync(Engine.AccountService.GetServiceBaseUri(),
-                LocalizationService.ActiveLanguage, deadline.Token);
-            if (result.Plan is { } offer)
-            {
-                var decision = await TryManualUpdateAsync(window, offer);
-                handedOff = decision == ManualUpdateResult.HandedOff;
-                if (handedOff) window.ForceExit();
-                return decision;
-            }
-            var release = result.Manual;
+            string arch = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+            var release = await UpdateService.CheckGitHubReleaseAsync(
+                AppVersionInfo.OsmiumXVersion, arch, deadline.Token);
             _pendingUpdate = release;
             if (release == null) return ManualUpdateResult.UpToDate;
             return ShowUpdateWindow(release) ? ManualUpdateResult.Available : ManualUpdateResult.Failed;

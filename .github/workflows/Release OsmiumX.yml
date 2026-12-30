@@ -1,0 +1,261 @@
+name: Release OsmiumX
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: "Independent OsmiumX version (leave blank to read OSMIUMX_VERSION, e.g. 0.1.0)"
+        type: string
+        required: false
+        default: ''
+      windows_arch:
+        description: "Target Windows architectures"
+        type: choice
+        required: false
+        default: x64
+        options:
+          - x64
+          - all
+          - arm64
+      include_android:
+        description: "Build and attach Android APKs"
+        type: boolean
+        required: false
+        default: true
+      prerelease:
+        description: "Mark GitHub Release as pre-release"
+        type: boolean
+        required: false
+        default: false
+      android_release_signing:
+        description: "Use ANDROID_KEYSTORE_BASE64 release signing (leave unchecked to use test signing)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: osmiumx-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare-release:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      upstream_version: ${{ steps.meta.outputs.upstream_version }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      windows_arch: ${{ steps.meta.outputs.windows_arch }}
+      include_android: ${{ steps.meta.outputs.include_android }}
+      android_test_signing: ${{ steps.meta.outputs.android_test_signing }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Resolve independent release metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.release_version }}
+          INPUT_ARCH: ${{ inputs.windows_arch }}
+          INPUT_ANDROID: ${{ inputs.include_android }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_ANDROID_SIGN: ${{ inputs.android_release_signing }}
+        run: |
+          set -euo pipefail
+
+          raw_ver="${INPUT_VERSION}"
+          if [ -z "${raw_ver}" ] && [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            raw_ver="${GITHUB_REF_NAME}"
+          fi
+          if [ -z "${raw_ver}" ] && [ -f "OSMIUMX_VERSION" ]; then
+            raw_ver="$(tr -d '\r\n ' < OSMIUMX_VERSION)"
+          fi
+          : "${raw_ver:?Unable to resolve OsmiumX release version}"
+
+          ver="${raw_ver#v}"
+          ver="${ver#V}"
+          tag="v${ver}"
+
+          upstream_ver=""
+          if [ -f "Osmium.Installer/setup.iss" ]; then
+            upstream_ver=$(tr -d '\r' < Osmium.Installer/setup.iss | grep -E '^#define[[:space:]]+AppVersion[[:space:]]+"' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)
+          fi
+          upstream_ver="${upstream_ver:-unknown}"
+
+          is_pre="false"
+          if [ "${INPUT_PRERELEASE}" = "true" ] || [[ "${ver}" == *-* ]]; then
+            is_pre="true"
+          fi
+
+          win_arch="${INPUT_ARCH:-x64}"
+          inc_android="${INPUT_ANDROID:-true}"
+          if [ "${INPUT_ANDROID_SIGN}" = "true" ]; then
+            android_test_signing="false"
+          else
+            android_test_signing="true"
+          fi
+
+          short_sha="${GITHUB_SHA:0:7}"
+
+          {
+            echo "version=${ver}"
+            echo "tag=${tag}"
+            echo "upstream_version=${upstream_ver}"
+            echo "short_sha=${short_sha}"
+            echo "is_prerelease=${is_pre}"
+            echo "windows_arch=${win_arch}"
+            echo "include_android=${inc_android}"
+            echo "android_test_signing=${android_test_signing}"
+          } >> "$GITHUB_OUTPUT"
+
+          echo "::notice::OsmiumX Release ${tag} (upstream Osmium v${upstream_ver}, commit ${short_sha}, win=${win_arch}, android=${inc_android}, prerelease=${is_pre})"
+
+  build-windows:
+    name: Build Windows Packages
+    needs: prepare-release
+    uses: ./.github/workflows/Build and Package.yml
+    with:
+      arch: ${{ needs.prepare-release.outputs.windows_arch }}
+      osmiumx_version: ${{ needs.prepare-release.outputs.version }}
+    secrets: inherit
+
+  build-android:
+    name: Build Android APKs
+    needs: prepare-release
+    if: needs.prepare-release.outputs.include_android == 'true'
+    uses: ./.github/workflows/Build Mobile.yml
+    with:
+      build_aab: false
+      test_signing: ${{ needs.prepare-release.outputs.android_test_signing == 'true' }}
+    secrets: inherit
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [prepare-release, build-windows, build-android]
+    if: always() && needs.prepare-release.result == 'success' && needs.build-windows.result == 'success' && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download packaged build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: raw-artifacts
+          pattern: Osmium-*
+
+      - name: Stage OsmiumX release assets and checksums
+        shell: bash
+        env:
+          VER: ${{ needs.prepare-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+
+          # Stage Windows installers
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            if [[ "$base" == *arm64* ]]; then
+              cp "$file" "release-assets/OsmiumX-Setup-win-arm64-v${VER}.exe"
+            else
+              cp "$file" "release-assets/OsmiumX-Setup-win-x64-v${VER}.exe"
+            fi
+          done < <(find raw-artifacts -type f -name '*.exe' -print0)
+
+          # Stage Windows portable ZIPs
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            if [[ "$base" == *arm64* ]]; then
+              cp "$file" "release-assets/OsmiumX-Portable-win-arm64-v${VER}.zip"
+            else
+              cp "$file" "release-assets/OsmiumX-Portable-win-x64-v${VER}.zip"
+            fi
+          done < <(find raw-artifacts -type f -name '*.zip' -print0)
+
+          # Stage Android APKs
+          while IFS= read -r -d '' file; do
+            base="$(basename "$file")"
+            if [[ "$base" == *arm64-v8a* ]]; then
+              cp "$file" "release-assets/OsmiumX-Android-arm64-v8a-v${VER}.apk"
+            elif [[ "$base" == *x86_64* ]]; then
+              cp "$file" "release-assets/OsmiumX-Android-x86_64-v${VER}.apk"
+            else
+              cp "$file" "release-assets/OsmiumX-Android-universal-v${VER}.apk"
+            fi
+          done < <(find raw-artifacts -type f -name '*.apk' -print0)
+
+          if [ -z "$(ls -A release-assets)" ]; then
+            echo "::error::No release assets were staged"
+            exit 1
+          fi
+
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Generate release notes
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          UPSTREAM_VER: ${{ needs.prepare-release.outputs.upstream_version }}
+          SHORT_SHA: ${{ needs.prepare-release.outputs.short_sha }}
+        run: |
+          python3 - <<'PY'
+          import os, textwrap
+          tag = os.environ["TAG"]
+          upstream_ver = os.environ["UPSTREAM_VER"]
+          short_sha = os.environ["SHORT_SHA"]
+          notes = textwrap.dedent(f"""\
+              ## OsmiumX {tag}
+
+              - **OsmiumX Version**: `{tag}` (`{short_sha}`)
+              - **Synced Upstream Base**: [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium) `v{upstream_ver}`
+              - **Bundled EasyTier Runtime**: [EasyTier/EasyTier](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.2) `v2.7.2` (LGPL-3.0, standalone replaceable binaries under `easytier/`)
+
+              ### 发行包说明 / Downloads
+              - **Windows 安装包 (`OsmiumX-Setup-win-*.exe`)**：正式版推荐，支持原地覆盖升级，用户数据存于 `%LocalAppData%\\Osmium`。
+              - **Windows 便携包 (`OsmiumX-Portable-win-*.zip`)**：解压即用；在 `Osmium.exe` 同目录放一个空文件 `portable.dat` 可隔离配置到 `OsmiumData\\`。
+              - **Android 客户端 (`OsmiumX-Android-*.apk`)**：常规手机选 `arm64-v8a`，模拟器或 x86 平板选 `x86_64`。
+              - **完整性校验**：下载后请核对 `SHA256SUMS.txt`。
+
+              ### 开源协议声明 / License Notice
+              OsmiumX is an unofficial derivative work of OsmiumRemote/Osmium under **Apache-2.0**. Bundled EasyTier binaries are unmodified **LGPL-3.0** executables. Independent builds are not signed with upstream's SignPath certificate.
+          """)
+          with open("release-notes.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+          PY
+          cat release-notes.md
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare-release.outputs.tag }}
+          UPSTREAM_VER: ${{ needs.prepare-release.outputs.upstream_version }}
+          IS_PRE: ${{ needs.prepare-release.outputs.is_prerelease }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          TITLE="OsmiumX ${TAG} (Upstream Osmium v${UPSTREAM_VER})"
+          PRE_FLAG=""
+          if [ "${IS_PRE}" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --clobber
+            gh release edit "${TAG}" --title "${TITLE}" --notes-file release-notes.md ${PRE_FLAG}
+          else
+            gh release create "${TAG}" release-assets/* \
+              --target "${TARGET_SHA}" \
+              --title "${TITLE}" \
+              --notes-file release-notes.md \
+              ${PRE_FLAG}
+          fi

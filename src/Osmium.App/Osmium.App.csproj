@@ -67,6 +67,9 @@
         <Content Include="..\..\assets\licenses\FufuLauncher-LICENSE.txt"
                  Link="licenses\FufuLauncher-LICENSE.txt"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\..\assets\licenses\EasyTier-LGPL-3.0.txt"
+                 Link="licenses\EasyTier-LGPL-3.0.txt"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\..\assets\launch\osmium-launch-atlas.png"
                  Link="Assets\launch\osmium-launch-atlas.png"
                  CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
@@ -156,14 +159,21 @@
             <_OsmiumGitHash Condition="'$(_OsmiumGitHash)' == '' and '$(GITHUB_SHA)' != ''">$(GITHUB_SHA.Trim())</_OsmiumGitHash>
             <_OsmiumGitHash Condition="'$(_OsmiumGitHash)' == ''">unknown</_OsmiumGitHash>
 
+            <_OsmiumXVersionRaw Condition="'$(OsmiumXVersion)' != ''">$(OsmiumXVersion)</_OsmiumXVersionRaw>
+            <_OsmiumXVersionRaw Condition="'$(_OsmiumXVersionRaw)' == '' and Exists('$(MSBuildProjectDirectory)\..\..\OSMIUMX_VERSION')">$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\..\..\OSMIUMX_VERSION'))</_OsmiumXVersionRaw>
+            <_OsmiumXVersion Condition="'$(_OsmiumXVersionRaw)' != ''">$(_OsmiumXVersionRaw.Trim())</_OsmiumXVersion>
+            <_OsmiumXVersion Condition="'$(_OsmiumXVersion)' == ''">0.1.0</_OsmiumXVersion>
+
             <_OsmiumGitBranchEsc>$(_OsmiumGitBranch.Replace('\', '\\').Replace('"', '\"'))</_OsmiumGitBranchEsc>
             <_OsmiumGitHashEsc>$(_OsmiumGitHash.Replace('\', '\\').Replace('"', '\"'))</_OsmiumGitHashEsc>
+            <_OsmiumXVersionEsc>$(_OsmiumXVersion.Replace('\', '\\').Replace('"', '\"'))</_OsmiumXVersionEsc>
             <_OsmiumGitInfoFile>$(IntermediateOutputPath)OsmiumGitInfo.g.cs</_OsmiumGitInfoFile>
         </PropertyGroup>
         <ItemGroup>
             <_OsmiumGitInfoLine Include="// Auto-generated at build time" />
             <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;GitBranch&quot;, &quot;$(_OsmiumGitBranchEsc)&quot;)]" />
             <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;GitCommitHash&quot;, &quot;$(_OsmiumGitHashEsc)&quot;)]" />
+            <_OsmiumGitInfoLine Include="[assembly: global::System.Reflection.AssemblyMetadataAttribute(&quot;OsmiumXVersion&quot;, &quot;$(_OsmiumXVersionEsc)&quot;)]" />
         </ItemGroup>
         <WriteLinesToFile File="$(_OsmiumGitInfoFile)" Lines="@(_OsmiumGitInfoLine)" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
         <ItemGroup>

@@ -5,12 +5,23 @@ namespace Osmium.Core.Models;
 public static class AppVersionInfo
 {
     public const string MinimumSupported = "1.4.1.0";
+    public const string ForkRepository = "MuYukk1/OsmiumX";
+    public const string ForkRepositoryUrl = "https://github.com/MuYukk1/OsmiumX";
+    public const string ForkReleasesApiUrl = "https://api.github.com/repos/MuYukk1/OsmiumX/releases/latest";
+    public const string ForkLatestReleaseUrl = "https://github.com/MuYukk1/OsmiumX/releases/latest";
     private static readonly Version MinimumSupportedVersion = Version.Parse(MinimumSupported);
 
     public static string Current
     {
         get;
     } = ResolveVersion();
+
+    public static string OsmiumXVersion
+    {
+        get;
+    } = (ResolveAssemblyMetadata("OsmiumXVersion") ?? "0.1.0").TrimStart('v', 'V');
+
+    public static string DisplayVersion => $"OsmiumX v{OsmiumXVersion} (Osmium v{Current})";
 
     public static string GitBranch
     {

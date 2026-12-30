@@ -13,6 +13,21 @@ on:
         type: boolean
         required: false
         default: false
+  workflow_call:
+    inputs:
+      build_aab:
+        type: boolean
+        required: false
+        default: false
+      test_signing:
+        type: boolean
+        required: false
+        default: true
+    outputs:
+      version:
+        value: ${{ jobs.prepare.outputs.version }}
+      short_sha:
+        value: ${{ jobs.prepare.outputs.short_sha }}
 
 permissions:
   contents: read

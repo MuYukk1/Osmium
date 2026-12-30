@@ -27,3 +27,38 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+================================================================================
+OsmiumX Derivative Work & Third-Party Notices
+================================================================================
+
+OsmiumX (https://github.com/MuYukk1/OsmiumX) is an unofficial derivative work
+based on Osmium (https://github.com/OsmiumRemote/Osmium), distributed under the
+Apache License, Version 2.0.
+
+Major modifications in OsmiumX include:
+- Adaptive PLPMTUD MTU probing and FEC-safe blackhole self-healing
+- Multi-candidate RTT racing, NIC routing policy, and virtual LAN WAN-safe
+  media transport decoupling
+- Congestion-bounded video pacing, encoder crash circuit breaker, and sparse
+  per-device session profile overrides
+- Built-in EasyTier P2P virtual LAN room integration and unified physical/virtual
+  LAN discovery
+- Optional headless lightweight tray standby mode (--tray-host) and async
+  Settings page loading
+- Independent GitHub Releases distribution and update checking
+
+Bundled Third-Party Components:
+
+EasyTier (v2.7.2)
+  Upstream: https://github.com/EasyTier/EasyTier
+  Source:   https://github.com/EasyTier/EasyTier/releases/tag/v2.7.2
+  License:  GNU Lesser General Public License v3.0 (LGPL-3.0)
+            See assets/licenses/EasyTier-LGPL-3.0.txt (or licenses/EasyTier-LGPL-3.0.txt
+            in binary distributions).
+  Notes:    Distributed as unmodified standalone executables (easytier-core.exe,
+            easytier-cli.exe) alongside Wintun/Packet runtime DLLs in the
+            separate easytier/ directory. OsmiumX communicates with EasyTier
+            exclusively via process invocation and local RPC; users may inspect
+            or replace the binaries in easytier/ independently.
+

@@ -1,77 +1,81 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/OsmiumRemote/Osmium/master/assets/osmium_logo.svg" alt="Osmium Logo" width="128" />
-  <h1><a href="https://github.com/OsmiumRemote/Osmium">Osmium</a></h1>
+  <img src="./assets/osmium_logo.svg" alt="OsmiumX Logo" width="120" />
+  <h1><a href="https://github.com/MuYukk1/OsmiumX">OsmiumX</a></h1>
+  <p><b>Unofficial enhanced fork of <a href="https://github.com/OsmiumRemote/Osmium">Osmium</a> with adaptive P2P/MTU streaming, built-in EasyTier virtual LAN, and lightweight tray standby</b></p>
 </div>
 
-![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Android%20%7C%20Web-brightgreen)
-[![License](https://img.shields.io/badge/License-Apache_2.0-orange)](LICENSE)
-![Stars](https://img.shields.io/github/stars/OsmiumRemote/Osmium?style=flat&color=yellow)
-![Downloads](https://img.shields.io/github/downloads/OsmiumRemote/Osmium/total?style=flat&color=blue)
+<p align="center">
+  <a href="https://github.com/MuYukk1/OsmiumX/releases"><img src="https://img.shields.io/github/v/release/MuYukk1/OsmiumX?include_prereleases&label=Release&color=blue" alt="Release" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Android-brightgreen" alt="Platform" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-orange" alt="License" /></a>
+  <a href="./assets/licenses/EasyTier-LGPL-3.0.txt"><img src="https://img.shields.io/badge/Bundled%20EasyTier-LGPL_3.0-purple" alt="EasyTier License" /></a>
+  <a href="https://github.com/MuYukk1/OsmiumX/stargazers"><img src="https://img.shields.io/github/stars/MuYukk1/OsmiumX?style=flat&color=yellow" alt="Stars" /></a>
+</p>
 
-### Supports 4K, up to 240FPS, HDR, and P2P direct connection! An open-source, permanently free low-latency remote desktop assistance and game streaming software
+- [简体中文](./README-CN.md) · [Downloads (Releases)](https://github.com/MuYukk1/OsmiumX/releases)
+- Upstream Projects: [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium) (Apache-2.0) · [EasyTier/EasyTier](https://github.com/EasyTier/EasyTier) (LGPL-3.0)
 
-**If you find this project helpful, please consider giving it a Star to support ongoing development.**
-
-- [Web Client](https://web.osmiumremote.org) - [OsmiumWeb Repository](https://github.com/OsmiumRemote/OsmiumWeb) - [OsmiumServer](https://github.com/OsmiumRemote/OsmiumServer)
-
-- [简体中文](./README-CN.md)
-- [Linux x86_64 and ARM64 builds](./linux/README.md)
+> [!NOTE]
+> **OsmiumX is an unofficial community derivative of [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium)** and is not affiliated with the upstream Osmium team. It preserves full upstream protocol compatibility and core features (4K/240FPS/HDR zero-copy streaming, bidirectional audio, privacy screen, file transfer, remote shell) while adding transport reliability, built-in virtual LAN, and usability improvements.
 
 ---
 
-### Before opening an issue, please verify that you are on the latest version and attach the appropriate labels.
+## Key Improvements Over Upstream Osmium
 
-## Main Features
+### 1. Adaptive Transport & Streaming Stability (Zero-Config Auto)
+- **PLPMTUD Auto-MTU Probing & Blackhole Self-Healing**: Automatically discovers true path MTU (for PPPoE, VPN, tunnel, and constrained ISP links) with FEC-safe zero-frame blackhole recovery.
+- **RTT Candidate Racing & NIC Routing Policy**: Supports `Auto / PreferSelected / OnlySelected` network adapter routing in Settings and races direct candidates for lowest latency.
+- **Virtual LAN Transport Decoupling**: Accurately detects `OsmiumLAN`, external EasyTier (`et_*` / `IF_TYPE_PROP_VIRTUAL`), Tailscale, ZeroTier, and WireGuard adapters — enabling account-free LAN pairing while applying WAN-safe pacing, FEC, and bitrate control (`P2pIPv4`) instead of physical-LAN bursts.
+- **Congestion-Bounded Pacer & Encoder Circuit Breaker**: Adds send-pressure overrun detection, non-runtime encoder reopen throttling, cross-process crash guard, and client catch-up frame skipping.
+- **Sparse Per-Device Profile Overrides**: Remembers per-host resolution/FPS/bitrate overrides while inheriting unmodified defaults from global settings.
 
-- High-FPS Streaming: 4K+ and up to 240 FPS with H.264/HEVC/AV1 encoding & decoding, HDR, and YUV 4:4:4 color mode
-- Bidirectional Audio: Host system audio streaming, client microphone passthrough, and virtual audio switching
-- Gamepad & Input: Built-in controller support and custom key mapping, host/virtual/smart mouse modes, multi-touch, and optional virtual peripheral drivers
-- Remote Assistance: Multi-monitor switching, Privacy Screen, bidirectional clipboard sync, and file transfer
-- Unattended & Power Control: System service auto-start, Wake-on-LAN, remote shutdown/restart/sleep/lock, Quick Launch, and Ctrl+Alt+Del / Task Manager shortcuts
-- Multi-Platform: Windows 10/11 host & client, Android mobile client, and zero-install Web client
-- Connectivity: P2P direct connection first across LAN, IPv6, and WAN, with automatic relay fallback on restricted networks
-- Account & Security: End-to-end encrypted sessions, two-factor authentication, OAuth, QR login, revocable login keys, and multi-device management
+### 2. Unified Physical/Virtual LAN & Built-In EasyTier Room
+- **Unified LAN Discovery UI**: Displays active physical and virtual NIC badges at a glance and scans across all eligible physical and virtual adapters (automatically preferring physical LAN when a host is reachable on both).
+- **Built-In EasyTier P2P Mesh Room**: Share a single room code for LAN game sessions and account-free low-latency remote control, with zero background processes when idle.
+- **User-Controlled Nodes & Latency Probe**: Toggle between P2P-only hole punching and relay fallback, configure custom public or self-hosted bootstrap nodes (no hardcoded dead public servers), and probe node reachability/RTT while letting EasyTier's built-in `latency_first` select the best route automatically.
 
-## Built With
+### 3. Lightweight Headless Standby & UI Responsiveness
+- **Lightweight Headless Tray Mode (`--tray-host`)**: Releases the WinUI 3 UI process (~150–250 MB RAM, 0% GPU) when closed to tray while keeping remote hosting and active virtual LAN rooms alive.
+- **Non-Blocking Async Settings Page**: Moves display, GPU, driver, DriverStore, service, and NIC enumeration off the UI thread with per-tab lazy loading.
 
-- The Windows desktop client uses .NET 10 LTS and WinUI 3
-- Native Engine: C++, Direct3D 11 / DXGI, FFmpeg, Opus, SDL3
-- Android Mobile: Flutter, C++, MediaCodec
-- Harmony NEXT Client: ArkTS,ArkUI
-- Web Client: WebRTC, WebCodecs, AudioWorklet
+---
 
-## How to Use
+## Downloads & Usage
 
-- Download and install the latest release from [Releases](https://github.com/OsmiumRemote/Osmium/releases) on your host and client devices, or open the [Web Client](https://web.osmiumremote.org) directly
-- Sign in on the **Account** page with email, OAuth, QR code, or a login key to sync your device list, or enable remote access on the host
-- Select an online host from your device list or enter its Device ID to connect
-- Adjust resolution, frame rate, codec, mouse mode, audio, or privacy screen from the in-session control bar
+Grab prebuilt packages from **[GitHub Releases](https://github.com/MuYukk1/OsmiumX/releases)**:
 
-### Remote shell assistance
+| Platform | Package | Notes |
+| --- | --- | --- |
+| Windows x64 (Installer) | `OsmiumX-Setup-win-x64-v*.exe` | Supports in-place upgrade; user data stored in `%LocalAppData%\Osmium` |
+| Windows x64 (Portable) | `OsmiumX-Portable-win-x64-v*.zip` | Extract and run; place an empty `portable.dat` next to `Osmium.exe` to isolate data in `OsmiumData\` |
+| Windows ARM64 | `OsmiumX-Setup-win-arm64-v*.exe` / `Portable` | For Windows ARM64 devices |
+| Android | `OsmiumX-Android-arm64-v8a-v*.apk` (phones)<br>`OsmiumX-Android-x86_64-v*.apk` (emulators/x86) | Built via GitHub Actions |
 
-In an encrypted session on the Windows controller, open the control center and choose **Shell assistance** under Tools. The Windows, macOS, or Linux host must have its OpenSSH service listening locally on TCP port 22. After the host approves the request, sign in with the host's SSH username and password or private key. Verify the host fingerprint on the first connection.
+> [!IMPORTANT]
+> - OsmiumX uses **independent Semantic Versioning** (e.g., `v0.1.0`), with the synced upstream Osmium version noted in each Release.
+> - In-app update checks query `MuYukk1/OsmiumX` GitHub Releases so upstream official updates will not overwrite OsmiumX.
+> - Optional cloud account/relay features remain compatible with upstream signaling servers (or a custom signaling URL in Settings); LAN direct and built-in virtual LAN modes work completely without an account.
+> - Independent OsmiumX builds are **not signed with upstream's SignPath certificate**; verify downloads against `SHA256SUMS.txt` in each Release.
 
-Use `Ctrl+Shift+C` to copy and `Ctrl+Shift+V` to paste. The terminal sends `Ctrl+C` to the remote shell and supports resizing and full-screen terminal programs. A separate passphrase protects saved credentials. Signed-in users can sync up to 100 encrypted entries. If you forget the passphrase, delete the entry in **Settings → Shell credentials** and save it again.
+---
 
-## Notes
+## Branch Strategy
 
-- Windows releases include the .NET 10 runtime. Building the Windows client from source requires the .NET 10 SDK. See the [build instructions](./.github/CONTRIBUTING.md#getting-started).
-- Windows 10 2004+ or Windows 11 x64 is required; a GPU with hardware encode/decode is recommended for 4K and high frame rates
-- Installing optional virtual peripheral drivers or configuring unattended system-service auto-start requires **administrator privileges**
-- **Privacy Screen**, **Quick Launch**, and **Remote Power / Wake-on-LAN** require host-side permissions enabled in Settings; Wake-on-LAN also requires BIOS and NIC support
-- **Do not report security vulnerabilities through public issues** — see [SECURITY.md](./SECURITY.md); for general help, see [SUPPORT.md](./SUPPORT.md)
+| Branch | Purpose |
+| --- | --- |
+| `master` | Clean mirror of `OsmiumRemote/Osmium` for upstream syncing |
+| `osmiumx` | Stable OsmiumX branch for official GitHub Releases |
+| `osmiumx-test` | Active development and testing branch |
 
-## Supported Languages
+---
 
-![English](https://img.shields.io/badge/English-en--US-informational)
-![简体中文](https://img.shields.io/badge/%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-zh--CN-informational)
+## Open-Source Licenses & Attribution
 
-## Contributors
+| Component | License | Source & Compliance Notes |
+| --- | --- | --- |
+| **Osmium (Upstream Base)** | [Apache License 2.0](./LICENSE) | [OsmiumRemote/Osmium](https://github.com/OsmiumRemote/Osmium); original copyright & MIT transition notices preserved verbatim in [NOTICE](./NOTICE) |
+| **OsmiumX Modifications** | [Apache License 2.0](./LICENSE) | [MuYukk1/OsmiumX](https://github.com/MuYukk1/OsmiumX), licensed under Apache-2.0 |
+| **EasyTier (Bundled Virtual LAN)** | [LGPL-3.0](./assets/licenses/EasyTier-LGPL-3.0.txt) | [EasyTier/EasyTier](https://github.com/EasyTier/EasyTier) (`v2.7.2` source: [Tag v2.7.2](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.2)). Bundled as unmodified standalone executables in `easytier/` and invoked out-of-process; users may independently inspect or replace them |
+| **Other Third-Party Libraries** | See `licenses/` in builds | FFmpeg, SDL3, Opus, FluentSystemIcons, xterm.js, Wintun, etc. retain their respective licenses |
 
-<a href="https://github.com/OsmiumRemote/Osmium/graphs/contributors"><img src="https://contrib.rocks/image?repo=OsmiumRemote/Osmium" /></a>
-
-## Sponsors
-
-### [<img src="https://avatars.githubusercontent.com/u/34448643" alt="SignPath" width="48" /> Code signing provided by SignPath](https://signpath.org)
-
-Free code signing is provided by [SignPath.io](https://about.signpath.io), and the certificate is provided by [SignPath Foundation](https://signpath.org).
+See [LICENSE](./LICENSE) and [NOTICE](./NOTICE) for full legal texts.

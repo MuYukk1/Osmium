@@ -12,6 +12,26 @@ on:
           - all
           - x64
           - arm64
+      osmiumx_version:
+        description: Optional OsmiumX version override (e.g. 0.1.0)
+        type: string
+        required: false
+        default: ''
+  workflow_call:
+    inputs:
+      arch:
+        type: string
+        required: false
+        default: x64
+      osmiumx_version:
+        type: string
+        required: false
+        default: ''
+    outputs:
+      version:
+        value: ${{ jobs.prepare.outputs.version }}
+      short_sha:
+        value: ${{ jobs.prepare.outputs.short_sha }}
 
 permissions:
   contents: read
@@ -210,7 +230,12 @@ jobs:
 
       - name: Build Osmium.App
         shell: pwsh
-        run: dotnet build src\Osmium.App\Osmium.App.csproj -c $env:BUILD_CONFIGURATION /p:Platform="$($env:TARGET_PLATFORM)" /p:RuntimeIdentifier="$($env:TARGET_RID)"
+        env:
+          OSMIUMX_VER: ${{ inputs.osmiumx_version }}
+        run: |
+          $extra = @()
+          if ($env:OSMIUMX_VER) { $extra += "/p:OsmiumXVersion=$($env:OSMIUMX_VER)" }
+          dotnet build src\Osmium.App\Osmium.App.csproj -c $env:BUILD_CONFIGURATION /p:Platform="$($env:TARGET_PLATFORM)" /p:RuntimeIdentifier="$($env:TARGET_RID)" @extra
 
       - name: Locate and verify build output directory
         id: locate

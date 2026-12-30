@@ -42,6 +42,70 @@ internal static class UpdateService
             ? release : null;
     }
 
+    public static async Task<UpdateRelease?> CheckGitHubReleaseAsync(
+        string currentOsmiumXVersion, string architecture, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, AppVersionInfo.ForkReleasesApiUrl);
+        request.Headers.UserAgent.ParseAdd($"OsmiumX/{currentOsmiumXVersion}");
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+
+        using var response = await Client.SendAsync(request, token).ConfigureAwait(false);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            // No GitHub release published yet; treat as up to date instead of failing.
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        using var doc = await JsonDocument.ParseAsync(
+            await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false),
+            cancellationToken: token).ConfigureAwait(false);
+
+        var root = doc.RootElement;
+        string? tagName = root.TryGetProperty("tag_name", out var tagEl) ? tagEl.GetString() : null;
+        var latest = AppVersionInfo.ParseFourPart(tagName);
+        var current = AppVersionInfo.ParseFourPart(currentOsmiumXVersion);
+        if (latest == null || current == null || latest <= current)
+        {
+            return null;
+        }
+
+        string versionLabel = tagName!.Trim().TrimStart('v', 'V');
+        string? notes = root.TryGetProperty("body", out var bodyEl) ? bodyEl.GetString() : null;
+        string? htmlUrl = root.TryGetProperty("html_url", out var htmlEl) ? htmlEl.GetString() : null;
+        string archToken = $"win-{architecture}";
+
+        var downloads = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var asset in assetsEl.EnumerateArray())
+            {
+                string? name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
+                string? url = asset.TryGetProperty("browser_download_url", out var urlEl) ? urlEl.GetString() : null;
+                if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url)) continue;
+
+                if (name.Contains(archToken, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !downloads.ContainsKey("installer"))
+                    {
+                        downloads["installer"] = url;
+                    }
+                    else if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !downloads.ContainsKey("portable"))
+                    {
+                        downloads["portable"] = url;
+                    }
+                }
+            }
+        }
+
+        if (downloads.Count == 0 && !string.IsNullOrWhiteSpace(htmlUrl))
+        {
+            downloads["installer"] = htmlUrl;
+        }
+
+        return new UpdateRelease(versionLabel, notes, downloads);
+    }
+
     internal static async Task<UpdateRelease?> ReadAsync(Uri endpoint, string currentVersion, CancellationToken token)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, endpoint);

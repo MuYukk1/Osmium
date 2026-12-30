@@ -1723,9 +1723,9 @@
   <data name="Announcement_CountdownEnded" xml:space="preserve"><value>The countdown has ended. You can close the announcement now.</value></data>
   <data name="Announcement_CloseCountdownFmt" xml:space="preserve"><value>Close ({0}s)</value></data>
   <data name="Announcement_Acknowledge" xml:space="preserve"><value>Got it</value></data>
-  <data name="About_ProductFamily" xml:space="preserve"><value>OsmiumRemote</value></data>
+  <data name="About_ProductFamily" xml:space="preserve"><value>OsmiumX</value></data>
   <data name="App_Name" xml:space="preserve"><value>Osmium</value></data>
-  <data name="About_OsmiumRepository" xml:space="preserve"><value>OsmiumRemote/Osmium</value></data>
+  <data name="About_OsmiumRepository" xml:space="preserve"><value>MuYukk1/OsmiumX</value></data>
   <data name="About_WebProject" xml:space="preserve"><value>Osmium Web</value></data>
   <data name="About_WebRepository" xml:space="preserve"><value>OsmiumRemote/OsmiumWeb</value></data>
   <data name="About_PlatformWeb" xml:space="preserve"><value>Web</value></data>

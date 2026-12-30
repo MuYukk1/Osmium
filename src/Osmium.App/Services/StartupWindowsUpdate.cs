@@ -49,7 +49,8 @@ internal static partial class StartupWindowsUpdate
                 return StartupUpdateResult.HandedOff;
             }
 
-            return CheckForRelease(launchAtStartup, skipUpdate, retryRequired);
+            // OsmiumX distributes independently via GitHub Releases; never auto-overwrite with upstream packages.
+            return StartupUpdateResult.Legacy;
         }
         catch (Exception error)
         {

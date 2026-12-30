@@ -39,7 +39,7 @@ public sealed partial class AccountPage : Page
         if (_authApiChecking || _isBusy) return;
         if (ClientUpdateRequired)
         {
-            OpenUrlInSystemBrowser("https://github.com/OsmiumRemote/Osmium/releases/latest");
+            OpenUrlInSystemBrowser(AppVersionInfo.ForkLatestReleaseUrl);
             return;
         }
         _ = RefreshAuthAvailabilityAsync();
