@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:osmium_network/lan_channel.dart';
 import 'package:osmium_network/lan_client.dart';
 import 'package:osmium_network/lan_network.dart';
+import 'package:osmium_network/mainland_p2p_monitor.dart';
 import 'package:osmium_network/session_recovery.dart';
 
 import '../../core/strings.dart';
@@ -761,6 +762,7 @@ class RemoteSessionController extends ChangeNotifier {
     _attemptNetwork = _recovery.revision;
     _recovery.watch(_networkChanged);
     var relayOnly = !req.fileTransferOnly && _settings.relayOnly;
+    final allowRecoveryRelay = relayOnly || !_recovery.recoveringLan;
     _cancelling = false;
     _request = req;
     _hostName = req.targetDeviceName;
@@ -1032,7 +1034,7 @@ class RemoteSessionController extends ChangeNotifier {
         sameAccountConnect: req.sameAccount || req.extendedDisplay,
         viewOnly: req.viewOnly,
         relayOnly: relayOnly,
-        fastP2pRecovery: !req.fileTransferOnly && !relayOnly,
+        fastP2pRecovery: !req.fileTransferOnly && !relayOnly && allowRecoveryRelay,
         extendedDisplay: req.extendedDisplay,
         fileTransferOnly: req.fileTransferOnly,
         extendedDisplaySpec: req.extendedDisplay
@@ -1099,6 +1101,10 @@ class RemoteSessionController extends ChangeNotifier {
 
       // Step 4: Derive ECDH + HKDF-SHA256 AES key & HMAC auth tag
       _setPhase(SessionPhase.authenticating, appStrings.verifyingTheSecurityKey);
+      if (challenge.relayOnly && !allowRecoveryRelay) {
+        _fail(appStrings.networkInterrupted, transient: true);
+        return;
+      }
       relayOnly = relayOnly || challenge.relayOnly;
       final peerPubBytes = base64Decode(challenge.hostPublicKeyBase64);
       final nonceBytes = base64Decode(fileChallenge
@@ -1253,8 +1259,8 @@ class RemoteSessionController extends ChangeNotifier {
       bridgeRetry = null;
       if (bridge == null || aborted()) return;
 
-      final qualityHint = bridge.p2pQualityHint;
-      if (qualityHint != null && !req.fileTransferOnly && !relayOnly) {
+      final qualityHint = bridge.p2pQualityHint ?? MainlandP2pMonitor.unclassified;
+      if (!req.fileTransferOnly && !relayOnly) {
         engine.mainlandP2pMonitor?.configure(transportPtr, qualityHint);
       }
       engine.setTransportPunchHint(
@@ -1303,7 +1309,7 @@ class RemoteSessionController extends ChangeNotifier {
           if (p2p.$1) break;
           final elapsedMs =
               DateTime.now().millisecondsSinceEpoch - attemptStartMs;
-          if (elapsedMs < 200 || relayFallbackComp.isCompleted) break;
+          if (elapsedMs < 200 || (allowRecoveryRelay && relayFallbackComp.isCompleted)) break;
         }
 
         if (aborted()) return false;
@@ -1336,6 +1342,7 @@ class RemoteSessionController extends ChangeNotifier {
           engine.getTransportRoute(transportPtr) == 3;
 
       Future<bool> switchToRelay() async {
+        if (!allowRecoveryRelay || engine.getTransportRoute(transportPtr) == 1) return false;
         relayTimedOut = false;
         _stopRelayCountdown();
         var label = '';
@@ -1473,14 +1480,15 @@ class RemoteSessionController extends ChangeNotifier {
               transportAddr,
               material.authTag32,
               authSettingsFor(relay),
-              relay ? 10000 : fastP2pAuth() ? 1100 : (relayFallbackComp.isCompleted ? 2500 : 5000),
+              relay ? 10000 : (allowRecoveryRelay && relayFallbackComp.isCompleted ? 2500 : 5000),
             ),
           );
 
       var authOutcome = await authenticate(relay: usedRelay);
       if (aborted()) return;
 
-      if (!req.fileTransferOnly && authOutcome.$1 == 0 && !usedRelay && _relayAttempts == 0) {
+      if (!req.fileTransferOnly && authOutcome.$1 == 0 && !usedRelay && _relayAttempts == 0 &&
+          allowRecoveryRelay && engine.getTransportRoute(transportPtr) != 1) {
         if (await switchToRelay()) {
           usedRelay = true;
           engine.setTransportKcpEnabled(
@@ -1565,15 +1573,17 @@ class RemoteSessionController extends ChangeNotifier {
         return;
       }
       if (aborted()) return;
+      _recovery.observeVideoRoute(engine.getTransportRoute(transportPtr));
       if (usedRelay) _watchVideoRoute(epoch, _transportHandle!);
-      if (qualityHint != null && !relayOnly && !req.fileTransferOnly &&
+      if (!relayOnly && !req.fileTransferOnly &&
           engine.getTransportRoute(transportPtr) != 1) {
         _mainlandP2pTimer?.cancel();
         _mainlandP2pTimer = engine.mainlandP2pMonitor?.watch(
           transportPtr,
           active: () => !aborted() && _transportHandle == transportPtr && _sessionHandle != null &&
               _phase == SessionPhase.streaming && _recovery.visible && _stats.sessionActive &&
-              !_settings.relayOnly && _stats.transportRoute == 3,
+              !_settings.relayOnly && (_stats.transportRoute == 2 || _stats.transportRoute == 3) &&
+              engine.getTransportRoute(transportPtr) == _stats.transportRoute,
           recover: (reason, stillNeeded) =>
               _recoverMainlandP2p(epoch, transportPtr, sessionToken, reason.name, stillNeeded),
         );
@@ -2783,7 +2793,13 @@ class RemoteSessionController extends ChangeNotifier {
     if (_disposed || _cancelling || req == null) return false;
     final paired = req.lanPeer != null;
     if (paired && !_sessionEstablished && !_recovery.active) return false;
-    final wait = _recovery.nextDelay(cooldownMs: cooldownMs, paired: paired);
+    final wait = _recovery.nextDelay(
+      cooldownMs: cooldownMs,
+      paired: paired,
+      canResume: !paired && !req.fileTransferOnly && _sessionEstablished && _hasReceivedFirstFrame
+          ? () => signaling.canRequestRelay
+          : null,
+    );
     if (wait == null) return false;
     final generation = _recovery.generation;
     if (_sessionHandle != null) {

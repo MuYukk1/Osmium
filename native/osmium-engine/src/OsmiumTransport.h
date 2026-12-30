@@ -244,6 +244,7 @@ namespace osmium
         bool DecryptFrame(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay);
         bool UnframePlaintext(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay);
         bool RecordReceivedSequence(uint64_t seq, bool viaRelay);
+        void ResetPathQualityLocked();
         void SwitchMediaPath(int32_t route, bool resetPacketTotals = false,
                              relaypath::FirstDirectPacket* first = nullptr);
         void RefreshSessionKeyForRole();
@@ -369,7 +370,8 @@ namespace osmium
         std::atomic<bool> m_AutomaticVideoRecovery{false};
         std::atomic<bool> m_AutomaticRelayFallback{true};
         std::atomic<int32_t> m_VideoRelayRecoveryRoute{0};
-        std::atomic<bool> m_VideoRelayRecoveryForSilence{false};
+        enum class VideoRecoveryCause : uint8_t { Silence, Loss, Quality };
+        std::atomic<VideoRecoveryCause> m_VideoRecoveryCause{VideoRecoveryCause::Silence};
         std::atomic<bool> m_Ipv4StandbyActive{false};
         std::atomic<bool> m_Ipv4StandbySwitchRequested{false};
         uint16_t m_ActiveIpv4ProbeRound = 0;

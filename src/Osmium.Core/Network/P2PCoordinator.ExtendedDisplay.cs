@@ -391,7 +391,16 @@ public sealed partial class P2PCoordinator : IDisposable
                 return;
             }
 
-            bool relayOnly = _settings.Settings.RelayOnly || args.RelayOnly;
+            var hostMode = _settings.Settings.ConnectionMode;
+            bool hostRelayAllowed = hostMode is RemoteConnectionMode.Auto or RemoteConnectionMode.RelayOnly;
+            if (args.RelayOnly && !hostRelayAllowed)
+            {
+                await _signaling.SendConnectRejectAsync(args.SessionId, args.ClientDeviceId, "RELAY_NOT_ALLOWED",
+                    "Host connection method does not allow the Cloud Relay");
+                return;
+            }
+            bool relayOnly = hostMode == RemoteConnectionMode.RelayOnly || args.RelayOnly;
+            bool interfaceOnly = hostMode == RemoteConnectionMode.DirectOnly;
             bool hostEncrypt = args.EncryptionRequired || _settings.Settings.EnableEncryption;
             if (args.EnableEncryption != hostEncrypt)
             {
@@ -448,7 +457,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
             void OnRelayFallback(RelayFallbackEventArgs rf)
             {
-                if (rf.SessionId == args.SessionId &&
+                if (hostRelayAllowed && rf.SessionId == args.SessionId &&
                     !string.Equals(rf.Channel, "audio", StringComparison.OrdinalIgnoreCase))
                 {
                     relayFallbackTcs.TrySetResult(rf);
@@ -477,7 +486,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 bool enableIPv6Direct = _settings.Settings.EnableIPv6Direct;
-                preTransportTask = Task.Run(() => CreateSessionTransport(stunHost, stunPort, enableIPv6Direct));
+                preTransportTask = Task.Run(() => CreateSessionTransport(stunHost, stunPort, enableIPv6Direct, interfaceOnly));
 
                 ConnectAuthEventArgs authMsg;
                 using (var authTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
@@ -556,14 +565,14 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 aesKey ??= DeriveSessionAesKey(hostEcdh, clientPubBytes, sessionToken);
-                ConfigureMainlandP2p(transport, bridge);
+                if (hostMode == RemoteConnectionMode.Auto && !relayOnly) ConfigureMainlandP2p(transport, bridge);
                 NativeMethods.Osmium_SetTransportPunchHint(transport, bridge.PunchDelayMs, bridge.SamePublicNetwork ? 1 : 0);
 
                 int transportRoute = 0;
                 var epSb = new StringBuilder(128);
+                string peerCandidates = interfaceOnly ? StripPunchCandidates(bridge.CandidatesJson) : bridge.CandidatesJson;
                 bool skipDirectVideo = relayOnly || localCandidatesJson == "[]" ||
-                                       string.IsNullOrWhiteSpace(bridge.CandidatesJson) ||
-                                       bridge.CandidatesJson == "[]";
+                    string.IsNullOrWhiteSpace(peerCandidates) || peerCandidates == "[]";
                 int maxDirectAttempts = GetEffectiveP2pMaxAttempts();
                 int p2pPunchTimeoutMs = GetEffectiveP2pPunchTimeoutMs();
                 async Task<bool> TryDirectVideoAsync()
@@ -585,7 +594,7 @@ public sealed partial class P2PCoordinator : IDisposable
                         long attemptStartMs = Environment.TickCount64;
                         epSb.Clear();
                         punchOk = await Task.Run(() => NativeMethods.Osmium_ConnectPeerP2P(
-                            transport, sessionToken, 2, bridge.CandidatesJson, p2pPunchTimeoutMs,
+                            transport, sessionToken, 2, peerCandidates, p2pPunchTimeoutMs,
                             out transportRoute, epSb, epSb.Capacity));
                         if (punchOk != 0) break;
                         if (Environment.TickCount64 - attemptStartMs < 200 || relayFallbackTcs.Task.IsCompleted) break;
@@ -601,7 +610,7 @@ public sealed partial class P2PCoordinator : IDisposable
 
                 async Task<bool> SwitchToRelayAsync()
                 {
-                    if (NativeMethods.Osmium_GetTransportRoute(transport) == 1) return false;
+                    if (!hostRelayAllowed || NativeMethods.Osmium_GetTransportRoute(transport) == 1) return false;
                     try
                     {
                         if (!relayFallbackTcs.Task.IsCompleted)
@@ -640,7 +649,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     return true;
                 }
 
-                bool allowUpgrade = GetEffectiveRelayAutoUpgrade(relayOnly);
+                bool allowUpgrade = hostMode == RemoteConnectionMode.Auto && GetEffectiveRelayAutoUpgrade(relayOnly);
                 var (upgStunHost, upgStunPort) = allowUpgrade ? GetStunEndpoint() : (null, (ushort)0);
                 NativeMethods.Osmium_ConfigureTransportP2pUpgrade(
                     transport,
@@ -661,7 +670,6 @@ public sealed partial class P2PCoordinator : IDisposable
                 int hostAuthTimeoutMs = transportRoute switch
                 {
                     4 => 12000,
-                    3 when bridge.MainlandP2p && _settings.Settings.ConnectionMode == RemoteConnectionMode.Auto => 1300,
                     _ => relayFallbackTcs.Task.IsCompleted ? 2500 : 5500
                 };
                 int authOk = NativeMethods.Osmium_WaitClientAuthHost(
@@ -795,8 +803,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 }
 
                 runtime.HostHandle = hostHandle;
-                if (!relayOnly && hostEncrypt && transportRoute != 1 &&
-                    _settings.Settings.ConnectionMode != RemoteConnectionMode.DirectOnly)
+                if (!relayOnly && hostRelayAllowed && hostEncrypt && transportRoute != 1)
                 {
                     runtime.RelayRecovery = new DirectRelayRecovery(_signaling, _log, args.SessionId,
                         sessionToken,

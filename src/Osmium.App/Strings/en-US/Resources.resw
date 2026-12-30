@@ -214,7 +214,7 @@
   <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>Poor network connection. Audio and video may stutter, and input may be delayed.</value></data>
   <data name="Session_BandwidthDropNotice" xml:space="preserve"><value>Frames dropped. Bandwidth may be limited.&#xA;Try lowering Video Bitrate in Control Center - Quality.</value></data>
   <data name="Session_AutomaticRelayFallback" xml:space="preserve"><value>Switch to relay during a session</value></data>
-  <data name="Session_AutomaticRelayFallbackDesc" xml:space="preserve"><value>Switch automatically if a direct internet connection remains unusable. Relay can still be used if a new connection fails.</value></data>
+  <data name="Session_AutomaticRelayFallbackDesc" xml:space="preserve"><value>In automatic mode, sustained high latency, packet loss or a stalled stream can trigger a relay. LAN and manually selected routes stay fixed.</value></data>
   <data name="Session_UseRelay" xml:space="preserve"><value>Use relay</value></data>
   <data name="Session_RelaySwitching" xml:space="preserve"><value>Connecting to a relay</value></data>
   <data name="Session_RelaySwitched" xml:space="preserve"><value>Using relay</value></data>
@@ -265,7 +265,7 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>Leave empty for the official server. Takes effect immediately.</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>Connection method</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>How this computer reaches other devices when it starts a remote session. Punch-only and Direct-only fall back to Automatic after 35 seconds.</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>Automatic mode selects an internet route by connection quality. LAN and manually selected routes stay fixed.</value></data>
   <data name="Set_ConnModeAuto" xml:space="preserve"><value>Automatic</value></data>
   <data name="Set_ConnModePunch" xml:space="preserve"><value>Peer-to-peer only</value></data>
   <data name="Set_ConnModeDirect" xml:space="preserve"><value>Direct only</value></data>
@@ -994,7 +994,6 @@
   <data name="Acc_RegistrationDisabled" xml:space="preserve"><value>Registration is unavailable on this server.</value></data>
   <data name="Conn_RelayFailed" xml:space="preserve"><value>Could not connect to Cloud Relay</value></data>
   <data name="Conn_SwitchingRelay" xml:space="preserve"><value>Direct connection unavailable, switching to Cloud Relay...</value></data>
-  <data name="Conn_ModeAutoFallback" xml:space="preserve"><value>No connection within 35 seconds, switching back to Automatic...</value></data>
   <data name="Conn_DirectOnlyNoRelay" xml:space="preserve"><value>No direct path available with the current connection method...</value></data>
   <data name="Conn_DirectOnlyFailed" xml:space="preserve"><value>Could not establish a direct connection, and the current connection method does not allow the Cloud Relay</value></data>
   <data name="Conn_PunchOnlyFailed" xml:space="preserve"><value>Could not establish a peer-to-peer connection, and the current connection method does not allow the Cloud Relay</value></data>

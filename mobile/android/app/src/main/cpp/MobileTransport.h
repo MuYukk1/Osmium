@@ -203,6 +203,7 @@ namespace osmium::mobile
         bool DecryptFrame(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay);
         bool UnframePlaintext(const uint8_t* wire, size_t wireLen, std::vector<uint8_t>& outPlain, bool viaRelay);
         bool RecordReceivedSequence(uint64_t seq, bool viaRelay);
+        void ResetPathQualityLocked();
         void SwitchMediaPath(int32_t route, bool resetPacketTotals = false,
                              relaypath::FirstDirectPacket* first = nullptr);
         bool SendRawEncrypted(proto::AppPacketType type, const void* appPayload, size_t len, bool forceRelay = false);

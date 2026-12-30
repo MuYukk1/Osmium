@@ -851,7 +851,7 @@ public sealed partial class SignalingClient : IDisposable
     public bool IsAccountAuthenticated => _isTransportRegistered &&
                                           _authenticatedLogin is { } login && login.Socket == _ws;
     public bool SupportsPeerSessionActions => _isTransportRegistered && _peerSessionSocket is { } socket && socket == _ws;
-    internal bool IsTransportRegistered => _isTransportRegistered;
+    public bool IsTransportRegistered => _isTransportRegistered;
     internal Func<bool> CanHostInput { private get; set; } = static () => false;
 
     public bool IsDeviceIdRejectedForAuth(string? deviceId)

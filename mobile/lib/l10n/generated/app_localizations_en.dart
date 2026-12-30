@@ -2488,7 +2488,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get appliesToConnectionsStartedHerePunchOnlyAndDirec =>
-      'Applies to connections started here; punch-only and direct-only fall back to auto after 2 seconds without a link';
+      'Automatic mode selects an internet route by connection quality. LAN and manually selected routes stay fixed.';
 
   @override
   String get punchOnly => 'Punch only';
@@ -2511,7 +2511,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get sessionAutomaticRelayFallbackHint =>
-      'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.';
+      'In automatic mode, sustained high latency, packet loss or a stalled stream can trigger a relay. LAN and manually selected routes stay fixed.';
 
   @override
   String get sessionLanDirectOnlyHint => 'Unavailable on LAN';
@@ -3483,10 +3483,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectingToTheCloudRelay => 'Connecting to the cloud relay';
 
   @override
-  String get connectionTimedOutBackToAutoMode =>
-      'Connection timed out; back to auto mode';
-
-  @override
   String get cloudRelayConnectionFailed => 'Cloud relay connection failed';
 
   @override
@@ -3655,11 +3651,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String relayQueue(Object position, Object total) {
     return 'The relay is busy. You are #$position in a queue of $total.';
-  }
-
-  @override
-  String backToAutoMode(Object seconds) {
-    return '$seconds s until it falls back to auto mode…';
   }
 
   @override

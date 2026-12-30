@@ -32,8 +32,9 @@ namespace osmium::relaypath
         static constexpr uint64_t kCorroboratedMs = 2 * kPingIntervalMs;
         static constexpr uint64_t kIntermittentLossMs = 1500;
         static constexpr uint64_t kSingleSignalMs = 2000;
-        static constexpr uint64_t kSteadyVideoMs = 3000;
+        static constexpr uint64_t kMarginalMs = 3000;
         static constexpr uint64_t kRecoveryMs = 2 * kPingIntervalMs;
+        static constexpr std::size_t kReasons = static_cast<std::size_t>(P2pFailure::NoVideo) + 1;
 
         struct Probe
         {
@@ -50,21 +51,16 @@ namespace osmium::relaypath
 
         struct Evidence
         {
-            P2pFailure reason = P2pFailure::None;
-            uint64_t confirmationMs = 0;
+            std::array<uint64_t, kReasons> confirmationMs{};
 
             void Consider(P2pFailure candidate, uint64_t waitMs)
             {
-                if (reason == P2pFailure::None || waitMs < confirmationMs)
-                {
-                    reason = candidate;
-                    confirmationMs = waitMs;
-                }
+                confirmationMs[static_cast<std::size_t>(candidate)] = waitMs;
             }
         };
 
         std::array<Probe, kObservationMs / kPingIntervalMs> probes{};
-        uint64_t pendingSince = 0;
+        std::array<uint64_t, kReasons> pendingSince{};
         std::atomic<P2pFailure> failure{P2pFailure::None};
         std::atomic<uint64_t> confirmedAt{0};
         std::atomic<int> hint{-1};
@@ -81,15 +77,13 @@ namespace osmium::relaypath
             const auto reason = failure.load(std::memory_order_acquire);
             if (reason == P2pFailure::None) return reason;
             const auto last = confirmedAt.load(std::memory_order_acquire);
-            return now >= last && now - last >= kRecoveryMs ? P2pFailure::None : reason;
+            return !last || now < last || now - last >= kRecoveryMs ? P2pFailure::None : reason;
         }
 
         void Reset()
         {
             probes = {};
-            pendingSince = 0;
-            failure.store(P2pFailure::None, std::memory_order_release);
-            confirmedAt.store(0, std::memory_order_release);
+            ClearEvidence();
         }
 
         void Pong(uint64_t sentUs, uint32_t rttMs, uint8_t flags, uint16_t progress)
@@ -100,6 +94,7 @@ namespace osmium::relaypath
                 if (probe.sentUs != sentUs || probe.rttMs) continue;
                 probe.rttMs = rttMs;
                 if (flags == recovery::progressFlag) probe.videoProgress = progress & 255;
+                ClearReason(P2pFailure::NoPong);
                 break;
             }
         }
@@ -110,7 +105,7 @@ namespace osmium::relaypath
             if (!Enabled()) return;
             const auto& last = probes.back();
             if (last.sentUs && (now < last.sentMs || now - last.sentMs > 2 * kPingIntervalMs ||
-                received < last.received || latest < last.sequence)) Reset();
+                received < last.received || latest < last.sequence || completedFrames < last.completedFrames)) Reset();
             Probe current{sentUs, now, received, lost, completedFrames};
             if (latest && latest >= first)
             {
@@ -136,35 +131,59 @@ namespace osmium::relaypath
         }
 
     private:
-        void Observe(Evidence evidence, uint64_t now)
+        void ClearReason(P2pFailure reason)
         {
-            if (evidence.reason == P2pFailure::None)
+            pendingSince[static_cast<std::size_t>(reason)] = 0;
+            if (failure.load(std::memory_order_relaxed) == reason)
+                failure.store(P2pFailure::None, std::memory_order_release);
+        }
+
+        void ClearEvidence()
+        {
+            pendingSince = {};
+            failure.store(P2pFailure::None, std::memory_order_release);
+            confirmedAt.store(0, std::memory_order_release);
+        }
+
+        void Observe(const Evidence& evidence, uint64_t now)
+        {
+            const auto previous = failure.load(std::memory_order_relaxed);
+            auto selected = P2pFailure::None;
+            for (std::size_t i = 1; i < kReasons; ++i)
             {
-                pendingSince = 0;
-                return;
+                const auto wait = evidence.confirmationMs[i];
+                auto& since = pendingSince[i];
+                if (!wait)
+                {
+                    since = 0;
+                    continue;
+                }
+                if (!since) since = now;
+                const auto reason = static_cast<P2pFailure>(i);
+                if (now - since >= wait && (selected == P2pFailure::None || reason == previous))
+                    selected = reason;
             }
-            if (!pendingSince) pendingSince = now;
-            if (now - pendingSince < evidence.confirmationMs) return;
+            if (previous != selected) failure.store(P2pFailure::None, std::memory_order_release);
+            if (selected == P2pFailure::None) return;
             confirmedAt.store(now, std::memory_order_release);
-            failure.store(evidence.reason, std::memory_order_release);
+            failure.store(selected, std::memory_order_release);
         }
 
         Evidence Evaluate(const Probe& current) const
         {
-            const auto first = std::find_if(probes.begin(), probes.end(), [](const Probe& p) { return p.sentUs != 0; });
-            if (probes.end() - first < 3) return {};
+            const auto first = probes.begin();
+            if (!first->sentUs || current.sentMs - first->sentMs < kObservationMs - 50) return {};
             const auto network = hint.load(std::memory_order_acquire);
             const bool unclassified = network == kUnclassified;
             const auto profile = natpunch::MainlandProfile::Decode(network);
             const auto elevated = unclassified ? 250u : profile.ElevatedRttMs();
-            unsigned replies = 0, slow = 0, verySlow = 0, delayed = 0;
-            unsigned lossyIntervals = 0, videoChanges = 0, frameIntervals = 0;
+            unsigned replies = 0, slow = 0, verySlow = 0, delayCrossings = 0;
+            unsigned lossyIntervals = 0, videoChanges = 0, frameIntervals = 0, peerFrames = 0;
             const auto received = current.received - first->received;
             const auto lost = current.lost - first->lost;
             const auto frames = current.completedFrames - first->completedFrames;
-            const bool fullWindow = first == probes.begin() && current.sentMs - first->sentMs >= kObservationMs - 50;
-            bool recentLoss = false;
-            uint32_t latestRtt = 0;
+            bool latestLoss = false;
+            uint32_t latestRtt = 0, lowestRtt = UINT32_MAX, highestRtt = 0;
             int progress = -1;
             for (auto it = first; it != probes.end(); ++it)
             {
@@ -174,49 +193,66 @@ namespace osmium::relaypath
                 const auto good = next.received - probe.received;
                 const auto missing = next.lost - probe.lost;
                 if (next.completedFrames != probe.completedFrames) ++frameIntervals;
-                if (missing >= 2 && missing * 100 >= (good + missing) * 3)
+                if (missing > 0 && missing * 100 >= (good + missing) * 2)
                 {
                     ++lossyIntervals;
-                    if (latestInterval) recentLoss = true;
+                    if (latestInterval) latestLoss = true;
                 }
                 if (!probe.rttMs) continue;
+                if (replies && (latestRtt >= elevated) != (probe.rttMs >= elevated)) ++delayCrossings;
                 ++replies;
                 latestRtt = probe.rttMs;
+                lowestRtt = (std::min)(lowestRtt, latestRtt);
+                highestRtt = (std::max)(highestRtt, latestRtt);
                 if (probe.rttMs >= elevated) ++slow;
                 if (probe.rttMs >= 250) ++verySlow;
-                if (probe.rttMs >= 450) ++delayed;
                 if (probe.videoProgress < 0) continue;
-                if (progress >= 0 && progress != probe.videoProgress) ++videoChanges;
+                if (progress >= 0)
+                {
+                    const auto delta = static_cast<uint8_t>(probe.videoProgress - progress);
+                    if (delta && delta < 128)
+                    {
+                        ++videoChanges;
+                        peerFrames += delta;
+                    }
+                }
                 progress = probe.videoProgress;
             }
 
-            const bool noPong = fullWindow && !replies;
-            if (noPong && !received) return {P2pFailure::NoPong, 0};
-            if (fullWindow && videoChanges >= 2 && frames == 0)
-                return {P2pFailure::NoVideo, 0};
-
             Evidence evidence;
-            const auto singleSignalMs = frameIntervals >= 3 ? kSteadyVideoMs : kSingleSignalMs;
-            if (noPong) evidence.Consider(P2pFailure::NoPong, singleSignalMs);
+            if (!replies)
+                evidence.Consider(P2pFailure::NoPong, !received ? 3 * kPingIntervalMs :
+                    (frames ? kMarginalMs : kSingleSignalMs));
+            if (videoChanges >= 2 && !frames)
+                evidence.Consider(P2pFailure::NoVideo, kCorroboratedMs);
+
             const auto total = received + lost;
-            const unsigned lossThreshold = profile.crossCarrier && lossyIntervals >= 2 ? 3 : 4;
-            const bool repeatedLoss = lossyIntervals >= 2 && recentLoss;
-            const bool videoStarved = videoChanges >= 2 && frames <= 1;
-            if (latestRtt >= elevated && received >= 24 && lost >= 3 && lost * 100 >= total * lossThreshold &&
-                (slow >= 2 || (!unclassified && verySlow && received >= 64 && lost * 100 >= total * 12)))
+            const unsigned lossThreshold = profile.crossCarrier ? 3 : 4;
+            const bool repeatedLoss = lossyIntervals >= 2 && lost >= 3 && total >= 32;
+            const bool videoStarved = videoChanges >= 2 &&
+                (frameIntervals <= 1 || (peerFrames >= 8 && frames < peerFrames / 2));
+            const bool lateReply = replies == 1 && latestRtt >= kObservationMs - kPingIntervalMs;
+            const bool unstableDelay = delayCrossings >= 2 && slow >= 2 && highestRtt - lowestRtt >= 100;
+            const bool highLatency = unstableDelay || (latestRtt >= elevated &&
+                ((slow >= 2 && slow * 3 >= replies * 2) || lateReply));
+            if (highLatency)
             {
-                if (repeatedLoss && (verySlow >= 2 || lossyIntervals >= 3 || videoStarved))
-                    return {P2pFailure::DelayedAndLossy, 0};
-                evidence.Consider(P2pFailure::DelayedAndLossy, repeatedLoss ? kCorroboratedMs : singleSignalMs);
+                const bool severe = verySlow >= 2 || lateReply;
+                evidence.Consider(P2pFailure::HighLatency, videoStarved ? kObservationMs :
+                    (severe ? kSingleSignalMs : kMarginalMs));
             }
-            if (received >= 32 && lossyIntervals >= 2 && lost * 100 >= total * 12)
+            if (repeatedLoss && lost * 100 >= total * 2)
             {
-                const bool severe = recentLoss && (lossyIntervals >= 3 || videoStarved || (noPong && frames == 0));
-                evidence.Consider(P2pFailure::RepeatedLoss, severe ? 0 : kIntermittentLossMs);
+                const bool severe = lost * 100 >= total * 12;
+                const bool significant = lost * 100 >= total * lossThreshold;
+                evidence.Consider(P2pFailure::RepeatedLoss, severe && videoStarved ? kCorroboratedMs :
+                    (severe ? kIntermittentLossMs : (significant ? kSingleSignalMs : kMarginalMs)));
             }
-            const bool lateReply = fullWindow && replies == 1 && latestRtt >= kObservationMs - kPingIntervalMs;
-            if (!unclassified && latestRtt >= 250 && (verySlow >= 3 || delayed >= 2 || lateReply))
-                evidence.Consider(P2pFailure::HighLatency, videoStarved ? 0 : singleSignalMs);
+            if (repeatedLoss && latestLoss && highLatency &&
+                lost * 100 >= total * lossThreshold)
+            {
+                evidence.Consider(P2pFailure::DelayedAndLossy, videoStarved ? kCorroboratedMs : kObservationMs);
+            }
             return evidence;
         }
     };

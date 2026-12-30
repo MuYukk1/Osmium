@@ -1469,7 +1469,7 @@ class HostSessionController extends ChangeNotifier {
         viewOnly,
         settings.hostCaptureCursor,
         captureAudio,
-        _hostAuthTimeoutMs(punched, route, transport),
+        punched ? 5500 : 12000,
         capture,
       );
       if (result == 0 &&
@@ -2342,7 +2342,7 @@ class HostSessionController extends ChangeNotifier {
         tag,
         rt.viewOnly,
         true,
-        _hostAuthTimeoutMs(punched, route, transport),
+        punched ? 5500 : 12000,
         capture,
         vdd.displayId,
       );
@@ -2459,14 +2459,9 @@ class HostSessionController extends ChangeNotifier {
     }
   }
 
-  int _hostAuthTimeoutMs(bool punched, BridgeReadyEvent route, Pointer<Void> transport) {
-    if (!punched) return 12000;
-    return route.mainlandP2p && _engine.getTransportRoute(transport) == 3 ? 1300 : 5500;
-  }
-
   void _acceptLiveRelay(RelayFallbackEvent offer, Pointer<Void> transport,
       Uint8List token, _ActiveSignal attempt) {
-    if (!attempt.active || attempt.relay != null || offer.unavailable ||
+    if (!attempt.active || attempt.relay != null || offer.unavailable || _engine.getTransportRoute(transport) == 1 ||
         offer.routeId.isEmpty || offer.relayToken.isEmpty) {
       return;
     }

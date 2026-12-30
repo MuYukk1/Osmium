@@ -20,6 +20,7 @@ $manifest = Join-Path $target 'winui-build.json'
 $license = Join-Path $target 'LICENSE.txt'
 $notices = Join-Path $target 'NOTICE.txt'
 $files = [ordered]@{
+    'src/dxaml/xcp/dxaml/dllsrv/winrt/Microsoft.UI.Xaml.Common.rc' = @('c3ffa2f8b3665aa771a8ec0c2586debdbf527f7d', 'da9c442027a0a47676f02581bed3f9f0d5337bfd')
     'src/dxaml/xcp/plat/win/desktop/D3D11DeviceInstance.cpp' = @('197b2a97a6c0ca21d0e5bac1beae7084f498bce8', '420e8bde9c507e941fab274c3700c29355f079b4')
     'src/dxaml/xcp/components/animation/ConnectedAnimation.cpp' = @('4aaf1c4355a28f34b251877f394da00f3fb2bf1e', '9f457320e2919f22a7aecaa617aedade30b92470')
 }

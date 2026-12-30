@@ -815,6 +815,8 @@ public sealed partial class RemoteSessionWindow : Window
                 SyncLocalMicState();
                 _lastStatsSampleTime = sampleTime;
                 int previousRoute = _latestStats.TransportRoute;
+                if (copy.ReceivedFrames != _latestStats.ReceivedFrames)
+                    Continuation?.Recovery.ObserveVideoRoute(copy.TransportRoute);
                 bool cursorGeometryChanged = _latestStats.VideoWidth != copy.VideoWidth ||
                     _latestStats.VideoHeight != copy.VideoHeight || _latestStats.NativeWidth != copy.NativeWidth ||
                     _latestStats.NativeHeight != copy.NativeHeight;
@@ -959,6 +961,11 @@ public sealed partial class RemoteSessionWindow : Window
                                       previousVirtual?.Height != currentVirtual?.Height ||
                                       previousVirtual?.RefreshRate != currentVirtual?.RefreshRate;
             bool newBandwidthDrop = dto.BandwidthDrop && !_hostStatus.BandwidthDrop;
+            if (dto.EncoderBitrateKbps > 0 && (dto.EncoderBitrateKbps != _hostStatus.EncoderBitrateKbps ||
+                dto.BitrateKbps != _hostStatus.BitrateKbps || dto.TransportRoute != _hostStatus.TransportRoute))
+            {
+                App.Engine.Logging.Info($"Host video rate (route={dto.TransportRoute}): requested={_requestedBitrateKbps}kbps, configured={dto.BitrateKbps}kbps, encoder={dto.EncoderBitrateKbps}kbps");
+            }
             bool wasViewingOnly = ViewingOnly;
             _hostStatus = dto;
             if (wasViewingOnly != ViewingOnly && _firstVideoFrameSeen && _sessionMutuallyEstablished && !_launchArgs.IsLan)

@@ -2616,31 +2616,39 @@ namespace osmium::mobile
         return true;
     }
 
-    void MobileTransport::SwitchMediaPath(int32_t route, bool resetPacketTotals, relaypath::FirstDirectPacket* first)
+    void MobileTransport::ResetPathQualityLocked()
     {
-        std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
-        m_FirstDirect.Publish(first);
-        m_FirstRecvSeq = m_MaxRecvSeq = m_RecvWindowMask = 0;
         m_WinStartMs = m_WinRecv = m_WinLost = m_PrevWinRecv = m_PrevWinLost = 0;
-        if (resetPacketTotals)
-        {
-            m_RecvPacketCount.store(0, std::memory_order_relaxed);
-            m_LostPacketCount.store(0, std::memory_order_relaxed);
-        }
         m_RecentLossX100.store(0, std::memory_order_relaxed);
         m_RecentReceivedSamples.store(0, std::memory_order_relaxed);
         m_RecentLossSampleMs.store(0, std::memory_order_relaxed);
         m_LastPacketLossMs.store(0, std::memory_order_relaxed);
         m_RttMs.store(0, std::memory_order_relaxed);
+        m_VideoReassemblyStalled.store(false, std::memory_order_relaxed);
+        m_DirectPathChangedAt.store(NowMillis(), std::memory_order_release);
         m_P2pQuality.Reset();
         m_MediaPathChangedAtUs = NowMicros();
+    }
+
+    void MobileTransport::SwitchMediaPath(int32_t route, bool resetPacketTotals, relaypath::FirstDirectPacket* first)
+    {
+        std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
+        m_FirstDirect.Publish(first);
+        m_FirstRecvSeq = m_MaxRecvSeq = m_RecvWindowMask = 0;
+        ResetPathQualityLocked();
+        if (resetPacketTotals)
+        {
+            m_RecvPacketCount.store(0, std::memory_order_relaxed);
+            m_LostPacketCount.store(0, std::memory_order_relaxed);
+        }
         m_RelayMode.store(route == static_cast<int32_t>(TransportRoute::CloudRelay), std::memory_order_release);
         m_Route.store(route, std::memory_order_release);
     }
 
     relaypath::P2pFailure MobileTransport::MainlandP2pFailure() const
     {
-        if (GetRoute() != static_cast<int32_t>(TransportRoute::P2pIPv4) ||
+        const auto route = static_cast<TransportRoute>(GetRoute());
+        if ((route != TransportRoute::P2pIPv4 && route != TransportRoute::PublicIPv6) ||
             !m_AutomaticRelayFallback.load(std::memory_order_acquire) || !IsEncryptionEnabled() ||
             (GetPeerCaps() & proto::kPeerCapDirectRecovery) == 0) return relaypath::P2pFailure::None;
         return m_P2pQuality.Failure(NowMillis());
@@ -2650,7 +2658,8 @@ namespace osmium::mobile
     {
         if (!m_P2pQuality.Enabled()) return;
         std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
-        if (sentUs < m_MediaPathChangedAtUs || GetRoute() != static_cast<int32_t>(TransportRoute::P2pIPv4) ||
+        const auto route = static_cast<TransportRoute>(GetRoute());
+        if (sentUs < m_MediaPathChangedAtUs || (route != TransportRoute::P2pIPv4 && route != TransportRoute::PublicIPv6) ||
             !m_AutomaticRelayFallback.load(std::memory_order_acquire) || !IsEncryptionEnabled() ||
             (GetPeerCaps() & proto::kPeerCapDirectRecovery) == 0)
         {
@@ -3320,6 +3329,10 @@ namespace osmium::mobile
         }
         if (changed)
         {
+            {
+                std::lock_guard<std::mutex> lock(m_RecvCryptoMutex);
+                ResetPathQualityLocked();
+            }
             LOGI("Peer path migrated %s -> %s", oldEp.c_str(), newEp.c_str());
         }
     }
@@ -3728,7 +3741,7 @@ namespace osmium::mobile
 
     bool MobileTransport::IsLanPath() const
     {
-        return GetRoute() == static_cast<int32_t>(TransportRoute::LanIPv4);
+        return m_LanOnly || GetRoute() == static_cast<int32_t>(TransportRoute::LanIPv4);
     }
 
     int32_t MobileTransport::SetRelayPreference(bool enabled, bool automaticFallback, bool resumeDirect)
@@ -3737,7 +3750,8 @@ namespace osmium::mobile
         uint8_t sessionToken[16]{};
         {
             std::lock_guard<std::mutex> lock(m_UpgradeMutex);
-            if (enabled && IsLanPath()) return 0;
+            if (enabled && (IsLanPath() ||
+                (automaticFallback && !m_AutomaticRelayFallback.load(std::memory_order_acquire)))) return 0;
             m_RelayPreferred = enabled;
             m_AutomaticRelayRequested = enabled && automaticFallback;
             if (resumeDirect)

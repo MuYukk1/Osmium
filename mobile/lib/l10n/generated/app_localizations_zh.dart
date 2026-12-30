@@ -2421,7 +2421,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get appliesToConnectionsStartedHerePunchOnlyAndDirec =>
-      '仅作用于本机发起的连接；仅打洞/仅直连 2 秒未连上会回到自动';
+      '自动模式会根据公网线路质量选路。局域网和手动指定的线路不自动切换。';
 
   @override
   String get punchOnly => '仅打洞';
@@ -2443,7 +2443,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sessionAutomaticRelayFallbackHint =>
-      '公网直连持续不可用时自动切换中转。关闭后，建立新连接失败时仍可使用中转。';
+      '自动模式下，公网直连持续高延迟、丢包或断流时可切换中转。局域网和手动选路不受影响。';
 
   @override
   String get sessionLanDirectOnlyHint => '局域网不可用';
@@ -3357,9 +3357,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get connectingToTheCloudRelay => '正在连接云端中继';
 
   @override
-  String get connectionTimedOutBackToAutoMode => '连接超时，已回到自动模式';
-
-  @override
   String get cloudRelayConnectionFailed => '云端中继连接失败';
 
   @override
@@ -3509,11 +3506,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String relayQueue(Object position, Object total) {
     return '中继满载，排队第 $position 位，共 $total 人';
-  }
-
-  @override
-  String backToAutoMode(Object seconds) {
-    return '$seconds 秒后回到自动模式…';
   }
 
   @override

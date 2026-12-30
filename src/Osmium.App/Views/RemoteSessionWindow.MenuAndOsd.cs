@@ -572,14 +572,15 @@ public sealed partial class RemoteSessionWindow : Window
         UseRelayMenuItem.Visibility = IsLanVideo ? Visibility.Collapsed : Visibility.Visible;
         UseRelayMenuItem.IsChecked = IsUsingVideoRelay;
         UseRelayMenuItem.IsEnabled = !IsLanVideo && !_relaySwitchPending;
-        AutomaticRelayFallbackMenuItem.Visibility = !IsLanVideo && _launchArgs.CanAutomaticallyUseRelay
+        AutomaticRelayFallbackMenuItem.Visibility = !IsLanVideo && _launchArgs.CanAutomaticallyUseRelay &&
+            !_videoRoutePinned
             ? Visibility.Visible : Visibility.Collapsed;
         AutomaticRelayFallbackMenuItem.IsChecked = App.Engine.SettingsService.Settings.AutomaticRelayFallback;
     }
 
     private void AutomaticRelayFallbackMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (_isClosed || _remoteSessionEnded || IsLanVideo || !_launchArgs.CanAutomaticallyUseRelay) return;
+        if (_isClosed || _remoteSessionEnded || IsLanVideo || _videoRoutePinned || !_launchArgs.CanAutomaticallyUseRelay) return;
         App.Engine.Coordinator.SetAutomaticRelayFallback(AutomaticRelayFallbackMenuItem.IsChecked);
         UpdateRelayMenuItems();
     }
@@ -627,7 +628,7 @@ public sealed partial class RemoteSessionWindow : Window
             {
                 applied = NativeMethods.Osmium_GetTransportRoute(_launchArgs.Transport) == 4;
                 if (!applied) NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 0);
-                else if (Continuation != null) Continuation.Recovery.RelayPinned = true;
+                else PinVideoRoute(SessionRouteSelection.Relay);
             }
         }
         catch (EntryPointNotFoundException)
@@ -646,7 +647,15 @@ public sealed partial class RemoteSessionWindow : Window
         }
     }
 
-    // The choice made in the session overrides the relay-only setting and earlier automatic fallbacks.
+    private bool _videoRoutePinned;
+
+    private void PinVideoRoute(SessionRouteSelection selection)
+    {
+        _videoRoutePinned = true;
+        _launchArgs.PinVideoRoute?.Invoke(selection);
+        if (Continuation != null) Continuation.Recovery.RouteSelection = selection;
+    }
+
     private async Task LeaveVideoRelayAsync()
     {
         _relaySwitchPending = true;
@@ -656,7 +665,6 @@ public sealed partial class RemoteSessionWindow : Window
         bool switched = false;
         try
         {
-            if (Continuation != null) Continuation.Recovery.RelayPinned = false;
             _launchArgs.ArmDirectUpgrade?.Invoke();
             int route = NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 3);
             for (int attempt = 0; attempt < 80 && route == 4; ++attempt)
@@ -666,6 +674,9 @@ public sealed partial class RemoteSessionWindow : Window
                 route = NativeMethods.Osmium_GetTransportRoute(_launchArgs.Transport);
             }
             switched = route is not (0 or 4);
+            if (switched) PinVideoRoute(SessionRouteSelection.Direct);
+            else if (_videoRoutePinned || _launchArgs.RelayOnly)
+                NativeMethods.Osmium_SetTransportRelayPreference(_launchArgs.Transport, 1);
         }
         catch (EntryPointNotFoundException)
         {

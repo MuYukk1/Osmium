@@ -3569,10 +3569,6 @@ abstract class AppLocalizations {
   /// **'Connection mode'**
   String get connectionMode;
 
-  /// No description provided for @appliesToConnectionsStartedHerePunchOnlyAndDirec.
-  ///
-  /// In en, this message translates to:
-  /// **'Applies to connections started here; punch-only and direct-only fall back to auto after 2 seconds without a link'**
   String get appliesToConnectionsStartedHerePunchOnlyAndDirec;
 
   /// No description provided for @punchOnly.
@@ -3611,10 +3607,6 @@ abstract class AppLocalizations {
   /// **'Switch to relay during a session'**
   String get sessionAutomaticRelayFallback;
 
-  /// No description provided for @sessionAutomaticRelayFallbackHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Switch automatically if the internet connection remains unusable. Relay can still be used if a new connection fails.'**
   String get sessionAutomaticRelayFallbackHint;
 
   /// No description provided for @sessionLanDirectOnlyHint.
@@ -5244,12 +5236,6 @@ abstract class AppLocalizations {
   /// **'Connecting to the cloud relay'**
   String get connectingToTheCloudRelay;
 
-  /// No description provided for @connectionTimedOutBackToAutoMode.
-  ///
-  /// In en, this message translates to:
-  /// **'Connection timed out; back to auto mode'**
-  String get connectionTimedOutBackToAutoMode;
-
   /// No description provided for @cloudRelayConnectionFailed.
   ///
   /// In en, this message translates to:
@@ -5519,12 +5505,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'The relay is busy. You are #{position} in a queue of {total}.'**
   String relayQueue(Object position, Object total);
-
-  /// No description provided for @backToAutoMode.
-  ///
-  /// In en, this message translates to:
-  /// **'{seconds} s until it falls back to auto mode…'**
-  String backToAutoMode(Object seconds);
 
   /// No description provided for @connectionError.
   ///

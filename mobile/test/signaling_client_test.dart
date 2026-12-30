@@ -208,6 +208,7 @@ void main() {
       expect(data.toString(), isNot(contains(socket.registerInstance!)));
       expect(data.toString(), isNot(contains('untrusted-sensitive-text')));
       expect(h.client.registrationError, 4024);
+      expect(h.client.registrationStopped, isFalse);
       h.client.ensureAlive(forceProbe: true);
       h.client.retryNow();
       final blocked = h.check();
@@ -241,6 +242,7 @@ void main() {
     final socket = await h.open(0);
     socket.reject(4001, retryMs: 15000);
     await h.pump();
+    expect(h.client.registrationStopped, isFalse);
     final check = h.check();
     await h.pump(14999);
     expect(check.result, isFalse);
@@ -256,6 +258,7 @@ void main() {
     final socket = await h.open(0);
     socket.reject(4023);
     await h.pump();
+    expect(h.client.registrationStopped, isTrue);
     expect(check.result, isFalse);
     await h.pump(60000);
     expect(h.polls, [false]);

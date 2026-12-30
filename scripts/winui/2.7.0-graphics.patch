@@ -44,3 +44,11 @@ diff --git a/src/dxaml/xcp/components/animation/ConnectedAnimation.cpp b/src/dxa
 +    info.surfaceBrush.Reset();
      return S_OK;
  }
+diff --git a/src/dxaml/xcp/dxaml/dllsrv/winrt/Microsoft.UI.Xaml.Common.rc b/src/dxaml/xcp/dxaml/dllsrv/winrt/Microsoft.UI.Xaml.Common.rc
+--- a/src/dxaml/xcp/dxaml/dllsrv/winrt/Microsoft.UI.Xaml.Common.rc
++++ b/src/dxaml/xcp/dxaml/dllsrv/winrt/Microsoft.UI.Xaml.Common.rc
+@@ -9,2 +9,4 @@
+ #define VER_INTERNALNAME_STR    "Microsoft.UI.Xaml.dll"
++#define VER_FILEVERSION 3,3,0,0
++#define VER_FILEVERSION_STR "3.3.0.0"
+ #include <WinUIrc.ver>

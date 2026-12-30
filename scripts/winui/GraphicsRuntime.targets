@@ -19,10 +19,12 @@
             Condition="'$(_UseOsmiumWinUI)' == 'true' and '$(TargetDir)' != ''">
         <Copy SourceFiles="$(_WinUIGraphicsRoot)\Microsoft.ui.xaml.dll" DestinationFolder="$(TargetDir)" />
         <Copy SourceFiles="@(_WinUIAttribution)" DestinationFolder="$(TargetDir)licenses\WinUI" />
+        <Exec EnvironmentVariables="PSModulePath=$(SystemRoot)\System32\WindowsPowerShell\v1.0\Modules" Command="powershell.exe -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)Assert-WinUIResources.ps1&quot; -Directory &quot;$(TargetDir).&quot;" />
     </Target>
     <Target Name="PublishOsmiumWinUIRuntime" AfterTargets="Publish" DependsOnTargets="PrepareOsmiumWinUIRuntime"
             Condition="'$(_UseOsmiumWinUI)' == 'true' and '$(PublishDir)' != ''">
         <Copy SourceFiles="$(_WinUIGraphicsRoot)\Microsoft.ui.xaml.dll" DestinationFolder="$(PublishDir)" />
         <Copy SourceFiles="@(_WinUIAttribution)" DestinationFolder="$(PublishDir)licenses\WinUI" />
+        <Exec EnvironmentVariables="PSModulePath=$(SystemRoot)\System32\WindowsPowerShell\v1.0\Modules" Command="powershell.exe -NoProfile -NonInteractive -File &quot;$(MSBuildThisFileDirectory)Assert-WinUIResources.ps1&quot; -Directory &quot;$(PublishDir).&quot;" />
     </Target>
 </Project>

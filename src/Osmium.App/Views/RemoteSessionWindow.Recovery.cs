@@ -39,7 +39,8 @@ public sealed partial class RemoteSessionWindow
 
         int revision = Continuation.Recovery.Revision;
         if (_networkRevision.HasValue && _networkRevision != revision &&
-            IsUsingVideoRelay && !_relaySwitchPending && !_launchArgs.RelayOnly && !Continuation.Recovery.RelayPinned)
+            IsUsingVideoRelay && !_relaySwitchPending && !_videoRoutePinned && !_launchArgs.RelayOnly &&
+            !Continuation.Recovery.RelayPinned)
         {
             var settings = App.Engine.SettingsService.Settings;
             if (!settings.AdvancedSettingsUnlocked || settings.AdvRelayAutoUpgradeP2p)

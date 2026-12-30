@@ -1410,8 +1410,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                   subtitle: ctrl.isLanVideo
                       ? context.l10n.sessionLanDirectOnlyHint
                       : context.l10n.sessionAutomaticRelayFallbackHint,
-                  value: !ctrl.isLanVideo && ctrl.settings.automaticRelayFallback,
-                  onChanged: ctrl.isLanVideo
+                  value: !ctrl.isLanVideo && !ctrl.videoRoutePinned && ctrl.settings.automaticRelayFallback,
+                  onChanged: ctrl.isLanVideo || ctrl.videoRoutePinned
                       ? null
                       : (value) => widget.onSettingsChanged(
                             ctrl.settings.copyWith(automaticRelayFallback: value),

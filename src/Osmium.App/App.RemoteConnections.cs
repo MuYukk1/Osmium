@@ -71,6 +71,8 @@ public partial class App
             shown = true;
             int attempt = 0;
             int cooldownMs = 0;
+            bool CanLeaveOfflineWait() => !sameOwner() ||
+                (Engine.Signaling.State == SignalingConnectionState.Connected && Engine.Signaling.IsTransportRegistered);
             while (true)
             {
                 if (recovering)
@@ -78,7 +80,8 @@ public partial class App
                     recovery.Begin();
                     window.ReportConnectionStage(LocalizationService.GetString(
                         pairedLan ? "Conn_WaitForPairedLan" : "Conn_ReconnectingNetwork"), null);
-                    if (!await recovery.WaitAsync(attempt++, cooldownMs, pairedLan, token))
+                    if (!await recovery.WaitAsync(attempt++, cooldownMs, pairedLan, token,
+                            !pairedLan && continuity.Hint != null ? CanLeaveOfflineWait : null))
                     {
                         window.ShowConnectionFailure(LocalizationService.GetString("Conn_Timeout"));
                         return false;
@@ -102,7 +105,7 @@ public partial class App
                 if (token.IsCancellationRequested) return false;
                 if (window.IsClosed) return window.ReconnectAfterNetworkLoss;
                 if (!success && !window.HasAttachedSession && sink.RetryDelayMs is int delayMs &&
-                    (pairedLan || !recovery.Expired) && delayMs < 180000)
+                    delayMs < 180000)
                 {
                     recovering = true;
                     cooldownMs = delayMs;

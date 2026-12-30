@@ -1539,7 +1539,7 @@ bool Host::SetupEncoder() {
     mode = video::FitVideoMode(mode, nonzeroMinimum(config.maxWidth, 320), nonzeroMinimum(config.maxHeight, 240));
     mode = video::FitVideoMode(mode, nonzeroMinimum(profile.desiredWidth * (paired ? 2 : 1), 320),
         nonzeroMinimum(profile.desiredHeight, 240));
-    bitrate.store(ceiling);
+    const int previousLimit = bitrate.exchange(ceiling);
     updatedBitrateLimit.store(0);
     NSMutableDictionary* specification = [NSMutableDictionary dictionary];
     if (config.encoder == 1) {
@@ -1552,9 +1552,11 @@ bool Host::SetupEncoder() {
         const bool wanDirect = !relay && route != static_cast<int>(TransportRoute::LanIPv4);
         initialBitrate = wanDirect ? video::StartWanBitrateKbps(ceiling) : ceiling;
         ResetBitratePath(route, MobileTransport::NowMillis());
-    } else if (initialBitrate > ceiling) {
-        bitrateProbe.Reset(MobileTransport::NowMillis());
-        initialBitrate = ceiling;
+    } else {
+        const int next = video::UpdateBitrateLimit(initialBitrate, previousLimit, ceiling,
+            route == static_cast<int>(TransportRoute::LanIPv4));
+        if (next != initialBitrate) bitrateProbe.Reset(MobileTransport::NowMillis());
+        initialBitrate = next;
     }
     pathBitrate.store(initialBitrate);
     const bool wantHdr = !paired && profile.enableHdr != 0 && hostHdrEnabled && !hdrFallback;
@@ -1905,18 +1907,16 @@ void Host::Encode(CVPixelBufferRef image, CMTime pts) {
     lastPts = pts;
     const auto now = MobileTransport::NowMillis();
     const int limitUpdate = updatedBitrateLimit.exchange(0);
+    const int previousLimit = bitrate.load();
     if (limitUpdate > 0) bitrate.store(limitUpdate);
     const int ceiling = bitrate.load();
     bitrateProbe.CheckTimeout(now);
     const int currentBitrate = pathBitrate.load();
-    int target = currentBitrate;
-    if (target > ceiling) {
-        target = ceiling;
-        bitrateProbe.Reset(now);
-    }
+    const bool lan = route == static_cast<int>(TransportRoute::LanIPv4);
+    int target = video::UpdateBitrateLimit(currentBitrate, previousLimit, ceiling, lan);
+    if (target != currentBitrate) bitrateProbe.Reset(now);
     if (route != routeAtEncode) {
-        target = !relay && route != static_cast<int>(TransportRoute::LanIPv4)
-            ? video::StartWanBitrateKbps(ceiling) : std::min(target, ceiling);
+        target = lan ? ceiling : (relay ? std::min(target, ceiling) : video::StartWanBitrateKbps(ceiling));
         ResetBitratePath(route, now);
         forceKey.store(true);
     } else if (const auto feedbackMs = lastPeerFeedbackMs.load(); feedbackMs > lastAppliedFeedbackMs &&

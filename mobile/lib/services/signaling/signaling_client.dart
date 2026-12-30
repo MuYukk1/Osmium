@@ -286,6 +286,8 @@ class SignalingClient {
   int _rejections = 0;
   int? _registrationError;
   int? get registrationError => _registrationError;
+  bool get registrationStopped => _registrationError == OsmiumErrorCode.versionUnsupported ||
+      _registrationError == OsmiumErrorCode.invalidDeviceId;
   final _clientAge = Stopwatch()..start();
   late final reconnectWindow = ReconnectWindow(() => _clientAge.elapsedMilliseconds);
   Map<String, Object> _lastRejection = const {};
@@ -995,8 +997,7 @@ class SignalingClient {
     final error = code != null && code > 0 && code < 10000 ? code : -1;
     _registrationError = error;
     _rejections++;
-    final terminal = error == OsmiumErrorCode.versionUnsupported ||
-        error == OsmiumErrorCode.invalidDeviceId;
+    final terminal = registrationStopped;
     var retryMs = min(30000, 2000 << min(_rejections - 1, 4));
     if (error == OsmiumErrorCode.rateLimited) retryMs = max(retryMs, 10000);
     if (error == OsmiumErrorCode.forbidden) retryMs = max(retryMs, 30000);

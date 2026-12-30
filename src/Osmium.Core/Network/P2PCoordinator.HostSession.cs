@@ -1058,7 +1058,6 @@ public sealed partial class P2PCoordinator : IDisposable
                     int hostAuthTimeoutMs = transportRoute switch
                     {
                         4 => 12000,
-                        3 when bridge.MainlandP2p && hostRelayAllowed => 1300,
                         _ => RelayReady() ? 2500 : 5500
                     };
                     lifetime.ThrowIfCancellationRequested();
@@ -1281,7 +1280,7 @@ public sealed partial class P2PCoordinator : IDisposable
                     lifetime.ThrowIfCancellationRequested();
                 }
 
-                if (transportRoute is 2 or 3 && !relayOnly && hostMode != RemoteConnectionMode.DirectOnly)
+                if (transportRoute is 2 or 3 && !relayOnly && hostMode == RemoteConnectionMode.Auto)
                 {
                     ConfigureDirectStandby(transport);
                 }

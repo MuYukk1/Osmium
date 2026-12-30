@@ -110,6 +110,46 @@ namespace osmium::video
         return std::clamp(initialMs / 4, 1, 4);
     }
 
+    class LanDesktopRefresh
+    {
+    public:
+        struct Decision
+        {
+            bool encode = false;
+            bool keyFrame = false;
+        };
+
+        Decision Observe(uint64_t now, bool updated, uint64_t input, uint64_t lastKeyFrame)
+        {
+            if (updated)
+            {
+                const bool interacting = input && now >= input && now - input <= 300;
+                if (!interacting || now < lastUpdateMs || now - lastUpdateMs > 250) updates = 0;
+                if (interacting && updates < 3) ++updates;
+                lastUpdateMs = now;
+                nextRefreshMs = now + 20;
+                return {};
+            }
+            if (updates < 2 || now < nextRefreshMs) return {};
+            const auto age = now - lastUpdateMs;
+            if (age >= 160)
+            {
+                const bool refresh = updates >= 3 && age < 500 &&
+                    (!lastKeyFrame || (now >= lastKeyFrame && now - lastKeyFrame >= 2000));
+                updates = 0;
+                return {refresh, refresh};
+            }
+            if (age > 70) return {};
+            nextRefreshMs = now + 20;
+            return {true, false};
+        }
+
+    private:
+        uint64_t lastUpdateMs = 0;
+        uint64_t nextRefreshMs = 0;
+        unsigned updates = 0;
+    };
+
     struct StageTiming
     {
         std::uint64_t sumUs = 0;

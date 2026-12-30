@@ -214,7 +214,7 @@
   <data name="Session_WeakNetworkNotice" xml:space="preserve"><value>网络连接质量不佳，音视频可能卡顿，操作可能延迟</value></data>
   <data name="Session_BandwidthDropNotice" xml:space="preserve"><value>带宽可能不足，画面已丢帧。&#xA;建议在“控制中心 - 画质”中调低视频码率。</value></data>
   <data name="Session_AutomaticRelayFallback" xml:space="preserve"><value>会话中自动切换中转</value></data>
-  <data name="Session_AutomaticRelayFallbackDesc" xml:space="preserve"><value>公网直连持续不可用时自动切换中转。关闭后，初次连接失败时仍可使用中转。</value></data>
+  <data name="Session_AutomaticRelayFallbackDesc" xml:space="preserve"><value>自动模式下，公网直连持续高延迟、丢包或断流时可切换中转。局域网和手动选路不受影响。</value></data>
   <data name="Session_UseRelay" xml:space="preserve"><value>使用中转</value></data>
   <data name="Session_RelaySwitching" xml:space="preserve"><value>正在连接中转</value></data>
   <data name="Session_RelaySwitched" xml:space="preserve"><value>已使用中转</value></data>
@@ -265,7 +265,7 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>留空使用官方服务器，填写后立即生效</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>仅使用云端中继</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>连接方式</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>本机主动远控其他设备时的连线策略；仅打洞或仅直连35秒未连上会回到自动。</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>自动模式会根据公网线路质量选路。局域网和手动指定的线路不自动切换。</value></data>
   <data name="Set_ConnModeAuto" xml:space="preserve"><value>自动</value></data>
   <data name="Set_ConnModePunch" xml:space="preserve"><value>仅打洞</value></data>
   <data name="Set_ConnModeDirect" xml:space="preserve"><value>仅直连</value></data>
@@ -994,7 +994,6 @@
   <data name="Acc_RegistrationDisabled" xml:space="preserve"><value>此服务器暂未开放注册。</value></data>
   <data name="Conn_RelayFailed" xml:space="preserve"><value>云端中继连接失败</value></data>
   <data name="Conn_SwitchingRelay" xml:space="preserve"><value>直连通道不可达，正在自动切换云端中继...</value></data>
-  <data name="Conn_ModeAutoFallback" xml:space="preserve"><value>当前连接方式35秒内未能连上，已回到自动模式...</value></data>
   <data name="Conn_DirectOnlyNoRelay" xml:space="preserve"><value>当前连接方式下没有可用的直连通道...</value></data>
   <data name="Conn_DirectOnlyFailed" xml:space="preserve"><value>无法建立直连，且当前连接方式不允许回退云端中继</value></data>
   <data name="Conn_PunchOnlyFailed" xml:space="preserve"><value>无法建立点对点打洞连接，且当前连接方式不允许回退云端中继</value></data>

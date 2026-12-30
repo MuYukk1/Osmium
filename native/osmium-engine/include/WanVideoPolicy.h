@@ -23,7 +23,6 @@ namespace osmium::video
     inline constexpr int kWanHighFpsProbeCeiling = kWanVideoProfiles[kWanFullProfile - 1].maxBitrateKbps * 5 / 4 + 1;
     inline constexpr int kWanMinBitrateKbps = 500;
     inline constexpr int kRelayRecoveryCeilingKbps = 8000;
-    inline constexpr int kLanRecoveryCeilingKbps = 16000;
 
     constexpr int DecreaseWanBitrateKbps(int bitrateKbps, int percent)
     {
@@ -35,9 +34,10 @@ namespace osmium::video
         return (std::min)(ceilingKbps, std::clamp(ceilingKbps / 4, 1500, 4500));
     }
 
-    constexpr int StartLanBitrateKbps(int ceilingKbps)
+    constexpr int UpdateBitrateLimit(int current, int oldLimit, int newLimit, bool uncongestedLan)
     {
-        return (std::min)(ceilingKbps, std::clamp(ceilingKbps / 4, 3000, 8000));
+        if (uncongestedLan && current == oldLimit) return newLimit;
+        return (std::min)(current, newLimit);
     }
 
     enum class BitrateProbePath { Wan, Lan, Relay };
@@ -123,10 +123,11 @@ namespace osmium::video
                     BitrateProbePath path = BitrateProbePath::Wan, bool highFps = false)
         {
             const bool relay = path == BitrateProbePath::Relay;
+            const bool lan = path == BitrateProbePath::Lan;
             if (pressured || lossPermille >= 20) return Interrupt(now, current);
             if (!rttMs) return current;
             CheckTimeout(now);
-            if (lastFeedbackMs && now - lastFeedbackMs > FeedbackTimeout()) {
+            if (lastFeedbackMs && now - lastFeedbackMs > (lan ? 2500ULL : FeedbackTimeout())) {
                 cleanSinceMs = 0;
                 cleanSamples = 0;
             }
@@ -135,7 +136,7 @@ namespace osmium::video
             const bool lightVideo = path == BitrateProbePath::Wan && highFps && !hasEnoughTraffic &&
                 offeredVideoKbps > 0 && lossPermille == 0 && failures == 0 && now >= cautiousUntilMs &&
                 current < kWanHighFpsProbeCeiling;
-            if (!hasEnoughTraffic && previousKbps && !lightVideo) FinishUnverifiedProbe(now);
+            if (!lan && !hasEnoughTraffic && previousKbps && !lightVideo) FinishUnverifiedProbe(now);
             if (relay) {
                 const uint32_t previousRttMs = lastRelayRttMs;
                 lastRelayRttMs = rttMs;
@@ -151,7 +152,8 @@ namespace osmium::video
                 olderRelayRttMs = previousRttMs;
             }
             if ((!relay || olderRelayRttMs) && (!bestRttMs || rttMs < bestRttMs)) bestRttMs = rttMs;
-            const bool risingDelay = bestRttMs && rttMs > bestRttMs + (std::max)(relay ? 35U : 25U, bestRttMs / 3);
+            const auto delayMargin = lan ? 50U : (relay ? 35U : 25U);
+            const bool risingDelay = bestRttMs && rttMs > bestRttMs + (std::max)(delayMargin, bestRttMs / 3);
             const bool probeDelay = previousKbps && rttMs > probeRttMs + (std::max)(20U, probeRttMs / 4);
             if (risingDelay || probeDelay || lossPermille > 6) {
                 cleanSinceMs = 0;
@@ -171,7 +173,7 @@ namespace osmium::video
             }
             const bool gentleProbe = lightVideo && now - cleanSinceMs >= 1500 && now - lastChangeMs >= 900;
             const int lowTrafficCeiling = relay ? kRelayRecoveryCeilingKbps :
-                (path == BitrateProbePath::Lan ? kLanRecoveryCeilingKbps : (gentleProbe ? kWanHighFpsProbeCeiling : 0));
+                (lan ? ceiling : (gentleProbe ? kWanHighFpsProbeCeiling : 0));
             const int recoveryCeiling = (std::min)(ceiling, lowTrafficCeiling);
             if (applied != current || (!hasEnoughTraffic && current > recoveryCeiling)) {
                 cleanSamples = 0;
@@ -193,13 +195,14 @@ namespace osmium::video
             const int relayStartTarget = (std::min)(recoveryCeiling, std::clamp(ceiling / 2, 2500, 5000));
             const bool fastRelayStart = relay && current < relayStartTarget && retryAtMs == 0;
             if (recovering) ceiling = (std::min)(ceiling, recoveryCeiling);
-            if (!hasEnoughTraffic && (!recovering || offeredVideoKbps == 0)) return current;
+            if (!lan && !hasEnoughTraffic && (!recovering || offeredVideoKbps == 0)) return current;
             if (current >= ceiling || now < retryAtMs || cleanSamples < 2 ||
                 now - cleanSinceMs < (fastRelayStart ? 200U : 250U) ||
                 (!fastRelayStart && now - lastChangeMs < settleMs)) return current;
 
             const bool rapid = !gentleProbe && !cautious && failures == 0 && (!retryAtMs || now - cleanSinceMs >= 1400);
-            const int step = sustainedRelay ? std::clamp(current / (disruptiveEncoder ? 6 : 14), 400, 1200) :
+            const int step = lan && rapid ? (std::max)(current, 4000) :
+                             sustainedRelay ? std::clamp(current / (disruptiveEncoder ? 6 : 14), 400, 1200) :
                              rapid ? std::clamp(current * 65 / 100,
                                                recovering ? 1200 : 500, recovering ? 3500 : 12000)
                                    : std::clamp(current / (disruptiveEncoder ? 4 : 5),

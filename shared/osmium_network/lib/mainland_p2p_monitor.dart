@@ -39,6 +39,12 @@ class MainlandP2pMonitor {
   final void Function(Pointer<Void>, int) configure;
   final int Function(Pointer<Void>) _failure;
 
+  P2pFailure? failure(Pointer<Void>? transport) {
+    if (transport == null || transport == nullptr) return null;
+    final code = _failure(transport);
+    return code > 0 && code <= P2pFailure.values.length ? P2pFailure.values[code - 1] : null;
+  }
+
   Timer watch(
     Pointer<Void> transport, {
     required bool Function() active,
@@ -49,8 +55,7 @@ class MainlandP2pMonitor {
     var pending = false;
     P2pFailure? currentFailure() {
       if (!active()) return null;
-      final code = _failure(transport);
-      return code > 0 && code <= P2pFailure.values.length ? P2pFailure.values[code - 1] : null;
+      return failure(transport);
     }
 
     return Timer.periodic(const Duration(milliseconds: 100), (timer) {
@@ -62,7 +67,7 @@ class MainlandP2pMonitor {
       }
       if (clock.elapsedMilliseconds < retryAt) return;
       pending = true;
-      bool stillNeeded() => timer.isActive && currentFailure() != null;
+      bool stillNeeded() => timer.isActive && currentFailure() == reason;
       unawaited(
         recover(reason, stillNeeded).whenComplete(() {
           pending = false;

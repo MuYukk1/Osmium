@@ -142,7 +142,7 @@ public sealed partial class RemoteSessionWindow
         string status = visible
             ? _connectionStageLabel + "\n" + LocalizationService.Format("Conn_StageCountdownFmt", (remaining + 999) / 1000)
             : _connectionStageLabel;
-        bool recovering = Continuation?.Recovery.Active == true;
+        bool recovering = !_connectionFailed && Continuation?.Recovery.Active == true;
         if (recovering)
             status += "\n" + LocalizationService.Format("Conn_RecoveryElapsed", Continuation!.Recovery.ElapsedSeconds);
         if (text.Text != status) text.Text = status;
