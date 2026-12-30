@@ -37,7 +37,6 @@ public partial class App : Application
 
     public static bool RestartRequested => Volatile.Read(ref _restartRequested) != 0;
     public static bool IsPendingLanguageRestart => Volatile.Read(ref _pendingLanguageRestart) != 0;
-    internal static bool HandingOffToLightweightTray { get; set; }
 
     private static int _restartRequested;
     private static int _restartProcessLaunched;
@@ -189,7 +188,7 @@ public partial class App : Application
             LaunchStartupUpdate(offer);
             return;
         }
-        Helpers.StartupHelper.SyncExecutablePathIfEnabled(Engine.SettingsService.Settings.LightweightBackgroundMode);
+        Helpers.StartupHelper.SyncExecutablePathIfEnabled();
         var window = new MainWindow();
         MainWindowInstance = window;
         InitializeMessageCenter(window);

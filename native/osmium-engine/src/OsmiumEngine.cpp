@@ -7514,14 +7514,14 @@ namespace
             peakQueueMs = std::max(peakQueueMs, queueSpanMs);
             const bool severeBacklog =
                 !gateWaiting &&
-                ((queueSpanMs >= 150ULL && queuedAfterPop >= 6) ||
+                ((queueSpanMs >= 250ULL && queuedAfterPop >= 12) ||
                     queuedAfterPop >= (osmium::kVideoMaxQueuedFrames * 3) / 4);
 
 
             if (!severeBacklog) backlogSinceMs = 0;
             else if (backlogSinceMs == 0) backlogSinceMs = nowMs;
             const uint64_t backlogCooldownMs = std::max<uint64_t>(1500ULL, rttMs * 4ULL);
-            if (severeBacklog && (nowMs - backlogSinceMs) >= 250ULL &&
+            if (severeBacklog && (nowMs - backlogSinceMs) >= 400ULL &&
                 (lastBacklogIdrMs == 0 || (nowMs - lastBacklogIdrMs) >= backlogCooldownMs))
             {
                 lastBacklogIdrMs = nowMs;

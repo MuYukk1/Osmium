@@ -814,13 +814,7 @@ public sealed class OsmiumSettings : IJsonOnDeserializing
     {
         get;
         set;
-    } = false;
-
-    public bool LightweightBackgroundMode
-    {
-        get;
-        set;
-    } = false;
+    } = true;
 
     public bool VirtualLanP2pOnly
     {

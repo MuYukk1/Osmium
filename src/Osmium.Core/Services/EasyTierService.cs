@@ -87,7 +87,6 @@ public sealed class EasyTierService : IDisposable
     private IReadOnlyList<VirtualLanPeerInfo> _peers = [];
     private CancellationTokenSource? _pollCts;
     private Task? _pollTask;
-    private bool _detachedForHandoff;
     private bool _disposed;
 
     public event Action<VirtualLanSnapshot>? StateChanged;
@@ -1077,32 +1076,10 @@ public sealed class EasyTierService : IDisposable
         catch { }
     }
 
-    // Call before handing off UI process to --tray-host (or vice versa) so an active
-    // EasyTier room and active_room_session.json survive uninterrupted for the new owner.
-    public void DetachForHandoff()
-    {
-        StopPollingLoop();
-        lock (_gate)
-        {
-            _detachedForHandoff = true;
-            _stopEventName = string.Empty;
-            _ownedProcess?.Dispose();
-            _ownedProcess = null;
-        }
-    }
-
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        bool detached;
-        lock (_gate) detached = _detachedForHandoff;
-        if (detached)
-        {
-            StopPollingLoop();
-            _opLock.Dispose();
-            return;
-        }
         try
         {
             StopInternalAsync().GetAwaiter().GetResult();

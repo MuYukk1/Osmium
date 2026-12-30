@@ -610,6 +610,7 @@
                                 <ToggleMenuFlyoutItem x:Name="UseRelayMenuItem" Click="UseRelayMenuItem_Click" />
                                 <ToggleMenuFlyoutItem x:Name="AutomaticRelayFallbackMenuItem"
                                                       Click="AutomaticRelayFallbackMenuItem_Click" />
+                                <MenuFlyoutSubItem x:Name="MenuSubNetworkAdapter" />
                                 <ToggleMenuFlyoutItem x:Name="OsdToggleMenuItem"
                                                       KeyboardAcceleratorTextOverride="Ctrl+Alt+Shift+O"
                                                       Click="OsdToggleMenuItem_Click" />

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="./assets/osmium_logo.svg" alt="OsmiumX Logo" width="120" />
   <h1><a href="https://github.com/MuYukk1/OsmiumX">OsmiumX</a></h1>
-  <p><b>Unofficial enhanced fork of <a href="https://github.com/OsmiumRemote/Osmium">Osmium</a> with adaptive P2P/MTU streaming, built-in EasyTier virtual LAN, and lightweight tray standby</b></p>
+  <p><b>Unofficial enhanced fork of <a href="https://github.com/OsmiumRemote/Osmium">Osmium</a> with adaptive P2P/MTU streaming, built-in EasyTier virtual LAN, and in-session NIC switching</b></p>
 </div>
 
 <p align="center">
@@ -24,7 +24,7 @@
 
 ### 1. Adaptive Transport & Streaming Stability (Zero-Config Auto)
 - **PLPMTUD Auto-MTU Probing & Blackhole Self-Healing**: Automatically discovers true path MTU (for PPPoE, VPN, tunnel, and constrained ISP links) with FEC-safe zero-frame blackhole recovery.
-- **RTT Candidate Racing & NIC Routing Policy**: Supports `Auto / PreferSelected / OnlySelected` network adapter routing in Settings and races direct candidates for lowest latency.
+- **RTT Candidate Racing & NIC Routing Policy**: Supports `Auto / PreferSelected / OnlySelected` network adapter routing both in Settings and live inside the remote session bar (**More → Switch Network Adapter**), racing direct candidates for lowest latency.
 - **Virtual LAN Transport Decoupling**: Accurately detects `OsmiumLAN`, external EasyTier (`et_*` / `IF_TYPE_PROP_VIRTUAL`), Tailscale, ZeroTier, and WireGuard adapters — enabling account-free LAN pairing while applying WAN-safe pacing, FEC, and bitrate control (`P2pIPv4`) instead of physical-LAN bursts.
 - **Congestion-Bounded Pacer & Encoder Circuit Breaker**: Adds send-pressure overrun detection, non-runtime encoder reopen throttling, cross-process crash guard, and client catch-up frame skipping.
 - **Sparse Per-Device Profile Overrides**: Remembers per-host resolution/FPS/bitrate overrides while inheriting unmodified defaults from global settings.
@@ -34,8 +34,8 @@
 - **Built-In EasyTier P2P Mesh Room**: Share a single room code for LAN game sessions and account-free low-latency remote control, with zero background processes when idle.
 - **User-Controlled Nodes & Latency Probe**: Toggle between P2P-only hole punching and relay fallback, configure custom public or self-hosted bootstrap nodes (no hardcoded dead public servers), and probe node reachability/RTT while letting EasyTier's built-in `latency_first` select the best route automatically.
 
-### 3. Lightweight Headless Standby & UI Responsiveness
-- **Lightweight Headless Tray Mode (`--tray-host`)**: Releases the WinUI 3 UI process (~150–250 MB RAM, 0% GPU) when closed to tray while keeping remote hosting and active virtual LAN rooms alive.
+### 3. UI Responsiveness & Everyday Tray Experience
+- **Default Close-to-Tray (Upstream Single-Process WinUI Trimming)**: Closing the main window hides to tray by default, leveraging upstream's patched WinUI 2.7 and hidden-window Composition release (0% GPU) while keeping instant window restore, live control during active host sessions, and full approval dialogs.
 - **Non-Blocking Async Settings Page**: Moves display, GPU, driver, DriverStore, service, and NIC enumeration off the UI thread with per-tab lazy loading.
 
 ---

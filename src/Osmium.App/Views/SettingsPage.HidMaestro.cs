@@ -9,7 +9,6 @@ public sealed partial class SettingsPage
 {
     private bool? _hidMaestroInstalled;
     private bool _updatingHidMaestro;
-    private int _hidMaestroRefreshVersion;
 
     private static bool CanManageInputDrivers => !InputDriverSetup.IsBusy &&
         !App.Engine.Coordinator.IsHostSettingsLocked && !App.Engine.Coordinator.IsHostStreaming;
@@ -17,13 +16,14 @@ public sealed partial class SettingsPage
     private void RefreshInputDriverSettings()
     {
         RefreshHidMaestroSetting(forceRescan: true);
-        RefreshHostDriverRowStatus();
+        RefreshHostDriverRowStatus(force: true);
     }
 
     private void ApplyHidMaestroUi()
     {
         if (HostHidMaestroSwitch == null) return;
         var settings = App.Engine.SettingsService.Settings;
+        bool known = _hidMaestroInstalled.HasValue;
         bool installed = _hidMaestroInstalled ?? false;
         bool enabled = settings.HostAllowHidMaestro && installed;
         HostHidMaestroSwitch.IsEnabled = CanManageInputDrivers && (enabled ||
@@ -33,30 +33,32 @@ public sealed partial class SettingsPage
         _updatingHidMaestro = true;
         try { HostHidMaestroSwitch.IsOn = enabled; }
         finally { _updatingHidMaestro = false; }
-        RowHostHidMaestro.Description = LocalizationService.GetString(
-            !HidMaestroInput.IsSupported ? "Host_HidMaestroPlatform" :
-            !installed ? "Host_HidMaestroMissing" :
-            !HidMaestroInput.CanRun ? "Host_HidMaestroAdmin" : "Host_HidMaestroDesc");
+        RowHostHidMaestro.Description = !HidMaestroInput.IsSupported
+            ? LocalizationService.GetString("Host_HidMaestroPlatform")
+            : !known
+                ? string.Empty
+                : LocalizationService.GetString(
+                    !installed ? "Host_HidMaestroMissing" :
+                    !HidMaestroInput.CanRun ? "Host_HidMaestroAdmin" : "Host_HidMaestroDesc");
     }
 
     private void RefreshHidMaestroSetting(bool forceRescan = false)
     {
         if (HostHidMaestroSwitch == null) return;
         ApplyHidMaestroUi();
-        if (_hidMaestroInstalled.HasValue && !forceRescan) return;
-
-        int version = Interlocked.Increment(ref _hidMaestroRefreshVersion);
-        _ = Task.Run(HidMaestroInput.HasMatchingDrivers).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            bool installed = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
+        _hidMaestroProbe.Request(forceRescan,
+            () =>
             {
-                if (!IsLoaded || version != _hidMaestroRefreshVersion) return;
-                _hidMaestroInstalled = installed;
-                ApplyHidMaestroUi();
-            });
-        });
+                bool installed = HidMaestroInput.HasMatchingDrivers();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded) return;
+                    _hidMaestroInstalled = installed;
+                    ApplyHidMaestroUi();
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshHidMaestroSetting(forceRescan: true)));
     }
 
     private async void HostHidMaestroSwitch_Toggled(object sender, RoutedEventArgs e)

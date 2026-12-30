@@ -160,15 +160,16 @@ public sealed partial class SettingsPage : Page
     }
 
     private IReadOnlyList<(string Id, string Label)> _cachedNetworkAdapters = [];
-    private int _networkAdapterRefreshVersion;
-    private int _systemServiceRefreshVersion;
-    private int _driverStatusRefreshVersion;
-    private bool _hostSystemServiceReady;
-    private bool _hostUsbDriverReady;
-    private bool _hostVddReady;
-    private bool _hostVddInstalled;
+    private bool _networkAdaptersLoaded;
+    private bool? _hostSystemServiceReady;
+    private bool? _hostUsbDriverReady;
+    private bool? _hostVddReady;
+    private bool? _hostVddInstalled;
+    private bool _systemServiceOpBusy;
+    private bool _vddOpBusy;
+    private bool _wolOpBusy;
 
-    private static IReadOnlyList<(string Id, string Label)> CollectActiveNetworkAdapters()
+    private static bool TryCollectActiveNetworkAdapters(out IReadOnlyList<(string Id, string Label)> adapters)
     {
         var result = new List<(string Id, string Label)>();
         try
@@ -198,77 +199,70 @@ public sealed partial class SettingsPage : Page
                 if (string.IsNullOrEmpty(ipv4)) continue;
                 result.Add((nic.Id, $"{nic.Name} ({ipv4})"));
             }
+            adapters = result;
+            return true;
         }
         catch
         {
+            adapters = [];
+            return false;
         }
-
-        return result;
     }
 
-    private void RefreshNetworkAdaptersAsync()
+    private void RefreshNetworkAdaptersAsync(bool force = false)
     {
-        int version = Interlocked.Increment(ref _networkAdapterRefreshVersion);
-        _ = Task.Run(CollectActiveNetworkAdapters).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            var adapters = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
+        _networkAdaptersProbe.Request(force,
+            () =>
             {
-                if (!IsLoaded || version != _networkAdapterRefreshVersion) return;
-                _cachedNetworkAdapters = adapters;
-                bool prev = _loading;
-                _loading = true;
-                try
+                if (!TryCollectActiveNetworkAdapters(out var adapters)) return false;
+                var captured = adapters;
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
-                }
-                finally
-                {
-                    _loading = prev;
-                }
-            });
-        });
+                    if (!IsLoaded) return;
+                    _cachedNetworkAdapters = captured;
+                    _networkAdaptersLoaded = true;
+                    bool prev = _loading;
+                    _loading = true;
+                    try
+                    {
+                        PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
+                    }
+                    finally
+                    {
+                        _loading = prev;
+                    }
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshNetworkAdaptersAsync(force: true)));
     }
 
     private void PopulateNetworkAdapterCombo(string currentAdapterId)
     {
-        PreferredNetworkAdapterCombo.Items.Clear();
-        var noneItem = new ComboBoxItem
+        var desired = new List<(string Content, object Tag)>
         {
-            Content = LocalizationService.GetString("Set_PreferredAdapterNone"),
-            Tag = string.Empty
+            (LocalizationService.GetString("Set_PreferredAdapterNone"), string.Empty)
         };
-        PreferredNetworkAdapterCombo.Items.Add(noneItem);
-        ComboBoxItem selected = noneItem;
+        int selectedIndex = 0;
 
         foreach (var (id, label) in _cachedNetworkAdapters)
         {
-            var item = new ComboBoxItem
-            {
-                Content = label,
-                Tag = id
-            };
-            PreferredNetworkAdapterCombo.Items.Add(item);
+            desired.Add((label, id));
             if (!string.IsNullOrWhiteSpace(currentAdapterId) &&
                 string.Equals(id, currentAdapterId, StringComparison.OrdinalIgnoreCase))
             {
-                selected = item;
+                selectedIndex = desired.Count - 1;
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(currentAdapterId) && ReferenceEquals(selected, noneItem))
+        if (!string.IsNullOrWhiteSpace(currentAdapterId) && selectedIndex == 0 && _networkAdaptersLoaded)
         {
-            var offlineItem = new ComboBoxItem
-            {
-                Content = $"{currentAdapterId} ({LocalizationService.GetString("Set_PreferredAdapterOffline")})",
-                Tag = currentAdapterId
-            };
-            PreferredNetworkAdapterCombo.Items.Add(offlineItem);
-            selected = offlineItem;
+            desired.Add(($"{currentAdapterId} ({LocalizationService.GetString("Set_PreferredAdapterOffline")})", currentAdapterId));
+            selectedIndex = desired.Count - 1;
         }
 
-        PreferredNetworkAdapterCombo.SelectedItem = selected;
+        SyncComboItems(PreferredNetworkAdapterCombo, desired, selectedIndex, () =>
+            PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId));
     }
 
     private void NetworkAdapterPolicyCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -283,7 +277,7 @@ public sealed partial class SettingsPage : Page
                 ? Visibility.Visible : Visibility.Collapsed;
             if (s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto)
             {
-                RefreshNetworkAdaptersAsync();
+                RefreshNetworkAdaptersAsync(force: true);
             }
             App.Engine.SettingsService.SaveSettings();
             App.Engine.ApplyNetworkPreferences();
@@ -757,17 +751,7 @@ public sealed partial class SettingsPage : Page
         s.KeepAwake = KeepAwakeSwitch.IsOn;
         bool trayChanged = s.CloseToTray != CloseToTraySwitch.IsOn ||
                            s.HideToTrayOnMinimize != HideToTrayOnMinimizeSwitch.IsOn;
-        bool lightweightChanged = s.LightweightBackgroundMode != LightweightBackgroundSwitch.IsOn;
         s.CloseToTray = CloseToTraySwitch.IsOn;
-        s.LightweightBackgroundMode = LightweightBackgroundSwitch.IsOn;
-        if (s.LightweightBackgroundMode && !s.CloseToTray)
-        {
-            s.CloseToTray = true;
-            _loading = true;
-            CloseToTraySwitch.IsOn = true;
-            _loading = false;
-            trayChanged = true;
-        }
         s.HideToTrayOnMinimize = HideToTrayOnMinimizeSwitch.IsOn;
         s.ShowLaunchAnimation = ShowLaunchAnimationSwitch.IsOn;
         s.ConfirmRemoteWindowClose = ConfirmRemoteWindowCloseSwitch.IsOn;
@@ -780,10 +764,6 @@ public sealed partial class SettingsPage : Page
         }
 
         App.Engine.SettingsService.SaveSettings();
-        if (lightweightChanged)
-        {
-            StartupHelper.SyncExecutablePathIfEnabled(s.LightweightBackgroundMode);
-        }
         if (trayChanged)
         {
             App.MainWindowInstance?.SyncTrayIconVisibility();
@@ -803,7 +783,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_loading) return;
         bool desired = LaunchOnStartupSwitch.IsOn;
-        if (!StartupHelper.SetAutoStartEnabled(desired, App.Engine.SettingsService.Settings.LightweightBackgroundMode))
+        if (!StartupHelper.SetAutoStartEnabled(desired))
         {
             bool prev = _loading;
             _loading = true;
@@ -1019,41 +999,46 @@ public sealed partial class SettingsPage : Page
     private void ApplyHostSystemServiceRowUi()
     {
         if (RowHostSystemService == null) return;
-        bool ready = _hostSystemServiceReady;
-        RowHostSystemService.Description = ready
-            ? LocalizationService.GetString("Host_SystemServiceReady")
-            : LocalizationService.GetString("Host_SystemServiceMissing");
+        bool known = _hostSystemServiceReady.HasValue;
+        bool ready = _hostSystemServiceReady ?? false;
+        RowHostSystemService.Description = !known
+            ? string.Empty
+            : ready
+                ? LocalizationService.GetString("Host_SystemServiceReady")
+                : LocalizationService.GetString("Host_SystemServiceMissing");
         InstallSystemServiceBtn.Content = ready
             ? LocalizationService.GetString("Host_SystemServiceReinstallBtn")
             : LocalizationService.GetString("Host_SystemServiceInstallBtn");
         UninstallSystemServiceBtn.Content = LocalizationService.GetString("Host_SystemServiceUninstallBtn");
-        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked || _systemServiceOpBusy;
         InstallSystemServiceBtn.IsEnabled = !locked;
         UninstallSystemServiceBtn.IsEnabled = ready && !locked;
     }
 
-    private void RefreshHostSystemServiceRowStatus()
+    private void RefreshHostSystemServiceRowStatus(bool force = false)
     {
         if (RowHostSystemService == null) return;
         ApplyHostSystemServiceRowUi();
-        int version = Interlocked.Increment(ref _systemServiceRefreshVersion);
-        _ = Task.Run(SystemServiceHelper.IsServiceReady).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            bool ready = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
+        _systemServiceProbe.Request(force,
+            () =>
             {
-                if (!IsLoaded || version != _systemServiceRefreshVersion) return;
-                _hostSystemServiceReady = ready;
-                ApplyHostSystemServiceRowUi();
-            });
-        });
+                bool ready = Osmium.Core.Interop.NativeMethods.Osmium_IsSystemServiceRunning() != 0;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded) return;
+                    _hostSystemServiceReady = ready;
+                    ApplyHostSystemServiceRowUi();
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshHostSystemServiceRowStatus(force: true)));
     }
 
     private async Task ExecuteHostSystemServiceOpAsync(bool install)
     {
-        InstallSystemServiceBtn.IsEnabled = false;
-        UninstallSystemServiceBtn.IsEnabled = false;
+        if (_systemServiceOpBusy) return;
+        _systemServiceOpBusy = true;
+        ApplyHostSystemServiceRowUi();
         try
         {
             if (install)
@@ -1063,19 +1048,21 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            RefreshHostSystemServiceRowStatus();
+            _systemServiceOpBusy = false;
+            ApplyHostSystemServiceRowUi();
+            RefreshHostSystemServiceRowStatus(force: true);
         }
     }
 
     private async void InstallSystemServiceBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+        if (_systemServiceOpBusy || App.Engine.Coordinator.IsHostSettingsLocked) return;
         await ExecuteHostSystemServiceOpAsync(install: true);
     }
 
     private async void UninstallSystemServiceBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+        if (_systemServiceOpBusy || App.Engine.Coordinator.IsHostSettingsLocked) return;
         if (XamlRoot != null)
         {
             var dlg = new ContentDialog
@@ -1088,7 +1075,8 @@ public sealed partial class SettingsPage : Page
                 CloseButtonText = LocalizationService.GetString("Dialog_Cancel"),
                 DefaultButton = ContentDialogButton.Close
             };
-            if (await dlg.ShowAsync() != ContentDialogResult.Primary || App.Engine.Coordinator.IsHostSettingsLocked)
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary ||
+                _systemServiceOpBusy || App.Engine.Coordinator.IsHostSettingsLocked)
             {
                 return;
             }
@@ -1100,10 +1088,13 @@ public sealed partial class SettingsPage : Page
     private void ApplyHostDriverRowUi()
     {
         if (RowHostDrivers == null || RowHostVddDriver == null) return;
-        bool ready = _hostUsbDriverReady;
-        RowHostDrivers.Description = ready
-            ? LocalizationService.GetString("Host_DriversReady")
-            : LocalizationService.GetString("Host_DriversMissing");
+        bool usbKnown = _hostUsbDriverReady.HasValue;
+        bool ready = _hostUsbDriverReady ?? false;
+        RowHostDrivers.Description = !usbKnown
+            ? string.Empty
+            : ready
+                ? LocalizationService.GetString("Host_DriversReady")
+                : LocalizationService.GetString("Host_DriversMissing");
         InstallDriversBtn.Content = ready
             ? LocalizationService.GetString("Host_DriversReinstallBtn")
             : LocalizationService.GetString("Host_DriversInstallBtn");
@@ -1112,56 +1103,79 @@ public sealed partial class SettingsPage : Page
         InstallDriversBtn.IsEnabled = CanManageInputDrivers;
         UninstallDriversBtn.IsEnabled = ready && CanManageInputDrivers;
 
-        bool vddReady = _hostVddReady;
-        bool vddInstalled = _hostVddInstalled;
+        bool vddKnown = _hostVddReady.HasValue;
+        bool vddReady = _hostVddReady ?? false;
+        bool vddInstalled = _hostVddInstalled ?? false;
         bool supportsVdd = WindowsCompatibility.SupportsVirtualDisplay;
         HostVddDriverDivider.Visibility = RowHostVddDriver.Visibility =
             supportsVdd || vddInstalled ? Visibility.Visible : Visibility.Collapsed;
-        RowHostVddDriver.Description = vddReady
-            ? LocalizationService.GetString("Host_VddDriverReady")
-            : LocalizationService.GetString("Host_VddDriverMissing");
+        RowHostVddDriver.Description = !vddKnown
+            ? string.Empty
+            : vddReady
+                ? LocalizationService.GetString("Host_VddDriverReady")
+                : LocalizationService.GetString("Host_VddDriverMissing");
         InstallVddDriverBtn.Content = vddReady
             ? LocalizationService.GetString("Host_DriversReinstallBtn")
             : LocalizationService.GetString("Host_DriversInstallBtn");
         UninstallVddDriverBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
-        InstallVddDriverBtn.IsEnabled = !locked && supportsVdd;
-        UninstallVddDriverBtn.IsEnabled = (vddReady || vddInstalled) && !locked;
+        bool vddLocked = locked || _vddOpBusy;
+        InstallVddDriverBtn.IsEnabled = !vddLocked && supportsVdd;
+        UninstallVddDriverBtn.IsEnabled = (vddReady || vddInstalled) && !vddLocked;
     }
 
-    private void RefreshHostDriverRowStatus()
+    private void RefreshHostDriverRowStatus(bool force = false)
     {
         if (RowHostDrivers == null || RowHostVddDriver == null) return;
         ApplyHostDriverRowUi();
-        int version = Interlocked.Increment(ref _driverStatusRefreshVersion);
-        _ = Task.Run(() =>
-        {
-            bool usbReady = false;
-            bool vddReady = false;
-            bool vddInstalled = false;
-            try
+        _driverStatusProbe.Request(force,
+            () =>
             {
-                Osmium.Core.Interop.NativeMethods.Osmium_GetDriverStatus(
-                    out int hasUsb, out int _, out int _);
-                usbReady = hasUsb != 0;
-                vddReady = App.Engine.Coordinator.IsVirtualDisplayDriverReady(out vddInstalled, out _);
-            }
-            catch
-            {
-            }
-            return (usbReady, vddReady, vddInstalled);
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            var (usbReady, vddReady, vddInstalled) = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded || version != _driverStatusRefreshVersion) return;
-                _hostUsbDriverReady = usbReady;
-                _hostVddReady = vddReady;
-                _hostVddInstalled = vddInstalled;
-                ApplyHostDriverRowUi();
-            });
-        });
+                bool? usbReady = null;
+                bool? vddReady = null;
+                bool? vddInstalled = null;
+                try
+                {
+                    if (Osmium.Core.Interop.NativeMethods.Osmium_GetDriverStatus(
+                            out int hasUsb, out int _, out int _) != 0)
+                    {
+                        usbReady = hasUsb != 0;
+                    }
+                }
+                catch
+                {
+                }
+
+                try
+                {
+                    if (Osmium.Core.Interop.NativeMethods.Osmium_GetVirtualDisplayDriverStatus(
+                            out int inst, out int ready, out int _) != 0)
+                    {
+                        vddInstalled = inst != 0;
+                        vddReady = WindowsCompatibility.SupportsVirtualDisplay && ready != 0;
+                    }
+                }
+                catch
+                {
+                }
+
+                if (usbReady.HasValue || vddReady.HasValue)
+                {
+                    var capturedUsb = usbReady;
+                    var capturedVddReady = vddReady;
+                    var capturedVddInstalled = vddInstalled;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        if (capturedUsb.HasValue) _hostUsbDriverReady = capturedUsb.Value;
+                        if (capturedVddReady.HasValue) _hostVddReady = capturedVddReady.Value;
+                        if (capturedVddInstalled.HasValue) _hostVddInstalled = capturedVddInstalled.Value;
+                        ApplyHostDriverRowUi();
+                    });
+                }
+
+                return usbReady.HasValue && vddReady.HasValue && vddInstalled.HasValue;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshHostDriverRowStatus(force: true)));
     }
 
     private async void EnableEncryptionSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -1251,22 +1265,24 @@ public sealed partial class SettingsPage : Page
 
     private async void InstallVddDriverBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
-        InstallVddDriverBtn.IsEnabled = false;
-        UninstallVddDriverBtn.IsEnabled = false;
+        if (_vddOpBusy || App.Engine.Coordinator.IsHostSettingsLocked) return;
+        _vddOpBusy = true;
+        ApplyHostDriverRowUi();
         try
         {
             await App.Engine.Coordinator.EnsureVirtualDisplayDriverInstalledAsync();
         }
         finally
         {
-            RefreshHostDriverRowStatus();
+            _vddOpBusy = false;
+            ApplyHostDriverRowUi();
+            RefreshHostDriverRowStatus(force: true);
         }
     }
 
     private async void UninstallVddDriverBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+        if (_vddOpBusy || App.Engine.Coordinator.IsHostSettingsLocked) return;
         if (XamlRoot != null)
         {
             var dlg = new ContentDialog
@@ -1279,14 +1295,15 @@ public sealed partial class SettingsPage : Page
                 CloseButtonText = LocalizationService.GetString("Dialog_Cancel"),
                 DefaultButton = ContentDialogButton.Close
             };
-            if (await dlg.ShowAsync() != ContentDialogResult.Primary || App.Engine.Coordinator.IsHostSettingsLocked)
+            if (await dlg.ShowAsync() != ContentDialogResult.Primary ||
+                _vddOpBusy || App.Engine.Coordinator.IsHostSettingsLocked)
             {
                 return;
             }
         }
 
-        InstallVddDriverBtn.IsEnabled = false;
-        UninstallVddDriverBtn.IsEnabled = false;
+        _vddOpBusy = true;
+        ApplyHostDriverRowUi();
         try
         {
             App.Engine.Coordinator.DisconnectAllExtendedDisplays(notifyPeers: true);
@@ -1294,76 +1311,95 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            RefreshHostDriverRowStatus();
+            _vddOpBusy = false;
+            ApplyHostDriverRowUi();
+            RefreshHostDriverRowStatus(force: true);
         }
     }
 
     private void BtnRefreshRemotePowerStatus_Click(object sender, RoutedEventArgs e)
-        => RefreshHostRemotePowerRowStatus();
+        => RefreshHostRemotePowerRowStatus(force: true);
 
-    private void RefreshHostRemotePowerRowStatus()
+    private void RefreshHostRemotePowerRowStatus(bool force = false)
     {
         if (RowHostAllowRemotePower == null) return;
-        _ = Task.Run(() => (Profile: App.Engine.GetLocalPowerProfile(), HasBackup: WakeOnLanService.HasWolBackup()))
-            .ContinueWith(t =>
+        _remotePowerProbe.Request(force,
+            () =>
             {
-                if (t.IsFaulted) return;
-                var (profile, hasBackup) = t.Result;
-                if (profile == null) return;
+                var profile = App.Engine.GetLocalPowerProfile();
+                bool hasBackup = WakeOnLanService.HasWolBackup();
+                if (profile == null) return false;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (RowHostAllowRemotePower == null) return;
-                    bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
-                    bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
-                                               !App.Engine.AccountService.IsProfileComplete;
-                    HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
-                    ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
-                    RestoreWolBtn.IsEnabled = !locked && (hasBackup || profile.WolReady);
-                    if (BtnRefreshRemotePowerStatus != null)
-                    {
-                        BtnRefreshRemotePowerStatus.IsEnabled = !locked;
-                    }
-
-                    if (RemotePowerProfileWarningBar != null)
-                    {
-                        RemotePowerProfileWarningBar.Title =
-                            LocalizationService.GetString("Acc_ProfileIncompleteTitle");
-                        RemotePowerProfileWarningBar.Message =
-                            LocalizationService.GetString("Power_ProfileWarningDesc");
-                        RemotePowerProfileWarningBar.IsOpen = powerProfileBlocked;
-                        RemotePowerProfileWarningBar.Visibility =
-                            powerProfileBlocked ? Visibility.Visible : Visibility.Collapsed;
-                    }
-
-                    bool hasMac = !string.IsNullOrEmpty(profile.PrimaryMac);
-                    if (RemotePowerMacText != null)
-                    {
-                        RemotePowerMacText.Text = hasMac ? profile.PrimaryMac : "-";
-                    }
-
-                    if (RowRemotePowerNicInfo != null)
-                    {
-                        RowRemotePowerNicInfo.Description = !string.IsNullOrWhiteSpace(profile.AdapterSummary)
-                            ? profile.AdapterSummary
-                            : LocalizationService.GetString("Host_WolNoNicFound");
-                    }
-
-                    if (RowHostWolConfig != null)
-                    {
-                        if (!hasMac)
-                        {
-                            RowHostWolConfig.Description = LocalizationService.GetString("Host_WolNoNicFound");
-                        }
-                        else
-                        {
-                            string stateText = LocalizationService.GetString(profile.WolReady
-                                ? "Host_WolStatusReady"
-                                : "Host_WolStatusNeedsConfig");
-                            RowHostWolConfig.Description = $"{stateText} - MAC: {profile.PrimaryMac}";
-                        }
-                    }
+                    if (!IsLoaded || RowHostAllowRemotePower == null) return;
+                    ApplyHostRemotePowerRowUi(profile, hasBackup);
                 });
-            });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isPageActive && !_presentationPaused && _currentTabIndex == RemotePowerTabIndex)
+                {
+                    RefreshHostRemotePowerRowStatus(force: true);
+                }
+                else
+                {
+                    _remotePowerProbe.Invalidate();
+                }
+            }));
+    }
+
+    private void ApplyHostRemotePowerRowUi(LocalPowerProfile profile, bool hasBackup)
+    {
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked || _wolOpBusy;
+        bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
+                                   !App.Engine.AccountService.IsProfileComplete;
+        HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
+        ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
+        RestoreWolBtn.IsEnabled = !locked && (hasBackup || profile.WolReady);
+        if (BtnRefreshRemotePowerStatus != null)
+        {
+            BtnRefreshRemotePowerStatus.IsEnabled = !locked;
+        }
+
+        if (RemotePowerProfileWarningBar != null)
+        {
+            RemotePowerProfileWarningBar.Title =
+                LocalizationService.GetString("Acc_ProfileIncompleteTitle");
+            RemotePowerProfileWarningBar.Message =
+                LocalizationService.GetString("Power_ProfileWarningDesc");
+            RemotePowerProfileWarningBar.IsOpen = powerProfileBlocked;
+            RemotePowerProfileWarningBar.Visibility =
+                powerProfileBlocked ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        bool hasMac = !string.IsNullOrEmpty(profile.PrimaryMac);
+        if (RemotePowerMacText != null)
+        {
+            RemotePowerMacText.Text = hasMac ? profile.PrimaryMac : "-";
+        }
+
+        if (RowRemotePowerNicInfo != null)
+        {
+            RowRemotePowerNicInfo.Description = !string.IsNullOrWhiteSpace(profile.AdapterSummary)
+                ? profile.AdapterSummary
+                : LocalizationService.GetString("Host_WolNoNicFound");
+        }
+
+        if (RowHostWolConfig != null)
+        {
+            if (!hasMac)
+            {
+                RowHostWolConfig.Description = LocalizationService.GetString("Host_WolNoNicFound");
+            }
+            else
+            {
+                string stateText = LocalizationService.GetString(profile.WolReady
+                    ? "Host_WolStatusReady"
+                    : "Host_WolStatusNeedsConfig");
+                RowHostWolConfig.Description = $"{stateText} - MAC: {profile.PrimaryMac}";
+            }
+        }
     }
 
     private async Task<bool> ExecuteRestoreWolElevatedAsync(bool allowDefaultFallback)
@@ -1417,7 +1453,7 @@ public sealed partial class SettingsPage : Page
         s.HostAllowRemotePower = HostAllowRemotePowerSwitch.IsOn;
         App.Engine.SettingsService.SaveSettings();
         await App.Engine.SyncSignalingStatusAsync();
-        RefreshHostRemotePowerRowStatus();
+        RefreshHostRemotePowerRowStatus(force: true);
 
         if (!s.HostAllowRemotePower && WakeOnLanService.HasWolBackup() && XamlRoot != null)
         {
@@ -1437,10 +1473,14 @@ public sealed partial class SettingsPage : Page
                 CloseButtonText = LocalizationService.GetString("Host_DisablePowerKeepWolBtn"),
                 DefaultButton = ContentDialogButton.Primary
             };
-            if (await promptDlg.ShowAsync() == ContentDialogResult.Primary)
+            if (await promptDlg.ShowAsync() == ContentDialogResult.Primary &&
+                !_wolOpBusy && !App.Engine.Coordinator.IsHostSettingsLocked)
             {
+                _wolOpBusy = true;
+                HostAllowRemotePowerSwitch.IsEnabled = false;
                 ConfigureWolBtn.IsEnabled = false;
                 RestoreWolBtn.IsEnabled = false;
+                if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = false;
                 bool ok = false;
                 try
                 {
@@ -1448,7 +1488,14 @@ public sealed partial class SettingsPage : Page
                 }
                 finally
                 {
-                    RefreshHostRemotePowerRowStatus();
+                    _wolOpBusy = false;
+                    bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
+                    bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
+                                               !App.Engine.AccountService.IsProfileComplete;
+                    HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
+                    ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
+                    if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = !locked;
+                    RefreshHostRemotePowerRowStatus(force: true);
                     await App.Engine.SyncSignalingStatusAsync();
                 }
 
@@ -1478,7 +1525,7 @@ public sealed partial class SettingsPage : Page
 
     private async void RestoreWolBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+        if (_wolOpBusy || App.Engine.Coordinator.IsHostSettingsLocked) return;
         if (XamlRoot != null)
         {
             var confirmDlg = new ContentDialog
@@ -1497,15 +1544,18 @@ public sealed partial class SettingsPage : Page
                 CloseButtonText = LocalizationService.GetString("Dialog_Cancel"),
                 DefaultButton = ContentDialogButton.Close
             };
-            if (await confirmDlg.ShowAsync() != ContentDialogResult.Primary)
+            if (await confirmDlg.ShowAsync() != ContentDialogResult.Primary ||
+                _wolOpBusy || App.Engine.Coordinator.IsHostSettingsLocked)
             {
                 return;
             }
         }
 
+        _wolOpBusy = true;
         ConfigureWolBtn.IsEnabled = false;
         RestoreWolBtn.IsEnabled = false;
         HostAllowRemotePowerSwitch.IsEnabled = false;
+        if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = false;
         bool ok = false;
         try
         {
@@ -1523,12 +1573,14 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
+            _wolOpBusy = false;
             bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
             bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
                                        !App.Engine.AccountService.IsProfileComplete;
             HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
             ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
-            RefreshHostRemotePowerRowStatus();
+            if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = !locked;
+            RefreshHostRemotePowerRowStatus(force: true);
             await App.Engine.SyncSignalingStatusAsync();
         }
 
@@ -1555,7 +1607,7 @@ public sealed partial class SettingsPage : Page
 
     private async void ConfigureWolBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (App.Engine.Coordinator.IsHostSettingsLocked) return;
+        if (_wolOpBusy || App.Engine.Coordinator.IsHostSettingsLocked) return;
         if (App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete) return;
         if (XamlRoot != null)
         {
@@ -1575,14 +1627,18 @@ public sealed partial class SettingsPage : Page
                 CloseButtonText = LocalizationService.GetString("Dialog_Cancel"),
                 DefaultButton = ContentDialogButton.Primary
             };
-            if (await confirmDlg.ShowAsync() != ContentDialogResult.Primary)
+            if (await confirmDlg.ShowAsync() != ContentDialogResult.Primary ||
+                _wolOpBusy || App.Engine.Coordinator.IsHostSettingsLocked)
             {
                 return;
             }
         }
 
+        _wolOpBusy = true;
+        HostAllowRemotePowerSwitch.IsEnabled = false;
         ConfigureWolBtn.IsEnabled = false;
         RestoreWolBtn.IsEnabled = false;
+        if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = false;
         bool ok = false;
         try
         {
@@ -1615,10 +1671,14 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
+            _wolOpBusy = false;
+            bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
             bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
                                        !App.Engine.AccountService.IsProfileComplete;
-            ConfigureWolBtn.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked && !powerProfileBlocked;
-            RefreshHostRemotePowerRowStatus();
+            HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
+            ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
+            if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = !locked;
+            RefreshHostRemotePowerRowStatus(force: true);
             await App.Engine.SyncSignalingStatusAsync();
         }
 

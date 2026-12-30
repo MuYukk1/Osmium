@@ -1,3 +1,5 @@
+using System.Net.NetworkInformation;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -22,6 +24,99 @@ public sealed partial class SettingsPage : Page
     private const int NetworkTabIndex = 5;
     private const int DevicesTabIndex = 6;
     private const int SponsorTabIndex = 8;
+    private const long ProbeCacheTtlMs = 15_000;
+    private const long HeavyProbeCacheTtlMs = 30_000;
+
+    private sealed class AsyncProbeSlot
+    {
+        private readonly long _ttlMs;
+        private readonly Func<bool> _isPaused;
+        private int _inFlight;
+        private int _rerunPending;
+        private int _generation;
+        private long _lastSuccessMs;
+
+        public AsyncProbeSlot(long ttlMs, Func<bool> isPaused)
+        {
+            _ttlMs = ttlMs;
+            _isPaused = isPaused;
+        }
+
+        public bool IsFresh
+        {
+            get
+            {
+                long tick = Volatile.Read(ref _lastSuccessMs);
+                return tick > 0 && Environment.TickCount64 - tick < _ttlMs;
+            }
+        }
+
+        public void Invalidate()
+        {
+            Interlocked.Increment(ref _generation);
+            Interlocked.Exchange(ref _lastSuccessMs, 0);
+        }
+
+        public void Request(bool force, Func<bool> probeAndApply, Action scheduleRerun)
+        {
+            if (_isPaused())
+            {
+                if (force) Invalidate();
+                return;
+            }
+
+            if (!force && IsFresh) return;
+
+            if (force) Invalidate();
+            Interlocked.Exchange(ref _rerunPending, 1);
+            if (Interlocked.CompareExchange(ref _inFlight, 1, 0) != 0) return;
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (Interlocked.Exchange(ref _rerunPending, 0) != 0)
+                    {
+                        if (_isPaused())
+                        {
+                            Invalidate();
+                            break;
+                        }
+
+                        int gen = Volatile.Read(ref _generation);
+                        bool ok = false;
+                        try
+                        {
+                            ok = probeAndApply();
+                        }
+                        catch
+                        {
+                        }
+
+                        if (ok && Volatile.Read(ref _generation) == gen)
+                        {
+                            Interlocked.Exchange(ref _lastSuccessMs, Environment.TickCount64);
+                        }
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _inFlight, 0);
+                    if (Volatile.Read(ref _rerunPending) != 0)
+                    {
+                        if (_isPaused())
+                        {
+                            Invalidate();
+                        }
+                        else
+                        {
+                            scheduleRerun();
+                        }
+                    }
+                }
+            });
+        }
+    }
 
     internal static bool CanEditHostVideo => !App.Engine.Coordinator.IsHostSettingsLocked ||
         (App.Engine.SettingsService.Settings.AllowCaptureSettingsWhileControlled &&
@@ -41,12 +136,34 @@ public sealed partial class SettingsPage : Page
     private string? _localizedLanguage;
     private bool _sponsorQrLoaded;
     private IReadOnlyDictionary<string, string> _friendlyDisplays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    private int _displayRefreshVersion;
-    private int _gpuRefreshVersion;
+    private readonly AsyncProbeSlot _displaysProbe;
+    private readonly AsyncProbeSlot _gpusProbe;
+    private readonly AsyncProbeSlot _networkAdaptersProbe;
+    private readonly AsyncProbeSlot _systemServiceProbe;
+    private readonly AsyncProbeSlot _driverStatusProbe;
+    private readonly AsyncProbeSlot _hidMaestroProbe;
+    private readonly AsyncProbeSlot _remotePowerProbe;
+    private int _gpuProbeDeferredForSession;
+    private volatile bool _isPageActive;
+    private volatile bool _presentationPaused;
+    private DisplayAreaWatcher? _displayWatcher;
+    private bool _displayWatcherEnumerated;
+    private CancellationTokenSource? _displayChangeDebounceCts;
+    private CancellationTokenSource? _networkChangeDebounceCts;
+    private readonly Dictionary<ComboBox, Action> _deferredComboRetries = [];
+
+    private bool IsProbePaused() => _presentationPaused || !_isPageActive;
 
     public SettingsPage()
     {
         InitializeComponent();
+        _displaysProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _gpusProbe = new AsyncProbeSlot(HeavyProbeCacheTtlMs, IsProbePaused);
+        _networkAdaptersProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _systemServiceProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _driverStatusProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _hidMaestroProbe = new AsyncProbeSlot(HeavyProbeCacheTtlMs, IsProbePaused);
+        _remotePowerProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
         AccentPicker.ColorCommitted += AccentPicker_ColorCommitted;
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
@@ -55,7 +172,8 @@ public sealed partial class SettingsPage : Page
             _localizedLanguage = null;
             ApplyLocalization();
             LoadValues();
-            EnsureTabDataLoaded(_currentTabIndex, forceRefresh: true);
+            EnsureTabDataLoaded(_currentTabIndex, forceRefresh: false);
+            ScheduleBackgroundPrewarm();
         });
         if (App.MainWindowInstance != null)
         {
@@ -86,7 +204,29 @@ public sealed partial class SettingsPage : Page
         => DispatcherQueue.TryEnqueue(RenderDeviceManagementPanel);
 
     private void OnSystemServiceStatusChanged()
-        => DispatcherQueue.TryEnqueue(RefreshHostSystemServiceRowStatus);
+        => DispatcherQueue.TryEnqueue(() => RefreshHostSystemServiceRowStatus(force: true));
+
+    private void OnRemoteSessionStateChanged()
+    {
+        if (App.Engine.Coordinator.IsAnyRemoteSessionActive) return;
+        if (Interlocked.Exchange(ref _gpuProbeDeferredForSession, 0) == 0) return;
+
+        if (IsProbePaused())
+        {
+            _gpusProbe.Invalidate();
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || _presentationPaused)
+            {
+                _gpusProbe.Invalidate();
+                return;
+            }
+            RefreshGpusAsync(force: true);
+        });
+    }
 
     private bool _openAccessSecurity;
 
@@ -133,6 +273,8 @@ public sealed partial class SettingsPage : Page
         SystemServiceHelper.StatusChanged += OnSystemServiceStatusChanged;
         InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         InputDriverSetup.StateChanged += RefreshInputDriverSettings;
+        App.Engine.Coordinator.RemoteSessionStateChanged -= OnRemoteSessionStateChanged;
+        App.Engine.Coordinator.RemoteSessionStateChanged += OnRemoteSessionStateChanged;
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         App.Engine.SettingsService.OsdPositionLockChanged += RefreshOsdPositionLock;
 
@@ -159,11 +301,188 @@ public sealed partial class SettingsPage : Page
 
         _loading = false;
 
-        EnsureTabDataLoaded(_currentTabIndex, forceRefresh: true);
+        _presentationPaused = App.MainWindowInstance?.PresentationPaused == true;
+        _isPageActive = true;
+        if (!_presentationPaused)
+        {
+            StartLiveHardwareWatchers();
+            if (_currentTabIndex == 0) _ = RefreshLocalLogSizeAsync();
+            else if (_currentTabIndex == RemotePowerTabIndex) RefreshHostRemotePowerRowStatus(force: true);
+            else if (_currentTabIndex == DevicesTabIndex)
+            {
+                RenderDeviceManagementPanel();
+                if (App.Engine.AccountService.IsLoggedIn) _ = RefreshSettingsDevicesAsync();
+            }
+            else if (_currentTabIndex == SponsorTabIndex && !_sponsorQrLoaded)
+            {
+                _sponsorQrLoaded = true;
+                SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
+            }
+            ScheduleBackgroundPrewarm(revalidateEntry: true);
+        }
+    }
+
+    internal void SetPresentationPaused(bool paused)
+    {
+        bool wasPaused = _presentationPaused;
+        _presentationPaused = paused;
+        if (paused)
+        {
+            StopLiveHardwareWatchers();
+            return;
+        }
+
+        if (!IsLoaded) return;
+        StartLiveHardwareWatchers();
+        if (wasPaused)
+        {
+            if (_currentTabIndex == RemotePowerTabIndex) RefreshHostRemotePowerRowStatus(force: true);
+            ScheduleBackgroundPrewarm(revalidateEntry: true);
+        }
+    }
+
+    private void ScheduleBackgroundPrewarm(bool revalidateEntry = false)
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!IsLoaded || _presentationPaused) return;
+            // Always revalidate lightweight hardware/OS state on re-entry (zero-flicker via SyncComboItems),
+            // while keeping heavy GPU/DriverStore probes on a 30s cooldown and deferring WOL/powercfg until
+            // the Remote Power tab is actually open.
+            RefreshDisplaysAsync(includeGpus: true, forceDisplays: revalidateEntry, forceGpus: false);
+            RefreshHostSystemServiceRowStatus(force: revalidateEntry);
+            RefreshHostDriverRowStatus(force: revalidateEntry);
+            RefreshHidMaestroSetting(forceRescan: false);
+            RefreshNetworkAdaptersAsync(force: revalidateEntry);
+        });
+    }
+
+    private void StartLiveHardwareWatchers()
+    {
+        NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+        NetworkChange.NetworkAddressChanged += OnSystemNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkAvailabilityChanged;
+        NetworkChange.NetworkAvailabilityChanged += OnSystemNetworkAvailabilityChanged;
+
+        if (_displayWatcher != null) return;
+        try
+        {
+            _displayWatcherEnumerated = false;
+            var watcher = DisplayArea.CreateWatcher();
+            watcher.EnumerationCompleted += OnDisplayWatcherEnumerationCompleted;
+            watcher.Added += OnDisplayWatcherChanged;
+            watcher.Removed += OnDisplayWatcherChanged;
+            watcher.Updated += OnDisplayWatcherChanged;
+            watcher.Start();
+            _displayWatcher = watcher;
+        }
+        catch
+        {
+        }
+    }
+
+    private void StopLiveHardwareWatchers()
+    {
+        NetworkChange.NetworkAddressChanged -= OnSystemNetworkChanged;
+        NetworkChange.NetworkAvailabilityChanged -= OnSystemNetworkAvailabilityChanged;
+
+        _displayChangeDebounceCts?.Cancel();
+        _displayChangeDebounceCts?.Dispose();
+        _displayChangeDebounceCts = null;
+        _networkChangeDebounceCts?.Cancel();
+        _networkChangeDebounceCts?.Dispose();
+        _networkChangeDebounceCts = null;
+
+        if (_displayWatcher is { } watcher)
+        {
+            _displayWatcher = null;
+            _displayWatcherEnumerated = false;
+            try
+            {
+                watcher.EnumerationCompleted -= OnDisplayWatcherEnumerationCompleted;
+                watcher.Added -= OnDisplayWatcherChanged;
+                watcher.Removed -= OnDisplayWatcherChanged;
+                watcher.Updated -= OnDisplayWatcherChanged;
+                if (watcher.Status is DisplayAreaWatcherStatus.Started or DisplayAreaWatcherStatus.EnumerationCompleted)
+                {
+                    watcher.Stop();
+                }
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private void OnDisplayWatcherEnumerationCompleted(DisplayAreaWatcher sender, object args)
+    {
+        _displayWatcherEnumerated = true;
+    }
+
+    private void OnDisplayWatcherChanged(DisplayAreaWatcher sender, DisplayArea args)
+    {
+        if (!_displayWatcherEnumerated) return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded) return;
+            _displayChangeDebounceCts?.Cancel();
+            _displayChangeDebounceCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _displayChangeDebounceCts = cts;
+            _ = Task.Delay(200, cts.Token).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded || _presentationPaused || !ReferenceEquals(_displayChangeDebounceCts, cts)) return;
+                    RefreshDisplaysAsync(includeGpus: true, forceDisplays: true, forceGpus: true);
+                });
+            });
+        });
+    }
+
+    private void OnSystemNetworkAvailabilityChanged(object? sender, NetworkAvailabilityEventArgs e)
+        => OnSystemNetworkChanged(sender, EventArgs.Empty);
+
+    private void OnSystemNetworkChanged(object? sender, EventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || _presentationPaused) return;
+            _networkChangeDebounceCts?.Cancel();
+            _networkChangeDebounceCts?.Dispose();
+            var cts = new CancellationTokenSource();
+            _networkChangeDebounceCts = cts;
+            _ = Task.Delay(200, cts.Token).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded || _presentationPaused || !ReferenceEquals(_networkChangeDebounceCts, cts)) return;
+                    RefreshNetworkAdaptersAsync(force: true);
+                    if (_currentTabIndex == RemotePowerTabIndex)
+                    {
+                        RefreshHostRemotePowerRowStatus(force: true);
+                    }
+                    else
+                    {
+                        _remotePowerProbe.Invalidate();
+                    }
+                });
+            });
+        });
     }
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        _isPageActive = false;
+        if (Interlocked.Exchange(ref _gpuProbeDeferredForSession, 0) != 0)
+        {
+            _gpusProbe.Invalidate();
+        }
+        SetPresentationPaused(true);
+        ClearDeferredComboRetries();
+        App.Engine.Coordinator.RemoteSessionStateChanged -= OnRemoteSessionStateChanged;
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         if (App.MainWindowInstance is { } window)
@@ -226,8 +545,8 @@ public sealed partial class SettingsPage : Page
         RefreshSessionClipboardControls(locked);
         HostAllowQuickLaunchSwitch.IsEnabled = !locked;
         bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete;
-        HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
-        ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
+        HostAllowRemotePowerSwitch.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
+        ConfigureWolBtn.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
         ServiceAutoStartSwitch.IsEnabled = !locked;
         HostNotifyOnConnectSwitch.IsEnabled = !locked;
         HostFlashTaskbarOnConnectSwitch.IsEnabled = !locked;
@@ -235,9 +554,9 @@ public sealed partial class SettingsPage : Page
         HostPopupWindowOnlyNonSameAccountSwitch.IsEnabled = !locked;
         HostLockWindowDuringRemoteSwitch.IsEnabled = !locked;
         HostLockScreenAfterSessionSwitch.IsEnabled = !locked;
-        InstallSystemServiceBtn.IsEnabled = !locked;
+        InstallSystemServiceBtn.IsEnabled = !locked && !_systemServiceOpBusy;
         InstallDriversBtn.IsEnabled = CanManageInputDrivers;
-        InstallVddDriverBtn.IsEnabled = !locked && WindowsCompatibility.SupportsVirtualDisplay;
+        InstallVddDriverBtn.IsEnabled = !locked && !_vddOpBusy && WindowsCompatibility.SupportsVirtualDisplay;
         if (locked)
         {
             UninstallSystemServiceBtn.IsEnabled = false;
@@ -414,7 +733,7 @@ public sealed partial class SettingsPage : Page
         };
         storyboard.Begin();
 
-        EnsureTabDataLoaded(targetIndex, forceRefresh: true);
+        EnsureTabDataLoaded(targetIndex, forceRefresh: false);
         DispatcherQueue.TryEnqueue(() => PopupCornerHelper.AttachToTree(targetPanel));
     }
 
@@ -426,19 +745,19 @@ public sealed partial class SettingsPage : Page
                 _ = RefreshLocalLogSizeAsync();
                 break;
             case CaptureSecurityTabIndex:
-                RefreshDisplaysAsync(includeGpus: false);
-                RefreshHostSystemServiceRowStatus();
-                RefreshHostDriverRowStatus();
+                RefreshDisplaysAsync(includeGpus: false, forceDisplays: forceRefresh, forceGpus: false);
+                RefreshHostSystemServiceRowStatus(force: forceRefresh);
+                RefreshHostDriverRowStatus(force: forceRefresh);
                 RefreshHidMaestroSetting(forceRescan: forceRefresh);
                 break;
             case RemotePowerTabIndex:
-                RefreshHostRemotePowerRowStatus();
+                RefreshHostRemotePowerRowStatus(force: forceRefresh);
                 break;
             case VideoTabIndex:
-                RefreshDisplaysAsync(includeGpus: true);
+                RefreshDisplaysAsync(includeGpus: true, forceDisplays: forceRefresh, forceGpus: forceRefresh);
                 break;
             case NetworkTabIndex:
-                RefreshNetworkAdaptersAsync();
+                RefreshNetworkAdaptersAsync(force: forceRefresh);
                 break;
             case DevicesTabIndex:
                 RenderDeviceManagementPanel();
@@ -457,68 +776,192 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void SyncComboItems(ComboBox combo, IReadOnlyList<(string Content, object Tag)> desired, int selectedIndex,
+        Action? retryOnClose = null)
+    {
+        bool same = combo.Items.Count == desired.Count;
+        if (same)
+        {
+            for (int i = 0; i < desired.Count; i++)
+            {
+                if (combo.Items[i] is not ComboBoxItem existing ||
+                    !string.Equals(existing.Content?.ToString(), desired[i].Content, StringComparison.Ordinal) ||
+                    !Equals(existing.Tag, desired[i].Tag))
+                {
+                    same = false;
+                    break;
+                }
+            }
+        }
+
+        if (!same)
+        {
+            // Never collapse an actively opened dropdown mid-selection; replay the sync right after it closes.
+            if (combo.IsDropDownOpen)
+            {
+                if (retryOnClose != null)
+                {
+                    _deferredComboRetries[combo] = retryOnClose;
+                    combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+                    combo.DropDownClosed += DeferredCombo_DropDownClosed;
+                }
+                return;
+            }
+
+            if (_deferredComboRetries.Remove(combo))
+            {
+                combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+            }
+
+            combo.Items.Clear();
+            foreach (var (content, tag) in desired)
+            {
+                combo.Items.Add(new ComboBoxItem { Content = content, Tag = tag });
+            }
+        }
+        else if (_deferredComboRetries.Remove(combo))
+        {
+            combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+        }
+
+        if (selectedIndex >= 0 && selectedIndex < combo.Items.Count && combo.SelectedIndex != selectedIndex)
+        {
+            combo.SelectedIndex = selectedIndex;
+        }
+    }
+
+    private void DeferredCombo_DropDownClosed(object? sender, object e)
+    {
+        if (sender is not ComboBox combo) return;
+        combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+        if (!_deferredComboRetries.Remove(combo, out var retry) || !IsLoaded) return;
+        bool prev = _loading;
+        _loading = true;
+        try
+        {
+            retry();
+        }
+        finally
+        {
+            _loading = prev;
+        }
+    }
+
+    private void ClearDeferredComboRetries()
+    {
+        foreach (var combo in _deferredComboRetries.Keys)
+        {
+            combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+        }
+        _deferredComboRetries.Clear();
+    }
+
     private void PopulateHostDisplayCombo()
     {
         var s = App.Engine.SettingsService.Settings;
-        HostDisplayCombo.Items.Clear();
+        var desired = new List<(string Content, object Tag)>();
         foreach (var d in App.Engine.Displays)
         {
-            HostDisplayCombo.Items.Add(new ComboBoxItem
-            {
-                Content = DisplayHelper.FormatDisplayOption(d, _friendlyDisplays),
-                Tag = d.Index
-            });
+            desired.Add((DisplayHelper.FormatDisplayOption(d, _friendlyDisplays), d.Index));
         }
 
-        if (HostDisplayCombo.Items.Count == 0)
+        if (desired.Count == 0)
         {
-            HostDisplayCombo.Items.Add(new ComboBoxItem
-                { Content = LocalizationService.GetString("Host_DefaultDisplay"), Tag = 0 });
+            desired.Add((LocalizationService.GetString("Host_DefaultDisplay"), 0));
         }
 
-        SelectByTag(HostDisplayCombo, P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays).ToString());
+        int preferredIndex = P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays);
+        int selectedIndex = 0;
+        for (int i = 0; i < desired.Count; i++)
+        {
+            if (desired[i].Tag is int idx && idx == preferredIndex)
+            {
+                selectedIndex = i;
+                break;
+            }
+        }
+
+        SyncComboItems(HostDisplayCombo, desired, selectedIndex, PopulateHostDisplayCombo);
     }
 
-    private void RefreshDisplaysAsync(bool includeGpus)
+    private void RefreshDisplaysAsync(bool includeGpus, bool forceDisplays = false, bool forceGpus = false)
     {
-        int version = Interlocked.Increment(ref _displayRefreshVersion);
-        int gpuVersion = includeGpus ? Interlocked.Increment(ref _gpuRefreshVersion) : 0;
-        _ = Task.Run(() =>
+        RefreshDisplaysOnlyAsync(forceDisplays);
+        if (includeGpus)
         {
-            App.Engine.RefreshDisplays();
-            var friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
-            if (includeGpus)
+            RefreshGpusAsync(forceGpus);
+        }
+    }
+
+    private void RefreshDisplaysOnlyAsync(bool force = false)
+    {
+        _displaysProbe.Request(force,
+            () =>
             {
-                App.Engine.RefreshGpus();
-            }
-            return friendly;
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            var friendly = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded || version != _displayRefreshVersion) return;
-                _friendlyDisplays = friendly;
-                var s = App.Engine.SettingsService.Settings;
-                bool prev = _loading;
-                _loading = true;
-                try
+                App.Engine.RefreshDisplays();
+                var friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    PopulateHostDisplayCombo();
-                    PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-                    PopulateFpsCombo(s.Fps);
-                    if (includeGpus && gpuVersion == _gpuRefreshVersion)
+                    if (!IsLoaded) return;
+                    _friendlyDisplays = friendly;
+                    var s = App.Engine.SettingsService.Settings;
+                    bool prev = _loading;
+                    _loading = true;
+                    try
+                    {
+                        PopulateHostDisplayCombo();
+                        PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                        PopulateFpsCombo(s.Fps);
+                    }
+                    finally
+                    {
+                        _loading = prev;
+                    }
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshDisplaysOnlyAsync(force: true)));
+    }
+
+    private void RefreshGpusAsync(bool force = false)
+    {
+        if (App.Engine.Coordinator.IsAnyRemoteSessionActive && App.Engine.Gpus.Count > 0)
+        {
+            if (force || !_gpusProbe.IsFresh)
+            {
+                if (force) _gpusProbe.Invalidate();
+                Interlocked.Exchange(ref _gpuProbeDeferredForSession, 1);
+            }
+            return;
+        }
+
+        _gpusProbe.Request(force,
+            () =>
+            {
+                if (App.Engine.Coordinator.IsAnyRemoteSessionActive && App.Engine.Gpus.Count > 0)
+                {
+                    Interlocked.Exchange(ref _gpuProbeDeferredForSession, 1);
+                    return false;
+                }
+
+                App.Engine.RefreshGpus();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded) return;
+                    bool prev = _loading;
+                    _loading = true;
+                    try
                     {
                         PopulateGpuCombos();
                     }
-                }
-                finally
-                {
-                    _loading = prev;
-                }
-            });
-        });
+                    finally
+                    {
+                        _loading = prev;
+                    }
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshGpusAsync(force: true)));
     }
 
     private static int GetTabIndex(string tag) => tag switch
@@ -689,7 +1132,6 @@ public sealed partial class SettingsPage : Page
         KeepAwakeSwitch.IsOn = s.KeepAwake;
         CrashReportingSwitch.IsOn = Osmium.Core.Services.CrashReports.Enabled;
         CloseToTraySwitch.IsOn = s.CloseToTray;
-        LightweightBackgroundSwitch.IsOn = s.LightweightBackgroundMode;
         ConfirmRemoteWindowCloseSwitch.IsOn = s.ConfirmRemoteWindowClose;
         HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
         ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
@@ -740,8 +1182,6 @@ public sealed partial class SettingsPage : Page
         RowKeepAwake.Title = LocalizationService.GetString("Set_KeepAwake");
         RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
         RowCloseToTray.Title = LocalizationService.GetString("Set_CloseToTray");
-        RowLightweightBackground.Title = LocalizationService.GetString("Set_LightweightBackground");
-        RowLightweightBackground.Description = LocalizationService.GetString("Set_LightweightBackgroundDesc");
         RowConfirmRemoteWindowClose.Title = LocalizationService.GetString("Set_ConfirmRemoteWindowClose");
         RowHideToTrayOnMinimize.Title = LocalizationService.GetString("Set_HideToTrayOnMinimize");
         RowShowLaunchAnimation.Title = LocalizationService.GetString("Set_ShowLaunchAnimation");
@@ -1041,8 +1481,10 @@ public sealed partial class SettingsPage : Page
         RowDevicesLoginPrompt.Description = LocalizationService.GetString("Set_DevicesLoginPromptDesc");
         BtnDevicesGoLogin.Content = LocalizationService.GetString("Assist_GoLoginBtn");
         AboutBrandTitleText.Text = LocalizationService.GetString("About_ProductFamily");
-        AboutOsmiumProjectText.Text = LocalizationService.GetString("App_Name");
+        AboutOsmiumProjectText.Text = LocalizationService.GetString("About_ForkProject");
         AboutRepoOsmiumLink.Content = LocalizationService.GetString("About_OsmiumRepository");
+        AboutUpstreamOsmiumProjectText.Text = LocalizationService.GetString("About_UpstreamProject");
+        AboutRepoUpstreamOsmiumLink.Content = LocalizationService.GetString("About_UpstreamRepository");
         AboutOsmiumWebProjectText.Text = LocalizationService.GetString("About_WebProject");
         AboutRepoWebLink.Content = LocalizationService.GetString("About_WebRepository");
         AboutPlatformWebText.Text = LocalizationService.GetString("About_PlatformWeb");
@@ -1300,7 +1742,6 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateResolutionCombo(int currentW, int currentH)
     {
-        ClientResCombo.Items.Clear();
         var entries = new List<(int w, int h, string label)>
         {
             (1280, 720, "720p - 1280×720"),
@@ -1326,30 +1767,27 @@ public sealed partial class SettingsPage : Page
         entries = entries.OrderBy(e => (long)e.w * e.h).ToList();
         entries.Insert(0, (0, 0, LocalizationService.GetString("Set_ResAutoHost")));
 
+        var desired = new List<(string Content, object Tag)>(entries.Count + 1);
         int matchedIdx = -1;
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            ClientResCombo.Items.Add(new ComboBoxItem
-            {
-                Content = NativeOptionLabel(e.label, nativeSizes.Contains((e.w, e.h))),
-                Tag = $"{e.w}x{e.h}"
-            });
+            desired.Add((NativeOptionLabel(e.label, nativeSizes.Contains((e.w, e.h))), $"{e.w}x{e.h}"));
             if (e.w == currentW && e.h == currentH)
                 matchedIdx = i;
         }
 
         if (matchedIdx < 0)
         {
-            ClientResCombo.Items.Add(new ComboBoxItem
-            {
-                Content = LocalizationService.Format("Set_ResCustomLabel", currentW, currentH),
-                Tag = $"{currentW}x{currentH}"
-            });
-            matchedIdx = ClientResCombo.Items.Count - 1;
+            desired.Add((LocalizationService.Format("Set_ResCustomLabel", currentW, currentH), $"{currentW}x{currentH}"));
+            matchedIdx = desired.Count - 1;
         }
 
-        ClientResCombo.SelectedIndex = matchedIdx;
+        SyncComboItems(ClientResCombo, desired, matchedIdx, () =>
+        {
+            var s = App.Engine.SettingsService.Settings;
+            PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+        });
     }
 
     private static string NativeOptionLabel(string label, bool isNative) =>
@@ -1357,12 +1795,10 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateFpsCombo(int currentFps)
     {
-        ClientFpsCombo.Items.Clear();
-        ClientFpsCombo.Items.Add(new ComboBoxItem
+        var desired = new List<(string Content, object Tag)>
         {
-            Content = LocalizationService.GetString("Set_FpsFollowHost"),
-            Tag = OsmiumSettings.FollowHostFps.ToString()
-        });
+            (LocalizationService.GetString("Set_FpsFollowHost"), OsmiumSettings.FollowHostFps.ToString())
+        };
         var rates = new SortedSet<int>(OsmiumSettings.StreamFpsPresets);
         if (currentFps >= OsmiumSettings.MinStreamFps && currentFps <= OsmiumSettings.MaxStreamFps)
             rates.Add(currentFps);
@@ -1371,17 +1807,18 @@ public sealed partial class SettingsPage : Page
             if (d.RefreshRate is >= 24 and <= OsmiumSettings.MaxStreamFps) rates.Add(d.RefreshRate);
         }
 
+        string currentTag = currentFps.ToString();
+        int matchedIdx = 0;
         foreach (int r in rates)
         {
             bool isNative = App.Engine.Displays.Any(d => d.RefreshRate == r);
-            ClientFpsCombo.Items.Add(new ComboBoxItem
-            {
-                Content = NativeOptionLabel(LocalizationService.Format("Settings_FrameRateFmt", r), isNative),
-                Tag = r.ToString()
-            });
+            string tag = r.ToString();
+            desired.Add((NativeOptionLabel(LocalizationService.Format("Settings_FrameRateFmt", r), isNative), tag));
+            if (tag == currentTag) matchedIdx = desired.Count - 1;
         }
 
-        SelectByTag(ClientFpsCombo, currentFps.ToString());
+        SyncComboItems(ClientFpsCombo, desired, matchedIdx, () =>
+            PopulateFpsCombo(App.Engine.SettingsService.Settings.Fps));
     }
 
     private void PopulateGpuCombos()
@@ -1394,12 +1831,10 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateSingleGpuCombo(ComboBox combo, bool forEncode, string savedId, string savedName)
     {
-        combo.Items.Clear();
-        combo.Items.Add(new ComboBoxItem
+        var desired = new List<(string Content, object Tag)>
         {
-            Content = LocalizationService.GetString("Set_GpuAuto"),
-            Tag = string.Empty
-        });
+            (LocalizationService.GetString("Set_GpuAuto"), string.Empty)
+        };
 
         var gpus = App.Engine.Gpus;
         var nameTotals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1434,15 +1869,11 @@ public sealed partial class SettingsPage : Page
                 displayName += LocalizationService.GetString("Set_GpuNoHwDecodeSuffix");
             }
 
-            combo.Items.Add(new ComboBoxItem
-            {
-                Content = displayName,
-                Tag = gpu.Id
-            });
+            desired.Add((displayName, gpu.Id));
 
             if (!matchedSaved && string.Equals(gpu.Id, normalizedSaved, StringComparison.OrdinalIgnoreCase))
             {
-                matchedIndex = combo.Items.Count - 1;
+                matchedIndex = desired.Count - 1;
                 matchedSaved = true;
             }
         }
@@ -1452,15 +1883,11 @@ public sealed partial class SettingsPage : Page
             string missingLabel = !string.IsNullOrWhiteSpace(savedName)
                 ? LocalizationService.Format("Set_GpuUnavailableNamedFmt", savedName.Trim())
                 : LocalizationService.GetString("Set_GpuUnavailableGeneric");
-            combo.Items.Add(new ComboBoxItem
-            {
-                Content = missingLabel,
-                Tag = normalizedSaved
-            });
-            matchedIndex = combo.Items.Count - 1;
+            desired.Add((missingLabel, normalizedSaved));
+            matchedIndex = desired.Count - 1;
         }
 
-        combo.SelectedIndex = matchedIndex;
+        SyncComboItems(combo, desired, matchedIndex, PopulateGpuCombos);
     }
 
     private void UpdateBitrateSliderBoundsAndValue()
@@ -1512,6 +1939,9 @@ public sealed partial class SettingsPage : Page
 
     private void AboutRepoOsmiumLink_Click(object sender, RoutedEventArgs e)
         => OpenExternalUrl(AppVersionInfo.ForkRepositoryUrl);
+
+    private void AboutRepoUpstreamOsmiumLink_Click(object sender, RoutedEventArgs e)
+        => OpenExternalUrl("https://github.com/OsmiumRemote/Osmium");
 
     private async void BtnAboutCheckUpdate_Click(object sender, RoutedEventArgs e)
     {

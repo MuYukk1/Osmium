@@ -12,6 +12,12 @@ public sealed record LanNetworkRouteInfo(
     bool IsVirtual,
     bool IsBuiltInVirtualLan);
 
+public sealed record SelectableNetworkAdapter(
+    string Id,
+    string Name,
+    string Ipv4,
+    bool IsVirtual);
+
 public static class LanNetwork
 {
     private const int MaxAddresses = 16;
@@ -32,7 +38,8 @@ public static class LanNetwork
         int Index,
         string AdapterName = "",
         bool IsVirtual = false,
-        bool IsBuiltInVirtualLan = false)
+        bool IsBuiltInVirtualLan = false,
+        bool IsPreferred = false)
     {
         public void Bind(Socket socket)
         {
@@ -62,6 +69,52 @@ public static class LanNetwork
 
         address = IPAddress.None;
         return false;
+    }
+
+    public static IReadOnlyList<SelectableNetworkAdapter> GetSelectableAdapters()
+    {
+        NetworkInterface[] adapters;
+        try { adapters = NetworkInterface.GetAllNetworkInterfaces(); }
+        catch (NetworkInformationException) { return []; }
+
+        var result = new List<SelectableNetworkAdapter>();
+        foreach (var adapter in adapters)
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up ||
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                IsLocalProxyAdapter(adapter))
+                continue;
+
+            bool isVirtual = IsBuiltInVirtualLanAdapter(adapter) || IsVirtualMeshAdapter(adapter);
+            if (!isVirtual && IsHypervisorAdapter(adapter))
+                continue;
+
+            string? ipv4 = null;
+            try
+            {
+                foreach (var ua in adapter.GetIPProperties().UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        ipv4 = ua.Address.ToString();
+                        break;
+                    }
+                }
+            }
+            catch (NetworkInformationException)
+            {
+                continue;
+            }
+
+            if (string.IsNullOrEmpty(ipv4)) continue;
+            string name = string.IsNullOrWhiteSpace(adapter.Name) ? adapter.Description : adapter.Name;
+            result.Add(new SelectableNetworkAdapter(adapter.Id, name, ipv4, isVirtual));
+        }
+
+        return result
+            .OrderBy(a => a.IsVirtual)
+            .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
     }
 
     public static IReadOnlyList<LanNetworkRouteInfo> GetActiveNetworks()
@@ -177,7 +230,7 @@ public static class LanNetwork
                 uint mask = uint.MaxValue << (32 - entry.PrefixLength);
                 uint network = ToNumber(entry.Address) & mask;
                 var broadcast = entry.PrefixLength == 31 ? IPAddress.None : FromNumber(network | ~mask);
-                var iface = new Interface(entry.Address, broadcast, network, mask, index, adapterName, isVirtualMesh, isBuiltIn);
+                var iface = new Interface(entry.Address, broadcast, network, mask, index, adapterName, isVirtualMesh, isBuiltIn, isPreferred);
                 if (isPreferred) preferredAddresses.Add(iface);
                 else addresses.Add(iface);
                 if (preferredAddresses.Count + addresses.Count == MaxAddresses) break;

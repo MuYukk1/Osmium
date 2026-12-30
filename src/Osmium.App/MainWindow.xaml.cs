@@ -527,7 +527,7 @@ public sealed partial class MainWindow : Window
             onToggleAutoStart: () => DispatcherQueue.TryEnqueue(async () =>
             {
                 bool next = !StartupHelper.IsAutoStartEnabled();
-                StartupHelper.SetAutoStartEnabled(next, App.Engine.SettingsService.Settings.LightweightBackgroundMode);
+                StartupHelper.SetAutoStartEnabled(next);
                 if (!next && StartupHelper.IsServiceAutoStartEnabled())
                 {
                     await StartupHelper.DisableServiceAutoStartAsync();
@@ -560,7 +560,7 @@ public sealed partial class MainWindow : Window
     {
         if (!App.Engine.Coordinator.IsHostStreaming)
         {
-            return "Osmium";
+            return LocalizationService.GetString("App_Name");
         }
 
         var info = App.Engine.Coordinator.ActiveHostSessionInfo;
@@ -815,6 +815,7 @@ public sealed partial class MainWindow : Window
         if (ContentFrame.Content is AccountPage account) account.SetPresentationPaused(paused);
         if (ContentFrame.Content is RemoteHomePage home) home.SetPresentationPaused(paused);
         if (ContentFrame.Content is PeerDevicePage peer) peer.SetPresentationPaused(paused);
+        if (ContentFrame.Content is SettingsPage settings) settings.SetPresentationPaused(paused);
         if (paused) WallpaperHelper.ReleaseCachedImages();
     }
 

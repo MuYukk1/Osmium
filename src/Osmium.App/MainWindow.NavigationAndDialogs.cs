@@ -38,14 +38,6 @@ public sealed partial class MainWindow : Window
             }
             return;
         }
-        if (App.Engine.SettingsService.Settings.LightweightBackgroundMode &&
-            App.CurrentApp is { IsRemoteControlInProgress: false } &&
-            _fileTransferWindows.Count == 0 && _fileWindowsStopped.IsCompleted)
-        {
-            App.HandingOffToLightweightTray = true;
-            App.Engine.EasyTier.DetachForHandoff();
-            return;
-        }
         args.Cancel = true;
         HideToTray();
     }
