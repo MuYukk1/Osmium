@@ -161,23 +161,24 @@ public sealed partial class SettingsPage : Page
 
     private IReadOnlyList<(string Id, string Label)> _cachedNetworkAdapters = [];
     private bool _networkAdaptersLoaded;
-    private int _networkAdapterRefreshVersion;
     private long _lastNetworkAdaptersProbeMs;
     private int _networkAdaptersProbeInFlight;
-    private int _systemServiceRefreshVersion;
+    private int _networkAdaptersRerunPending;
     private long _lastSystemServiceProbeMs;
     private int _systemServiceProbeInFlight;
-    private int _driverStatusRefreshVersion;
+    private int _systemServiceRerunPending;
     private long _lastDriverStatusProbeMs;
     private int _driverStatusProbeInFlight;
+    private int _driverStatusRerunPending;
     private long _lastRemotePowerProbeMs;
     private int _remotePowerProbeInFlight;
+    private int _remotePowerRerunPending;
     private bool? _hostSystemServiceReady;
     private bool? _hostUsbDriverReady;
     private bool? _hostVddReady;
     private bool? _hostVddInstalled;
 
-    private static IReadOnlyList<(string Id, string Label)> CollectActiveNetworkAdapters()
+    private static bool TryCollectActiveNetworkAdapters(out IReadOnlyList<(string Id, string Label)> adapters)
     {
         var result = new List<(string Id, string Label)>();
         try
@@ -207,53 +208,63 @@ public sealed partial class SettingsPage : Page
                 if (string.IsNullOrEmpty(ipv4)) continue;
                 result.Add((nic.Id, $"{nic.Name} ({ipv4})"));
             }
+            adapters = result;
+            return true;
         }
         catch
         {
+            adapters = [];
+            return false;
         }
-
-        return result;
     }
 
     private void RefreshNetworkAdaptersAsync(bool force = false)
     {
-        if (!force && (IsProbeFresh(_lastNetworkAdaptersProbeMs) || Volatile.Read(ref _networkAdaptersProbeInFlight) != 0))
+        if (!force && IsProbeFresh(Volatile.Read(ref _lastNetworkAdaptersProbeMs)))
             return;
 
-        int version = Interlocked.Increment(ref _networkAdapterRefreshVersion);
-        Interlocked.Exchange(ref _networkAdaptersProbeInFlight, 1);
+        Interlocked.Exchange(ref _networkAdaptersRerunPending, 1);
+        if (Interlocked.CompareExchange(ref _networkAdaptersProbeInFlight, 1, 0) != 0)
+            return;
+
         _ = Task.Run(() =>
         {
             try
             {
-                var list = CollectActiveNetworkAdapters();
-                _lastNetworkAdaptersProbeMs = Environment.TickCount64;
-                return list;
+                while (Interlocked.Exchange(ref _networkAdaptersRerunPending, 0) != 0)
+                {
+                    if (!TryCollectActiveNetworkAdapters(out var adapters)) continue;
+                    Interlocked.Exchange(ref _lastNetworkAdaptersProbeMs, Environment.TickCount64);
+                    var captured = adapters;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        _cachedNetworkAdapters = captured;
+                        _networkAdaptersLoaded = true;
+                        bool prev = _loading;
+                        _loading = true;
+                        try
+                        {
+                            PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
+                        }
+                        finally
+                        {
+                            _loading = prev;
+                        }
+                    });
+                }
             }
             finally
             {
                 Interlocked.Exchange(ref _networkAdaptersProbeInFlight, 0);
+                if (Volatile.Read(ref _networkAdaptersRerunPending) != 0)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (IsLoaded && !_presentationPaused) RefreshNetworkAdaptersAsync(force: true);
+                    });
+                }
             }
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            var adapters = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded || version != _networkAdapterRefreshVersion) return;
-                _cachedNetworkAdapters = adapters;
-                _networkAdaptersLoaded = true;
-                bool prev = _loading;
-                _loading = true;
-                try
-                {
-                    PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
-                }
-                finally
-                {
-                    _loading = prev;
-                }
-            });
         });
     }
 
@@ -281,7 +292,8 @@ public sealed partial class SettingsPage : Page
             selectedIndex = desired.Count - 1;
         }
 
-        SyncComboItems(PreferredNetworkAdapterCombo, desired, selectedIndex);
+        SyncComboItems(PreferredNetworkAdapterCombo, desired, selectedIndex, () =>
+            PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId));
     }
 
     private void NetworkAdapterPolicyCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -1038,33 +1050,50 @@ public sealed partial class SettingsPage : Page
     {
         if (RowHostSystemService == null) return;
         ApplyHostSystemServiceRowUi();
-        if (!force && (IsProbeFresh(_lastSystemServiceProbeMs) || Volatile.Read(ref _systemServiceProbeInFlight) != 0))
+        if (!force && IsProbeFresh(Volatile.Read(ref _lastSystemServiceProbeMs)))
             return;
 
-        int version = Interlocked.Increment(ref _systemServiceRefreshVersion);
-        Interlocked.Exchange(ref _systemServiceProbeInFlight, 1);
+        Interlocked.Exchange(ref _systemServiceRerunPending, 1);
+        if (Interlocked.CompareExchange(ref _systemServiceProbeInFlight, 1, 0) != 0)
+            return;
+
         _ = Task.Run(() =>
         {
             try
             {
-                bool ready = SystemServiceHelper.IsServiceReady();
-                _lastSystemServiceProbeMs = Environment.TickCount64;
-                return ready;
+                while (Interlocked.Exchange(ref _systemServiceRerunPending, 0) != 0)
+                {
+                    bool? ready = null;
+                    try
+                    {
+                        ready = Osmium.Core.Interop.NativeMethods.Osmium_IsSystemServiceRunning() != 0;
+                        Interlocked.Exchange(ref _lastSystemServiceProbeMs, Environment.TickCount64);
+                    }
+                    catch
+                    {
+                    }
+
+                    if (!ready.HasValue) continue;
+                    bool captured = ready.Value;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        _hostSystemServiceReady = captured;
+                        ApplyHostSystemServiceRowUi();
+                    });
+                }
             }
             finally
             {
                 Interlocked.Exchange(ref _systemServiceProbeInFlight, 0);
+                if (Volatile.Read(ref _systemServiceRerunPending) != 0)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (IsLoaded && !_presentationPaused) RefreshHostSystemServiceRowStatus(force: true);
+                    });
+                }
             }
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            bool ready = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded || version != _systemServiceRefreshVersion) return;
-                _hostSystemServiceReady = ready;
-                ApplyHostSystemServiceRowUi();
-            });
         });
     }
 
@@ -1156,44 +1185,77 @@ public sealed partial class SettingsPage : Page
     {
         if (RowHostDrivers == null || RowHostVddDriver == null) return;
         ApplyHostDriverRowUi();
-        if (!force && (IsProbeFresh(_lastDriverStatusProbeMs) || Volatile.Read(ref _driverStatusProbeInFlight) != 0))
+        if (!force && IsProbeFresh(Volatile.Read(ref _lastDriverStatusProbeMs)))
             return;
 
-        int version = Interlocked.Increment(ref _driverStatusRefreshVersion);
-        Interlocked.Exchange(ref _driverStatusProbeInFlight, 1);
+        Interlocked.Exchange(ref _driverStatusRerunPending, 1);
+        if (Interlocked.CompareExchange(ref _driverStatusProbeInFlight, 1, 0) != 0)
+            return;
+
         _ = Task.Run(() =>
         {
-            bool usbReady = false;
-            bool vddReady = false;
-            bool vddInstalled = false;
             try
             {
-                Osmium.Core.Interop.NativeMethods.Osmium_GetDriverStatus(
-                    out int hasUsb, out int _, out int _);
-                usbReady = hasUsb != 0;
-                vddReady = App.Engine.Coordinator.IsVirtualDisplayDriverReady(out vddInstalled, out _);
-                _lastDriverStatusProbeMs = Environment.TickCount64;
-            }
-            catch
-            {
+                while (Interlocked.Exchange(ref _driverStatusRerunPending, 0) != 0)
+                {
+                    bool? usbReady = null;
+                    bool? vddReady = null;
+                    bool? vddInstalled = null;
+                    try
+                    {
+                        if (Osmium.Core.Interop.NativeMethods.Osmium_GetDriverStatus(
+                                out int hasUsb, out int _, out int _) != 0)
+                        {
+                            usbReady = hasUsb != 0;
+                        }
+                    }
+                    catch
+                    {
+                    }
+
+                    try
+                    {
+                        if (Osmium.Core.Interop.NativeMethods.Osmium_GetVirtualDisplayDriverStatus(
+                                out int inst, out int ready, out int _) != 0)
+                        {
+                            vddInstalled = inst != 0;
+                            vddReady = WindowsCompatibility.SupportsVirtualDisplay && ready != 0;
+                        }
+                    }
+                    catch
+                    {
+                    }
+
+                    if (usbReady.HasValue && vddReady.HasValue && vddInstalled.HasValue)
+                    {
+                        Interlocked.Exchange(ref _lastDriverStatusProbeMs, Environment.TickCount64);
+                    }
+
+                    if (!usbReady.HasValue && !vddReady.HasValue) continue;
+                    var capturedUsb = usbReady;
+                    var capturedVddReady = vddReady;
+                    var capturedVddInstalled = vddInstalled;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        if (capturedUsb.HasValue) _hostUsbDriverReady = capturedUsb.Value;
+                        if (capturedVddReady.HasValue) _hostVddReady = capturedVddReady.Value;
+                        if (capturedVddInstalled.HasValue) _hostVddInstalled = capturedVddInstalled.Value;
+                        ApplyHostDriverRowUi();
+                    });
+                }
             }
             finally
             {
                 Interlocked.Exchange(ref _driverStatusProbeInFlight, 0);
+                if (Volatile.Read(ref _driverStatusRerunPending) != 0)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (IsLoaded && !_presentationPaused) RefreshHostDriverRowStatus(force: true);
+                    });
+                }
             }
-            return (usbReady, vddReady, vddInstalled);
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            var (usbReady, vddReady, vddInstalled) = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded || version != _driverStatusRefreshVersion) return;
-                _hostUsbDriverReady = usbReady;
-                _hostVddReady = vddReady;
-                _hostVddInstalled = vddInstalled;
-                ApplyHostDriverRowUi();
-            });
         });
     }
 
@@ -1337,82 +1399,110 @@ public sealed partial class SettingsPage : Page
     private void RefreshHostRemotePowerRowStatus(bool force = false)
     {
         if (RowHostAllowRemotePower == null) return;
-        if (!force && (IsProbeFresh(_lastRemotePowerProbeMs) || Volatile.Read(ref _remotePowerProbeInFlight) != 0))
+        if (!force && IsProbeFresh(Volatile.Read(ref _lastRemotePowerProbeMs)))
             return;
 
-        Interlocked.Exchange(ref _remotePowerProbeInFlight, 1);
+        Interlocked.Exchange(ref _remotePowerRerunPending, 1);
+        if (Interlocked.CompareExchange(ref _remotePowerProbeInFlight, 1, 0) != 0)
+            return;
+
         _ = Task.Run(() =>
         {
             try
             {
-                var res = (Profile: App.Engine.GetLocalPowerProfile(), HasBackup: WakeOnLanService.HasWolBackup());
-                _lastRemotePowerProbeMs = Environment.TickCount64;
-                return res;
+                while (Interlocked.Exchange(ref _remotePowerRerunPending, 0) != 0)
+                {
+                    LocalPowerProfile? profile;
+                    bool hasBackup;
+                    try
+                    {
+                        profile = App.Engine.GetLocalPowerProfile();
+                        hasBackup = WakeOnLanService.HasWolBackup();
+                        Interlocked.Exchange(ref _lastRemotePowerProbeMs, Environment.TickCount64);
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    if (profile == null) continue;
+                    var capturedProfile = profile;
+                    bool capturedBackup = hasBackup;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded || RowHostAllowRemotePower == null) return;
+                        ApplyHostRemotePowerRowUi(capturedProfile, capturedBackup);
+                    });
+                }
             }
             finally
             {
                 Interlocked.Exchange(ref _remotePowerProbeInFlight, 0);
-            }
-        })
-            .ContinueWith(t =>
-            {
-                if (t.IsFaulted) return;
-                var (profile, hasBackup) = t.Result;
-                if (profile == null) return;
-                DispatcherQueue.TryEnqueue(() =>
+                if (Volatile.Read(ref _remotePowerRerunPending) != 0)
                 {
-                    if (RowHostAllowRemotePower == null) return;
-                    bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
-                    bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
-                                               !App.Engine.AccountService.IsProfileComplete;
-                    HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
-                    ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
-                    RestoreWolBtn.IsEnabled = !locked && (hasBackup || profile.WolReady);
-                    if (BtnRefreshRemotePowerStatus != null)
+                    DispatcherQueue.TryEnqueue(() =>
                     {
-                        BtnRefreshRemotePowerStatus.IsEnabled = !locked;
-                    }
-
-                    if (RemotePowerProfileWarningBar != null)
-                    {
-                        RemotePowerProfileWarningBar.Title =
-                            LocalizationService.GetString("Acc_ProfileIncompleteTitle");
-                        RemotePowerProfileWarningBar.Message =
-                            LocalizationService.GetString("Power_ProfileWarningDesc");
-                        RemotePowerProfileWarningBar.IsOpen = powerProfileBlocked;
-                        RemotePowerProfileWarningBar.Visibility =
-                            powerProfileBlocked ? Visibility.Visible : Visibility.Collapsed;
-                    }
-
-                    bool hasMac = !string.IsNullOrEmpty(profile.PrimaryMac);
-                    if (RemotePowerMacText != null)
-                    {
-                        RemotePowerMacText.Text = hasMac ? profile.PrimaryMac : "-";
-                    }
-
-                    if (RowRemotePowerNicInfo != null)
-                    {
-                        RowRemotePowerNicInfo.Description = !string.IsNullOrWhiteSpace(profile.AdapterSummary)
-                            ? profile.AdapterSummary
-                            : LocalizationService.GetString("Host_WolNoNicFound");
-                    }
-
-                    if (RowHostWolConfig != null)
-                    {
-                        if (!hasMac)
+                        if (IsLoaded && !_presentationPaused && _currentTabIndex == RemotePowerTabIndex)
                         {
-                            RowHostWolConfig.Description = LocalizationService.GetString("Host_WolNoNicFound");
+                            RefreshHostRemotePowerRowStatus(force: true);
                         }
-                        else
-                        {
-                            string stateText = LocalizationService.GetString(profile.WolReady
-                                ? "Host_WolStatusReady"
-                                : "Host_WolStatusNeedsConfig");
-                            RowHostWolConfig.Description = $"{stateText} - MAC: {profile.PrimaryMac}";
-                        }
-                    }
-                });
-            });
+                    });
+                }
+            }
+        });
+    }
+
+    private void ApplyHostRemotePowerRowUi(LocalPowerProfile profile, bool hasBackup)
+    {
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
+        bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
+                                   !App.Engine.AccountService.IsProfileComplete;
+        HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
+        ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
+        RestoreWolBtn.IsEnabled = !locked && (hasBackup || profile.WolReady);
+        if (BtnRefreshRemotePowerStatus != null)
+        {
+            BtnRefreshRemotePowerStatus.IsEnabled = !locked;
+        }
+
+        if (RemotePowerProfileWarningBar != null)
+        {
+            RemotePowerProfileWarningBar.Title =
+                LocalizationService.GetString("Acc_ProfileIncompleteTitle");
+            RemotePowerProfileWarningBar.Message =
+                LocalizationService.GetString("Power_ProfileWarningDesc");
+            RemotePowerProfileWarningBar.IsOpen = powerProfileBlocked;
+            RemotePowerProfileWarningBar.Visibility =
+                powerProfileBlocked ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        bool hasMac = !string.IsNullOrEmpty(profile.PrimaryMac);
+        if (RemotePowerMacText != null)
+        {
+            RemotePowerMacText.Text = hasMac ? profile.PrimaryMac : "-";
+        }
+
+        if (RowRemotePowerNicInfo != null)
+        {
+            RowRemotePowerNicInfo.Description = !string.IsNullOrWhiteSpace(profile.AdapterSummary)
+                ? profile.AdapterSummary
+                : LocalizationService.GetString("Host_WolNoNicFound");
+        }
+
+        if (RowHostWolConfig != null)
+        {
+            if (!hasMac)
+            {
+                RowHostWolConfig.Description = LocalizationService.GetString("Host_WolNoNicFound");
+            }
+            else
+            {
+                string stateText = LocalizationService.GetString(profile.WolReady
+                    ? "Host_WolStatusReady"
+                    : "Host_WolStatusNeedsConfig");
+                RowHostWolConfig.Description = $"{stateText} - MAC: {profile.PrimaryMac}";
+            }
+        }
     }
 
     private async Task<bool> ExecuteRestoreWolElevatedAsync(bool allowDefaultFallback)

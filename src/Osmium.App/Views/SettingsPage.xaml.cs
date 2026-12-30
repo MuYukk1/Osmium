@@ -27,8 +27,11 @@ public sealed partial class SettingsPage : Page
     private const long ProbeCacheTtlMs = 15_000;
     private const long HeavyProbeCacheTtlMs = 30_000;
 
-    private static bool IsProbeFresh(long lastTickMs, long ttlMs = ProbeCacheTtlMs) =>
-        lastTickMs > 0 && Environment.TickCount64 - lastTickMs < ttlMs;
+    private static bool IsProbeFresh(long lastTickMs, long ttlMs = ProbeCacheTtlMs)
+    {
+        long tick = Volatile.Read(ref lastTickMs);
+        return tick > 0 && Environment.TickCount64 - tick < ttlMs;
+    }
 
     internal static bool CanEditHostVideo => !App.Engine.Coordinator.IsHostSettingsLocked ||
         (App.Engine.SettingsService.Settings.AllowCaptureSettingsWhileControlled &&
@@ -48,16 +51,17 @@ public sealed partial class SettingsPage : Page
     private string? _localizedLanguage;
     private bool _sponsorQrLoaded;
     private IReadOnlyDictionary<string, string> _friendlyDisplays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    private int _displayRefreshVersion;
-    private int _gpuRefreshVersion;
     private long _lastDisplaysProbeMs;
     private long _lastGpusProbeMs;
-    private int _displaysProbeInFlight;
-    private int _gpusProbeInFlight;
+    private int _displaysAndGpusProbeInFlight;
+    private int _displaysRerunPending;
+    private int _gpusRerunPending;
+    private bool _presentationPaused;
     private DisplayAreaWatcher? _displayWatcher;
     private bool _displayWatcherEnumerated;
     private CancellationTokenSource? _displayChangeDebounceCts;
     private CancellationTokenSource? _networkChangeDebounceCts;
+    private readonly Dictionary<ComboBox, Action> _deferredComboRetries = [];
 
     public SettingsPage()
     {
@@ -175,34 +179,58 @@ public sealed partial class SettingsPage : Page
 
         _loading = false;
 
+        _presentationPaused = App.MainWindowInstance?.PresentationPaused == true;
+        if (!_presentationPaused)
+        {
+            StartLiveHardwareWatchers();
+            if (_currentTabIndex == 0) _ = RefreshLocalLogSizeAsync();
+            else if (_currentTabIndex == RemotePowerTabIndex) RefreshHostRemotePowerRowStatus(force: true);
+            else if (_currentTabIndex == DevicesTabIndex)
+            {
+                RenderDeviceManagementPanel();
+                if (App.Engine.AccountService.IsLoggedIn) _ = RefreshSettingsDevicesAsync();
+            }
+            else if (_currentTabIndex == SponsorTabIndex && !_sponsorQrLoaded)
+            {
+                _sponsorQrLoaded = true;
+                SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
+            }
+            ScheduleBackgroundPrewarm(revalidateEntry: true);
+        }
+    }
+
+    internal void SetPresentationPaused(bool paused)
+    {
+        bool wasPaused = _presentationPaused;
+        _presentationPaused = paused;
+        if (paused)
+        {
+            StopLiveHardwareWatchers();
+            return;
+        }
+
+        if (!IsLoaded) return;
         StartLiveHardwareWatchers();
-        if (_currentTabIndex == 0) _ = RefreshLocalLogSizeAsync();
-        else if (_currentTabIndex == DevicesTabIndex)
+        if (wasPaused)
         {
-            RenderDeviceManagementPanel();
-            if (App.Engine.AccountService.IsLoggedIn) _ = RefreshSettingsDevicesAsync();
+            if (_currentTabIndex == RemotePowerTabIndex) RefreshHostRemotePowerRowStatus(force: true);
+            ScheduleBackgroundPrewarm(revalidateEntry: true);
         }
-        else if (_currentTabIndex == SponsorTabIndex && !_sponsorQrLoaded)
-        {
-            _sponsorQrLoaded = true;
-            SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
-        }
-        ScheduleBackgroundPrewarm(revalidateEntry: true);
     }
 
     private void ScheduleBackgroundPrewarm(bool revalidateEntry = false)
     {
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _presentationPaused) return;
             // Always revalidate lightweight hardware/OS state on re-entry (zero-flicker via SyncComboItems),
-            // while keeping heavy GPU/DriverStore probes on a 30s cooldown unless a live hot-plug event fires.
+            // while keeping heavy GPU/DriverStore probes on a 30s cooldown and deferring WOL/powercfg until
+            // the Remote Power tab is actually open.
             RefreshDisplaysAsync(includeGpus: true, forceDisplays: revalidateEntry, forceGpus: false);
             RefreshHostSystemServiceRowStatus(force: revalidateEntry);
             RefreshHostDriverRowStatus(force: revalidateEntry);
             RefreshHidMaestroSetting(forceRescan: false);
             RefreshNetworkAdaptersAsync(force: revalidateEntry);
-            RefreshHostRemotePowerRowStatus(force: revalidateEntry);
         });
     }
 
@@ -283,7 +311,7 @@ public sealed partial class SettingsPage : Page
                 if (t.IsCanceled) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!IsLoaded || !ReferenceEquals(_displayChangeDebounceCts, cts)) return;
+                    if (!IsLoaded || _presentationPaused || !ReferenceEquals(_displayChangeDebounceCts, cts)) return;
                     RefreshDisplaysAsync(includeGpus: true, forceDisplays: true, forceGpus: true);
                 });
             });
@@ -297,7 +325,7 @@ public sealed partial class SettingsPage : Page
     {
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!IsLoaded) return;
+            if (!IsLoaded || _presentationPaused) return;
             _networkChangeDebounceCts?.Cancel();
             _networkChangeDebounceCts?.Dispose();
             var cts = new CancellationTokenSource();
@@ -307,9 +335,16 @@ public sealed partial class SettingsPage : Page
                 if (t.IsCanceled) return;
                 DispatcherQueue.TryEnqueue(() =>
                 {
-                    if (!IsLoaded || !ReferenceEquals(_networkChangeDebounceCts, cts)) return;
+                    if (!IsLoaded || _presentationPaused || !ReferenceEquals(_networkChangeDebounceCts, cts)) return;
                     RefreshNetworkAdaptersAsync(force: true);
-                    RefreshHostRemotePowerRowStatus(force: true);
+                    if (_currentTabIndex == RemotePowerTabIndex)
+                    {
+                        RefreshHostRemotePowerRowStatus(force: true);
+                    }
+                    else
+                    {
+                        Interlocked.Exchange(ref _lastRemotePowerProbeMs, 0);
+                    }
                 });
             });
         });
@@ -317,7 +352,8 @@ public sealed partial class SettingsPage : Page
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
-        StopLiveHardwareWatchers();
+        SetPresentationPaused(true);
+        ClearDeferredComboRetries();
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         if (App.MainWindowInstance is { } window)
@@ -611,7 +647,8 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private static void SyncComboItems(ComboBox combo, IReadOnlyList<(string Content, object Tag)> desired, int selectedIndex)
+    private void SyncComboItems(ComboBox combo, IReadOnlyList<(string Content, object Tag)> desired, int selectedIndex,
+        Action? retryOnClose = null)
     {
         bool same = combo.Items.Count == desired.Count;
         if (same)
@@ -630,19 +667,64 @@ public sealed partial class SettingsPage : Page
 
         if (!same)
         {
-            // Never collapse an actively opened dropdown mid-selection.
-            if (combo.IsDropDownOpen) return;
+            // Never collapse an actively opened dropdown mid-selection; replay the sync right after it closes.
+            if (combo.IsDropDownOpen)
+            {
+                if (retryOnClose != null)
+                {
+                    _deferredComboRetries[combo] = retryOnClose;
+                    combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+                    combo.DropDownClosed += DeferredCombo_DropDownClosed;
+                }
+                return;
+            }
+
+            if (_deferredComboRetries.Remove(combo))
+            {
+                combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+            }
+
             combo.Items.Clear();
             foreach (var (content, tag) in desired)
             {
                 combo.Items.Add(new ComboBoxItem { Content = content, Tag = tag });
             }
         }
+        else if (_deferredComboRetries.Remove(combo))
+        {
+            combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+        }
 
         if (selectedIndex >= 0 && selectedIndex < combo.Items.Count && combo.SelectedIndex != selectedIndex)
         {
             combo.SelectedIndex = selectedIndex;
         }
+    }
+
+    private void DeferredCombo_DropDownClosed(object? sender, object e)
+    {
+        if (sender is not ComboBox combo) return;
+        combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+        if (!_deferredComboRetries.Remove(combo, out var retry) || !IsLoaded) return;
+        bool prev = _loading;
+        _loading = true;
+        try
+        {
+            retry();
+        }
+        finally
+        {
+            _loading = prev;
+        }
+    }
+
+    private void ClearDeferredComboRetries()
+    {
+        foreach (var combo in _deferredComboRetries.Keys)
+        {
+            combo.DropDownClosed -= DeferredCombo_DropDownClosed;
+        }
+        _deferredComboRetries.Clear();
     }
 
     private void PopulateHostDisplayCombo()
@@ -670,80 +752,94 @@ public sealed partial class SettingsPage : Page
             }
         }
 
-        SyncComboItems(HostDisplayCombo, desired, selectedIndex);
+        SyncComboItems(HostDisplayCombo, desired, selectedIndex, PopulateHostDisplayCombo);
     }
 
     private void RefreshDisplaysAsync(bool includeGpus, bool forceDisplays = false, bool forceGpus = false)
     {
-        bool needDisplays = forceDisplays || (!IsProbeFresh(_lastDisplaysProbeMs) && Volatile.Read(ref _displaysProbeInFlight) == 0);
-        bool needGpus = includeGpus && (forceGpus || (!IsProbeFresh(_lastGpusProbeMs, HeavyProbeCacheTtlMs) && Volatile.Read(ref _gpusProbeInFlight) == 0));
+        bool isStreamingNow = App.Engine.Coordinator.IsAnyRemoteSessionActive;
+        bool canProbeGpus = !isStreamingNow || App.Engine.Gpus.Count == 0;
+
+        bool needDisplays = forceDisplays || !IsProbeFresh(Volatile.Read(ref _lastDisplaysProbeMs));
+        bool needGpus = includeGpus && canProbeGpus &&
+                        (forceGpus || !IsProbeFresh(Volatile.Read(ref _lastGpusProbeMs), HeavyProbeCacheTtlMs));
         if (!needDisplays && !needGpus) return;
 
-        int version = needDisplays ? Interlocked.Increment(ref _displayRefreshVersion) : 0;
-        int gpuVersion = needGpus ? Interlocked.Increment(ref _gpuRefreshVersion) : 0;
-        if (needDisplays) Interlocked.Exchange(ref _displaysProbeInFlight, 1);
-        if (needGpus) Interlocked.Exchange(ref _gpusProbeInFlight, 1);
+        if (needDisplays) Interlocked.Exchange(ref _displaysRerunPending, 1);
+        if (needGpus) Interlocked.Exchange(ref _gpusRerunPending, 1);
+        if (Interlocked.CompareExchange(ref _displaysAndGpusProbeInFlight, 1, 0) != 0) return;
 
         _ = Task.Run(() =>
         {
-            IReadOnlyDictionary<string, string>? friendly = null;
             try
             {
-                if (needDisplays)
+                while (true)
                 {
-                    App.Engine.RefreshDisplays();
-                    friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
-                    _lastDisplaysProbeMs = Environment.TickCount64;
-                }
-                if (needGpus)
-                {
-                    App.Engine.RefreshGpus();
-                    _lastGpusProbeMs = Environment.TickCount64;
+                    bool runDisplays = Interlocked.Exchange(ref _displaysRerunPending, 0) != 0;
+                    bool runGpus = Interlocked.Exchange(ref _gpusRerunPending, 0) != 0;
+                    if (!runDisplays && !runGpus) break;
+
+                    IReadOnlyDictionary<string, string>? friendly = null;
+                    if (runDisplays)
+                    {
+                        App.Engine.RefreshDisplays();
+                        friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
+                        Interlocked.Exchange(ref _lastDisplaysProbeMs, Environment.TickCount64);
+                    }
+                    if (runGpus)
+                    {
+                        App.Engine.RefreshGpus();
+                        Interlocked.Exchange(ref _lastGpusProbeMs, Environment.TickCount64);
+                    }
+
+                    var capturedFriendly = friendly;
+                    bool applyDisplays = runDisplays;
+                    bool applyGpus = runGpus;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        if (applyDisplays && capturedFriendly != null)
+                        {
+                            _friendlyDisplays = capturedFriendly;
+                        }
+
+                        var s = App.Engine.SettingsService.Settings;
+                        bool prev = _loading;
+                        _loading = true;
+                        try
+                        {
+                            if (applyDisplays)
+                            {
+                                PopulateHostDisplayCombo();
+                                PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                                PopulateFpsCombo(s.Fps);
+                            }
+                            if (applyGpus)
+                            {
+                                PopulateGpuCombos();
+                            }
+                        }
+                        finally
+                        {
+                            _loading = prev;
+                        }
+                    });
                 }
             }
             finally
             {
-                if (needDisplays) Interlocked.Exchange(ref _displaysProbeInFlight, 0);
-                if (needGpus) Interlocked.Exchange(ref _gpusProbeInFlight, 0);
+                Interlocked.Exchange(ref _displaysAndGpusProbeInFlight, 0);
+                if (Volatile.Read(ref _displaysRerunPending) != 0 || Volatile.Read(ref _gpusRerunPending) != 0)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded || _presentationPaused) return;
+                        bool rerunD = Volatile.Read(ref _displaysRerunPending) != 0;
+                        bool rerunG = Volatile.Read(ref _gpusRerunPending) != 0;
+                        RefreshDisplaysAsync(includeGpus: rerunG, forceDisplays: rerunD, forceGpus: rerunG);
+                    });
+                }
             }
-            return friendly;
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            var friendly = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded) return;
-                bool applyDisplays = needDisplays && version == _displayRefreshVersion;
-                bool applyGpus = needGpus && gpuVersion == _gpuRefreshVersion;
-                if (!applyDisplays && !applyGpus) return;
-
-                if (applyDisplays && friendly != null)
-                {
-                    _friendlyDisplays = friendly;
-                }
-
-                var s = App.Engine.SettingsService.Settings;
-                bool prev = _loading;
-                _loading = true;
-                try
-                {
-                    if (applyDisplays)
-                    {
-                        PopulateHostDisplayCombo();
-                        PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-                        PopulateFpsCombo(s.Fps);
-                    }
-                    if (applyGpus)
-                    {
-                        PopulateGpuCombos();
-                    }
-                }
-                finally
-                {
-                    _loading = prev;
-                }
-            });
         });
     }
 
@@ -1564,7 +1660,11 @@ public sealed partial class SettingsPage : Page
             matchedIdx = desired.Count - 1;
         }
 
-        SyncComboItems(ClientResCombo, desired, matchedIdx);
+        SyncComboItems(ClientResCombo, desired, matchedIdx, () =>
+        {
+            var s = App.Engine.SettingsService.Settings;
+            PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+        });
     }
 
     private static string NativeOptionLabel(string label, bool isNative) =>
@@ -1594,7 +1694,8 @@ public sealed partial class SettingsPage : Page
             if (tag == currentTag) matchedIdx = desired.Count - 1;
         }
 
-        SyncComboItems(ClientFpsCombo, desired, matchedIdx);
+        SyncComboItems(ClientFpsCombo, desired, matchedIdx, () =>
+            PopulateFpsCombo(App.Engine.SettingsService.Settings.Fps));
     }
 
     private void PopulateGpuCombos()
@@ -1663,7 +1764,7 @@ public sealed partial class SettingsPage : Page
             matchedIndex = desired.Count - 1;
         }
 
-        SyncComboItems(combo, desired, matchedIndex);
+        SyncComboItems(combo, desired, matchedIndex, PopulateGpuCombos);
     }
 
     private void UpdateBitrateSliderBoundsAndValue()

@@ -9,9 +9,9 @@ public sealed partial class SettingsPage
 {
     private bool? _hidMaestroInstalled;
     private bool _updatingHidMaestro;
-    private int _hidMaestroRefreshVersion;
     private long _lastHidMaestroProbeMs;
     private int _hidMaestroProbeInFlight;
+    private int _hidMaestroRerunPending;
 
     private static bool CanManageInputDrivers => !InputDriverSetup.IsBusy &&
         !App.Engine.Coordinator.IsHostSettingsLocked && !App.Engine.Coordinator.IsHostStreaming;
@@ -49,34 +49,51 @@ public sealed partial class SettingsPage
     {
         if (HostHidMaestroSwitch == null) return;
         ApplyHidMaestroUi();
-        if (!forceRescan && ((_hidMaestroInstalled.HasValue && IsProbeFresh(_lastHidMaestroProbeMs, HeavyProbeCacheTtlMs)) ||
-                             Volatile.Read(ref _hidMaestroProbeInFlight) != 0))
+        if (!forceRescan && _hidMaestroInstalled.HasValue &&
+            IsProbeFresh(Volatile.Read(ref _lastHidMaestroProbeMs), HeavyProbeCacheTtlMs))
             return;
 
-        int version = Interlocked.Increment(ref _hidMaestroRefreshVersion);
-        Interlocked.Exchange(ref _hidMaestroProbeInFlight, 1);
+        Interlocked.Exchange(ref _hidMaestroRerunPending, 1);
+        if (Interlocked.CompareExchange(ref _hidMaestroProbeInFlight, 1, 0) != 0)
+            return;
+
         _ = Task.Run(() =>
         {
             try
             {
-                bool installed = HidMaestroInput.HasMatchingDrivers();
-                _lastHidMaestroProbeMs = Environment.TickCount64;
-                return installed;
+                while (Interlocked.Exchange(ref _hidMaestroRerunPending, 0) != 0)
+                {
+                    bool? installed = null;
+                    try
+                    {
+                        installed = HidMaestroInput.HasMatchingDrivers();
+                        Interlocked.Exchange(ref _lastHidMaestroProbeMs, Environment.TickCount64);
+                    }
+                    catch
+                    {
+                    }
+
+                    if (!installed.HasValue) continue;
+                    bool captured = installed.Value;
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!IsLoaded) return;
+                        _hidMaestroInstalled = captured;
+                        ApplyHidMaestroUi();
+                    });
+                }
             }
             finally
             {
                 Interlocked.Exchange(ref _hidMaestroProbeInFlight, 0);
+                if (Volatile.Read(ref _hidMaestroRerunPending) != 0)
+                {
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (IsLoaded && !_presentationPaused) RefreshHidMaestroSetting(forceRescan: true);
+                    });
+                }
             }
-        }).ContinueWith(t =>
-        {
-            if (t.IsFaulted) return;
-            bool installed = t.Result;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (!IsLoaded || version != _hidMaestroRefreshVersion) return;
-                _hidMaestroInstalled = installed;
-                ApplyHidMaestroUi();
-            });
         });
     }
 

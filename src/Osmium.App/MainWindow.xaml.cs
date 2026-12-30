@@ -815,6 +815,7 @@ public sealed partial class MainWindow : Window
         if (ContentFrame.Content is AccountPage account) account.SetPresentationPaused(paused);
         if (ContentFrame.Content is RemoteHomePage home) home.SetPresentationPaused(paused);
         if (ContentFrame.Content is PeerDevicePage peer) peer.SetPresentationPaused(paused);
+        if (ContentFrame.Content is SettingsPage settings) settings.SetPresentationPaused(paused);
         if (paused) WallpaperHelper.ReleaseCachedImages();
     }
 
