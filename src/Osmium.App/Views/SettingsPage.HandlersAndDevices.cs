@@ -160,13 +160,22 @@ public sealed partial class SettingsPage : Page
     }
 
     private IReadOnlyList<(string Id, string Label)> _cachedNetworkAdapters = [];
+    private bool _networkAdaptersLoaded;
     private int _networkAdapterRefreshVersion;
+    private long _lastNetworkAdaptersProbeMs;
+    private int _networkAdaptersProbeInFlight;
     private int _systemServiceRefreshVersion;
+    private long _lastSystemServiceProbeMs;
+    private int _systemServiceProbeInFlight;
     private int _driverStatusRefreshVersion;
-    private bool _hostSystemServiceReady;
-    private bool _hostUsbDriverReady;
-    private bool _hostVddReady;
-    private bool _hostVddInstalled;
+    private long _lastDriverStatusProbeMs;
+    private int _driverStatusProbeInFlight;
+    private long _lastRemotePowerProbeMs;
+    private int _remotePowerProbeInFlight;
+    private bool? _hostSystemServiceReady;
+    private bool? _hostUsbDriverReady;
+    private bool? _hostVddReady;
+    private bool? _hostVddInstalled;
 
     private static IReadOnlyList<(string Id, string Label)> CollectActiveNetworkAdapters()
     {
@@ -206,10 +215,26 @@ public sealed partial class SettingsPage : Page
         return result;
     }
 
-    private void RefreshNetworkAdaptersAsync()
+    private void RefreshNetworkAdaptersAsync(bool force = false)
     {
+        if (!force && (IsProbeFresh(_lastNetworkAdaptersProbeMs) || Volatile.Read(ref _networkAdaptersProbeInFlight) != 0))
+            return;
+
         int version = Interlocked.Increment(ref _networkAdapterRefreshVersion);
-        _ = Task.Run(CollectActiveNetworkAdapters).ContinueWith(t =>
+        Interlocked.Exchange(ref _networkAdaptersProbeInFlight, 1);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var list = CollectActiveNetworkAdapters();
+                _lastNetworkAdaptersProbeMs = Environment.TickCount64;
+                return list;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _networkAdaptersProbeInFlight, 0);
+            }
+        }).ContinueWith(t =>
         {
             if (t.IsFaulted) return;
             var adapters = t.Result;
@@ -217,6 +242,7 @@ public sealed partial class SettingsPage : Page
             {
                 if (!IsLoaded || version != _networkAdapterRefreshVersion) return;
                 _cachedNetworkAdapters = adapters;
+                _networkAdaptersLoaded = true;
                 bool prev = _loading;
                 _loading = true;
                 try
@@ -233,42 +259,29 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateNetworkAdapterCombo(string currentAdapterId)
     {
-        PreferredNetworkAdapterCombo.Items.Clear();
-        var noneItem = new ComboBoxItem
+        var desired = new List<(string Content, object Tag)>
         {
-            Content = LocalizationService.GetString("Set_PreferredAdapterNone"),
-            Tag = string.Empty
+            (LocalizationService.GetString("Set_PreferredAdapterNone"), string.Empty)
         };
-        PreferredNetworkAdapterCombo.Items.Add(noneItem);
-        ComboBoxItem selected = noneItem;
+        int selectedIndex = 0;
 
         foreach (var (id, label) in _cachedNetworkAdapters)
         {
-            var item = new ComboBoxItem
-            {
-                Content = label,
-                Tag = id
-            };
-            PreferredNetworkAdapterCombo.Items.Add(item);
+            desired.Add((label, id));
             if (!string.IsNullOrWhiteSpace(currentAdapterId) &&
                 string.Equals(id, currentAdapterId, StringComparison.OrdinalIgnoreCase))
             {
-                selected = item;
+                selectedIndex = desired.Count - 1;
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(currentAdapterId) && ReferenceEquals(selected, noneItem))
+        if (!string.IsNullOrWhiteSpace(currentAdapterId) && selectedIndex == 0 && _networkAdaptersLoaded)
         {
-            var offlineItem = new ComboBoxItem
-            {
-                Content = $"{currentAdapterId} ({LocalizationService.GetString("Set_PreferredAdapterOffline")})",
-                Tag = currentAdapterId
-            };
-            PreferredNetworkAdapterCombo.Items.Add(offlineItem);
-            selected = offlineItem;
+            desired.Add(($"{currentAdapterId} ({LocalizationService.GetString("Set_PreferredAdapterOffline")})", currentAdapterId));
+            selectedIndex = desired.Count - 1;
         }
 
-        PreferredNetworkAdapterCombo.SelectedItem = selected;
+        SyncComboItems(PreferredNetworkAdapterCombo, desired, selectedIndex);
     }
 
     private void NetworkAdapterPolicyCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -283,7 +296,7 @@ public sealed partial class SettingsPage : Page
                 ? Visibility.Visible : Visibility.Collapsed;
             if (s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto)
             {
-                RefreshNetworkAdaptersAsync();
+                RefreshNetworkAdaptersAsync(force: true);
             }
             App.Engine.SettingsService.SaveSettings();
             App.Engine.ApplyNetworkPreferences();
@@ -1005,10 +1018,13 @@ public sealed partial class SettingsPage : Page
     private void ApplyHostSystemServiceRowUi()
     {
         if (RowHostSystemService == null) return;
-        bool ready = _hostSystemServiceReady;
-        RowHostSystemService.Description = ready
-            ? LocalizationService.GetString("Host_SystemServiceReady")
-            : LocalizationService.GetString("Host_SystemServiceMissing");
+        bool known = _hostSystemServiceReady.HasValue;
+        bool ready = _hostSystemServiceReady ?? false;
+        RowHostSystemService.Description = !known
+            ? string.Empty
+            : ready
+                ? LocalizationService.GetString("Host_SystemServiceReady")
+                : LocalizationService.GetString("Host_SystemServiceMissing");
         InstallSystemServiceBtn.Content = ready
             ? LocalizationService.GetString("Host_SystemServiceReinstallBtn")
             : LocalizationService.GetString("Host_SystemServiceInstallBtn");
@@ -1018,12 +1034,28 @@ public sealed partial class SettingsPage : Page
         UninstallSystemServiceBtn.IsEnabled = ready && !locked;
     }
 
-    private void RefreshHostSystemServiceRowStatus()
+    private void RefreshHostSystemServiceRowStatus(bool force = false)
     {
         if (RowHostSystemService == null) return;
         ApplyHostSystemServiceRowUi();
+        if (!force && (IsProbeFresh(_lastSystemServiceProbeMs) || Volatile.Read(ref _systemServiceProbeInFlight) != 0))
+            return;
+
         int version = Interlocked.Increment(ref _systemServiceRefreshVersion);
-        _ = Task.Run(SystemServiceHelper.IsServiceReady).ContinueWith(t =>
+        Interlocked.Exchange(ref _systemServiceProbeInFlight, 1);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                bool ready = SystemServiceHelper.IsServiceReady();
+                _lastSystemServiceProbeMs = Environment.TickCount64;
+                return ready;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _systemServiceProbeInFlight, 0);
+            }
+        }).ContinueWith(t =>
         {
             if (t.IsFaulted) return;
             bool ready = t.Result;
@@ -1049,7 +1081,7 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            RefreshHostSystemServiceRowStatus();
+            RefreshHostSystemServiceRowStatus(force: true);
         }
     }
 
@@ -1086,10 +1118,13 @@ public sealed partial class SettingsPage : Page
     private void ApplyHostDriverRowUi()
     {
         if (RowHostDrivers == null || RowHostVddDriver == null) return;
-        bool ready = _hostUsbDriverReady;
-        RowHostDrivers.Description = ready
-            ? LocalizationService.GetString("Host_DriversReady")
-            : LocalizationService.GetString("Host_DriversMissing");
+        bool usbKnown = _hostUsbDriverReady.HasValue;
+        bool ready = _hostUsbDriverReady ?? false;
+        RowHostDrivers.Description = !usbKnown
+            ? string.Empty
+            : ready
+                ? LocalizationService.GetString("Host_DriversReady")
+                : LocalizationService.GetString("Host_DriversMissing");
         InstallDriversBtn.Content = ready
             ? LocalizationService.GetString("Host_DriversReinstallBtn")
             : LocalizationService.GetString("Host_DriversInstallBtn");
@@ -1098,14 +1133,17 @@ public sealed partial class SettingsPage : Page
         InstallDriversBtn.IsEnabled = CanManageInputDrivers;
         UninstallDriversBtn.IsEnabled = ready && CanManageInputDrivers;
 
-        bool vddReady = _hostVddReady;
-        bool vddInstalled = _hostVddInstalled;
+        bool vddKnown = _hostVddReady.HasValue;
+        bool vddReady = _hostVddReady ?? false;
+        bool vddInstalled = _hostVddInstalled ?? false;
         bool supportsVdd = WindowsCompatibility.SupportsVirtualDisplay;
         HostVddDriverDivider.Visibility = RowHostVddDriver.Visibility =
             supportsVdd || vddInstalled ? Visibility.Visible : Visibility.Collapsed;
-        RowHostVddDriver.Description = vddReady
-            ? LocalizationService.GetString("Host_VddDriverReady")
-            : LocalizationService.GetString("Host_VddDriverMissing");
+        RowHostVddDriver.Description = !vddKnown
+            ? string.Empty
+            : vddReady
+                ? LocalizationService.GetString("Host_VddDriverReady")
+                : LocalizationService.GetString("Host_VddDriverMissing");
         InstallVddDriverBtn.Content = vddReady
             ? LocalizationService.GetString("Host_DriversReinstallBtn")
             : LocalizationService.GetString("Host_DriversInstallBtn");
@@ -1114,11 +1152,15 @@ public sealed partial class SettingsPage : Page
         UninstallVddDriverBtn.IsEnabled = (vddReady || vddInstalled) && !locked;
     }
 
-    private void RefreshHostDriverRowStatus()
+    private void RefreshHostDriverRowStatus(bool force = false)
     {
         if (RowHostDrivers == null || RowHostVddDriver == null) return;
         ApplyHostDriverRowUi();
+        if (!force && (IsProbeFresh(_lastDriverStatusProbeMs) || Volatile.Read(ref _driverStatusProbeInFlight) != 0))
+            return;
+
         int version = Interlocked.Increment(ref _driverStatusRefreshVersion);
+        Interlocked.Exchange(ref _driverStatusProbeInFlight, 1);
         _ = Task.Run(() =>
         {
             bool usbReady = false;
@@ -1130,9 +1172,14 @@ public sealed partial class SettingsPage : Page
                     out int hasUsb, out int _, out int _);
                 usbReady = hasUsb != 0;
                 vddReady = App.Engine.Coordinator.IsVirtualDisplayDriverReady(out vddInstalled, out _);
+                _lastDriverStatusProbeMs = Environment.TickCount64;
             }
             catch
             {
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _driverStatusProbeInFlight, 0);
             }
             return (usbReady, vddReady, vddInstalled);
         }).ContinueWith(t =>
@@ -1246,7 +1293,7 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            RefreshHostDriverRowStatus();
+            RefreshHostDriverRowStatus(force: true);
         }
     }
 
@@ -1280,17 +1327,33 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            RefreshHostDriverRowStatus();
+            RefreshHostDriverRowStatus(force: true);
         }
     }
 
     private void BtnRefreshRemotePowerStatus_Click(object sender, RoutedEventArgs e)
-        => RefreshHostRemotePowerRowStatus();
+        => RefreshHostRemotePowerRowStatus(force: true);
 
-    private void RefreshHostRemotePowerRowStatus()
+    private void RefreshHostRemotePowerRowStatus(bool force = false)
     {
         if (RowHostAllowRemotePower == null) return;
-        _ = Task.Run(() => (Profile: App.Engine.GetLocalPowerProfile(), HasBackup: WakeOnLanService.HasWolBackup()))
+        if (!force && (IsProbeFresh(_lastRemotePowerProbeMs) || Volatile.Read(ref _remotePowerProbeInFlight) != 0))
+            return;
+
+        Interlocked.Exchange(ref _remotePowerProbeInFlight, 1);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var res = (Profile: App.Engine.GetLocalPowerProfile(), HasBackup: WakeOnLanService.HasWolBackup());
+                _lastRemotePowerProbeMs = Environment.TickCount64;
+                return res;
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _remotePowerProbeInFlight, 0);
+            }
+        })
             .ContinueWith(t =>
             {
                 if (t.IsFaulted) return;
@@ -1403,7 +1466,7 @@ public sealed partial class SettingsPage : Page
         s.HostAllowRemotePower = HostAllowRemotePowerSwitch.IsOn;
         App.Engine.SettingsService.SaveSettings();
         await App.Engine.SyncSignalingStatusAsync();
-        RefreshHostRemotePowerRowStatus();
+        RefreshHostRemotePowerRowStatus(force: true);
 
         if (!s.HostAllowRemotePower && WakeOnLanService.HasWolBackup() && XamlRoot != null)
         {
@@ -1434,7 +1497,7 @@ public sealed partial class SettingsPage : Page
                 }
                 finally
                 {
-                    RefreshHostRemotePowerRowStatus();
+                    RefreshHostRemotePowerRowStatus(force: true);
                     await App.Engine.SyncSignalingStatusAsync();
                 }
 
@@ -1514,7 +1577,7 @@ public sealed partial class SettingsPage : Page
                                        !App.Engine.AccountService.IsProfileComplete;
             HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
             ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
-            RefreshHostRemotePowerRowStatus();
+            RefreshHostRemotePowerRowStatus(force: true);
             await App.Engine.SyncSignalingStatusAsync();
         }
 
@@ -1604,7 +1667,7 @@ public sealed partial class SettingsPage : Page
             bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn &&
                                        !App.Engine.AccountService.IsProfileComplete;
             ConfigureWolBtn.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked && !powerProfileBlocked;
-            RefreshHostRemotePowerRowStatus();
+            RefreshHostRemotePowerRowStatus(force: true);
             await App.Engine.SyncSignalingStatusAsync();
         }
 

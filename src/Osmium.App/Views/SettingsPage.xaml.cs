@@ -22,6 +22,10 @@ public sealed partial class SettingsPage : Page
     private const int NetworkTabIndex = 5;
     private const int DevicesTabIndex = 6;
     private const int SponsorTabIndex = 8;
+    private const long ProbeCacheTtlMs = 15_000;
+
+    private static bool IsProbeFresh(long lastTickMs) =>
+        lastTickMs > 0 && Environment.TickCount64 - lastTickMs < ProbeCacheTtlMs;
 
     internal static bool CanEditHostVideo => !App.Engine.Coordinator.IsHostSettingsLocked ||
         (App.Engine.SettingsService.Settings.AllowCaptureSettingsWhileControlled &&
@@ -43,6 +47,10 @@ public sealed partial class SettingsPage : Page
     private IReadOnlyDictionary<string, string> _friendlyDisplays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private int _displayRefreshVersion;
     private int _gpuRefreshVersion;
+    private long _lastDisplaysProbeMs;
+    private long _lastGpusProbeMs;
+    private int _displaysProbeInFlight;
+    private int _gpusProbeInFlight;
 
     public SettingsPage()
     {
@@ -55,7 +63,8 @@ public sealed partial class SettingsPage : Page
             _localizedLanguage = null;
             ApplyLocalization();
             LoadValues();
-            EnsureTabDataLoaded(_currentTabIndex, forceRefresh: true);
+            EnsureTabDataLoaded(_currentTabIndex, forceRefresh: false);
+            ScheduleBackgroundPrewarm();
         });
         if (App.MainWindowInstance != null)
         {
@@ -86,7 +95,7 @@ public sealed partial class SettingsPage : Page
         => DispatcherQueue.TryEnqueue(RenderDeviceManagementPanel);
 
     private void OnSystemServiceStatusChanged()
-        => DispatcherQueue.TryEnqueue(RefreshHostSystemServiceRowStatus);
+        => DispatcherQueue.TryEnqueue(() => RefreshHostSystemServiceRowStatus(force: true));
 
     private bool _openAccessSecurity;
 
@@ -159,7 +168,22 @@ public sealed partial class SettingsPage : Page
 
         _loading = false;
 
-        EnsureTabDataLoaded(_currentTabIndex, forceRefresh: true);
+        EnsureTabDataLoaded(_currentTabIndex, forceRefresh: false);
+        ScheduleBackgroundPrewarm();
+    }
+
+    private void ScheduleBackgroundPrewarm()
+    {
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (!IsLoaded) return;
+            RefreshDisplaysAsync(includeGpus: true, force: false);
+            RefreshHostSystemServiceRowStatus(force: false);
+            RefreshHostDriverRowStatus(force: false);
+            RefreshHidMaestroSetting(forceRescan: false);
+            RefreshNetworkAdaptersAsync(force: false);
+            RefreshHostRemotePowerRowStatus(force: false);
+        });
     }
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
@@ -414,7 +438,7 @@ public sealed partial class SettingsPage : Page
         };
         storyboard.Begin();
 
-        EnsureTabDataLoaded(targetIndex, forceRefresh: true);
+        EnsureTabDataLoaded(targetIndex, forceRefresh: false);
         DispatcherQueue.TryEnqueue(() => PopupCornerHelper.AttachToTree(targetPanel));
     }
 
@@ -426,19 +450,19 @@ public sealed partial class SettingsPage : Page
                 _ = RefreshLocalLogSizeAsync();
                 break;
             case CaptureSecurityTabIndex:
-                RefreshDisplaysAsync(includeGpus: false);
-                RefreshHostSystemServiceRowStatus();
-                RefreshHostDriverRowStatus();
+                RefreshDisplaysAsync(includeGpus: false, force: forceRefresh);
+                RefreshHostSystemServiceRowStatus(force: forceRefresh);
+                RefreshHostDriverRowStatus(force: forceRefresh);
                 RefreshHidMaestroSetting(forceRescan: forceRefresh);
                 break;
             case RemotePowerTabIndex:
-                RefreshHostRemotePowerRowStatus();
+                RefreshHostRemotePowerRowStatus(force: forceRefresh);
                 break;
             case VideoTabIndex:
-                RefreshDisplaysAsync(includeGpus: true);
+                RefreshDisplaysAsync(includeGpus: true, force: forceRefresh);
                 break;
             case NetworkTabIndex:
-                RefreshNetworkAdaptersAsync();
+                RefreshNetworkAdaptersAsync(force: forceRefresh);
                 break;
             case DevicesTabIndex:
                 RenderDeviceManagementPanel();
@@ -457,39 +481,98 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private static void SyncComboItems(ComboBox combo, IReadOnlyList<(string Content, object Tag)> desired, int selectedIndex)
+    {
+        bool same = combo.Items.Count == desired.Count;
+        if (same)
+        {
+            for (int i = 0; i < desired.Count; i++)
+            {
+                if (combo.Items[i] is not ComboBoxItem existing ||
+                    !string.Equals(existing.Content?.ToString(), desired[i].Content, StringComparison.Ordinal) ||
+                    !Equals(existing.Tag, desired[i].Tag))
+                {
+                    same = false;
+                    break;
+                }
+            }
+        }
+
+        if (!same)
+        {
+            combo.Items.Clear();
+            foreach (var (content, tag) in desired)
+            {
+                combo.Items.Add(new ComboBoxItem { Content = content, Tag = tag });
+            }
+        }
+
+        if (selectedIndex >= 0 && selectedIndex < combo.Items.Count && combo.SelectedIndex != selectedIndex)
+        {
+            combo.SelectedIndex = selectedIndex;
+        }
+    }
+
     private void PopulateHostDisplayCombo()
     {
         var s = App.Engine.SettingsService.Settings;
-        HostDisplayCombo.Items.Clear();
+        var desired = new List<(string Content, object Tag)>();
         foreach (var d in App.Engine.Displays)
         {
-            HostDisplayCombo.Items.Add(new ComboBoxItem
-            {
-                Content = DisplayHelper.FormatDisplayOption(d, _friendlyDisplays),
-                Tag = d.Index
-            });
+            desired.Add((DisplayHelper.FormatDisplayOption(d, _friendlyDisplays), d.Index));
         }
 
-        if (HostDisplayCombo.Items.Count == 0)
+        if (desired.Count == 0)
         {
-            HostDisplayCombo.Items.Add(new ComboBoxItem
-                { Content = LocalizationService.GetString("Host_DefaultDisplay"), Tag = 0 });
+            desired.Add((LocalizationService.GetString("Host_DefaultDisplay"), 0));
         }
 
-        SelectByTag(HostDisplayCombo, P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays).ToString());
+        int preferredIndex = P2PCoordinator.PreferredHostDisplay(s, App.Engine.Displays);
+        int selectedIndex = 0;
+        for (int i = 0; i < desired.Count; i++)
+        {
+            if (desired[i].Tag is int idx && idx == preferredIndex)
+            {
+                selectedIndex = i;
+                break;
+            }
+        }
+
+        SyncComboItems(HostDisplayCombo, desired, selectedIndex);
     }
 
-    private void RefreshDisplaysAsync(bool includeGpus)
+    private void RefreshDisplaysAsync(bool includeGpus, bool force = false)
     {
-        int version = Interlocked.Increment(ref _displayRefreshVersion);
-        int gpuVersion = includeGpus ? Interlocked.Increment(ref _gpuRefreshVersion) : 0;
+        bool needDisplays = force || (!IsProbeFresh(_lastDisplaysProbeMs) && Volatile.Read(ref _displaysProbeInFlight) == 0);
+        bool needGpus = includeGpus && (force || (!IsProbeFresh(_lastGpusProbeMs) && Volatile.Read(ref _gpusProbeInFlight) == 0));
+        if (!needDisplays && !needGpus) return;
+
+        int version = needDisplays ? Interlocked.Increment(ref _displayRefreshVersion) : 0;
+        int gpuVersion = needGpus ? Interlocked.Increment(ref _gpuRefreshVersion) : 0;
+        if (needDisplays) Interlocked.Exchange(ref _displaysProbeInFlight, 1);
+        if (needGpus) Interlocked.Exchange(ref _gpusProbeInFlight, 1);
+
         _ = Task.Run(() =>
         {
-            App.Engine.RefreshDisplays();
-            var friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
-            if (includeGpus)
+            IReadOnlyDictionary<string, string>? friendly = null;
+            try
             {
-                App.Engine.RefreshGpus();
+                if (needDisplays)
+                {
+                    App.Engine.RefreshDisplays();
+                    friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
+                    _lastDisplaysProbeMs = Environment.TickCount64;
+                }
+                if (needGpus)
+                {
+                    App.Engine.RefreshGpus();
+                    _lastGpusProbeMs = Environment.TickCount64;
+                }
+            }
+            finally
+            {
+                if (needDisplays) Interlocked.Exchange(ref _displaysProbeInFlight, 0);
+                if (needGpus) Interlocked.Exchange(ref _gpusProbeInFlight, 0);
             }
             return friendly;
         }).ContinueWith(t =>
@@ -498,17 +581,28 @@ public sealed partial class SettingsPage : Page
             var friendly = t.Result;
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (!IsLoaded || version != _displayRefreshVersion) return;
-                _friendlyDisplays = friendly;
+                if (!IsLoaded) return;
+                bool applyDisplays = needDisplays && version == _displayRefreshVersion;
+                bool applyGpus = needGpus && gpuVersion == _gpuRefreshVersion;
+                if (!applyDisplays && !applyGpus) return;
+
+                if (applyDisplays && friendly != null)
+                {
+                    _friendlyDisplays = friendly;
+                }
+
                 var s = App.Engine.SettingsService.Settings;
                 bool prev = _loading;
                 _loading = true;
                 try
                 {
-                    PopulateHostDisplayCombo();
-                    PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-                    PopulateFpsCombo(s.Fps);
-                    if (includeGpus && gpuVersion == _gpuRefreshVersion)
+                    if (applyDisplays)
+                    {
+                        PopulateHostDisplayCombo();
+                        PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                        PopulateFpsCombo(s.Fps);
+                    }
+                    if (applyGpus)
                     {
                         PopulateGpuCombos();
                     }
@@ -1297,7 +1391,6 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateResolutionCombo(int currentW, int currentH)
     {
-        ClientResCombo.Items.Clear();
         var entries = new List<(int w, int h, string label)>
         {
             (1280, 720, "720p - 1280×720"),
@@ -1323,30 +1416,23 @@ public sealed partial class SettingsPage : Page
         entries = entries.OrderBy(e => (long)e.w * e.h).ToList();
         entries.Insert(0, (0, 0, LocalizationService.GetString("Set_ResAutoHost")));
 
+        var desired = new List<(string Content, object Tag)>(entries.Count + 1);
         int matchedIdx = -1;
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            ClientResCombo.Items.Add(new ComboBoxItem
-            {
-                Content = NativeOptionLabel(e.label, nativeSizes.Contains((e.w, e.h))),
-                Tag = $"{e.w}x{e.h}"
-            });
+            desired.Add((NativeOptionLabel(e.label, nativeSizes.Contains((e.w, e.h))), $"{e.w}x{e.h}"));
             if (e.w == currentW && e.h == currentH)
                 matchedIdx = i;
         }
 
         if (matchedIdx < 0)
         {
-            ClientResCombo.Items.Add(new ComboBoxItem
-            {
-                Content = LocalizationService.Format("Set_ResCustomLabel", currentW, currentH),
-                Tag = $"{currentW}x{currentH}"
-            });
-            matchedIdx = ClientResCombo.Items.Count - 1;
+            desired.Add((LocalizationService.Format("Set_ResCustomLabel", currentW, currentH), $"{currentW}x{currentH}"));
+            matchedIdx = desired.Count - 1;
         }
 
-        ClientResCombo.SelectedIndex = matchedIdx;
+        SyncComboItems(ClientResCombo, desired, matchedIdx);
     }
 
     private static string NativeOptionLabel(string label, bool isNative) =>
@@ -1354,12 +1440,10 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateFpsCombo(int currentFps)
     {
-        ClientFpsCombo.Items.Clear();
-        ClientFpsCombo.Items.Add(new ComboBoxItem
+        var desired = new List<(string Content, object Tag)>
         {
-            Content = LocalizationService.GetString("Set_FpsFollowHost"),
-            Tag = OsmiumSettings.FollowHostFps.ToString()
-        });
+            (LocalizationService.GetString("Set_FpsFollowHost"), OsmiumSettings.FollowHostFps.ToString())
+        };
         var rates = new SortedSet<int>(OsmiumSettings.StreamFpsPresets);
         if (currentFps >= OsmiumSettings.MinStreamFps && currentFps <= OsmiumSettings.MaxStreamFps)
             rates.Add(currentFps);
@@ -1368,17 +1452,17 @@ public sealed partial class SettingsPage : Page
             if (d.RefreshRate is >= 24 and <= OsmiumSettings.MaxStreamFps) rates.Add(d.RefreshRate);
         }
 
+        string currentTag = currentFps.ToString();
+        int matchedIdx = 0;
         foreach (int r in rates)
         {
             bool isNative = App.Engine.Displays.Any(d => d.RefreshRate == r);
-            ClientFpsCombo.Items.Add(new ComboBoxItem
-            {
-                Content = NativeOptionLabel(LocalizationService.Format("Settings_FrameRateFmt", r), isNative),
-                Tag = r.ToString()
-            });
+            string tag = r.ToString();
+            desired.Add((NativeOptionLabel(LocalizationService.Format("Settings_FrameRateFmt", r), isNative), tag));
+            if (tag == currentTag) matchedIdx = desired.Count - 1;
         }
 
-        SelectByTag(ClientFpsCombo, currentFps.ToString());
+        SyncComboItems(ClientFpsCombo, desired, matchedIdx);
     }
 
     private void PopulateGpuCombos()
@@ -1391,12 +1475,10 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateSingleGpuCombo(ComboBox combo, bool forEncode, string savedId, string savedName)
     {
-        combo.Items.Clear();
-        combo.Items.Add(new ComboBoxItem
+        var desired = new List<(string Content, object Tag)>
         {
-            Content = LocalizationService.GetString("Set_GpuAuto"),
-            Tag = string.Empty
-        });
+            (LocalizationService.GetString("Set_GpuAuto"), string.Empty)
+        };
 
         var gpus = App.Engine.Gpus;
         var nameTotals = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -1431,15 +1513,11 @@ public sealed partial class SettingsPage : Page
                 displayName += LocalizationService.GetString("Set_GpuNoHwDecodeSuffix");
             }
 
-            combo.Items.Add(new ComboBoxItem
-            {
-                Content = displayName,
-                Tag = gpu.Id
-            });
+            desired.Add((displayName, gpu.Id));
 
             if (!matchedSaved && string.Equals(gpu.Id, normalizedSaved, StringComparison.OrdinalIgnoreCase))
             {
-                matchedIndex = combo.Items.Count - 1;
+                matchedIndex = desired.Count - 1;
                 matchedSaved = true;
             }
         }
@@ -1449,15 +1527,11 @@ public sealed partial class SettingsPage : Page
             string missingLabel = !string.IsNullOrWhiteSpace(savedName)
                 ? LocalizationService.Format("Set_GpuUnavailableNamedFmt", savedName.Trim())
                 : LocalizationService.GetString("Set_GpuUnavailableGeneric");
-            combo.Items.Add(new ComboBoxItem
-            {
-                Content = missingLabel,
-                Tag = normalizedSaved
-            });
-            matchedIndex = combo.Items.Count - 1;
+            desired.Add((missingLabel, normalizedSaved));
+            matchedIndex = desired.Count - 1;
         }
 
-        combo.SelectedIndex = matchedIndex;
+        SyncComboItems(combo, desired, matchedIndex);
     }
 
     private void UpdateBitrateSliderBoundsAndValue()
