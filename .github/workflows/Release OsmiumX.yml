@@ -237,6 +237,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
           UPSTREAM_VER: ${{ needs.prepare-release.outputs.upstream_version }}
           IS_PRE: ${{ needs.prepare-release.outputs.is_prerelease }}
@@ -249,11 +250,12 @@ jobs:
             PRE_FLAG="--prerelease"
           fi
 
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release upload "${TAG}" release-assets/* --clobber
-            gh release edit "${TAG}" --title "${TITLE}" --notes-file release-notes.md ${PRE_FLAG}
+          if gh release view "${TAG}" -R "${GH_REPO}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* -R "${GH_REPO}" --clobber
+            gh release edit "${TAG}" -R "${GH_REPO}" --title "${TITLE}" --notes-file release-notes.md ${PRE_FLAG}
           else
             gh release create "${TAG}" release-assets/* \
+              -R "${GH_REPO}" \
               --target "${TARGET_SHA}" \
               --title "${TITLE}" \
               --notes-file release-notes.md \
