@@ -15,6 +15,12 @@ public sealed partial class SettingsPage
 
     private void RefreshInputDriverSettings()
     {
+        if (!_tabLoaded[CaptureSecurityTabIndex])
+        {
+            _hidMaestroProbe.Invalidate();
+            _driverStatusProbe.Invalidate();
+            return;
+        }
         RefreshHidMaestroSetting(forceRescan: true);
         RefreshHostDriverRowStatus(force: true);
     }

@@ -335,7 +335,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelCaptureSecurity" Spacing="12" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelCaptureSecurity" x:Load="False" Spacing="12" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelCaptureSecurityTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -706,7 +706,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelRemotePower" Spacing="12" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelRemotePower" x:Load="False" Spacing="12" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelRemotePowerTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -772,7 +772,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelVideo" Spacing="8" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelVideo" x:Load="False" Spacing="8" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelVideoTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -951,7 +951,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelAudioInput" Spacing="8" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelAudioInput" x:Load="False" Spacing="8" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelAudioInputTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -1058,7 +1058,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelNetwork" Spacing="8" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelNetwork" x:Load="False" Spacing="8" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelNetworkTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -1132,7 +1132,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelDevices" Spacing="10" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelDevices" x:Load="False" Spacing="10" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelDevicesTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -1181,7 +1181,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelAdvanced" Spacing="10" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelAdvanced" x:Load="False" Spacing="10" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelAdvancedTranslate" X="0" />
                         </StackPanel.RenderTransform>
@@ -1425,7 +1425,7 @@
                     </StackPanel>
 
 
-                    <StackPanel x:Name="PanelSponsor" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelSponsor" x:Load="False" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelSponsorTranslate" />
                         </StackPanel.RenderTransform>
@@ -1460,7 +1460,7 @@
                         </Border>
                     </StackPanel>
 
-                    <StackPanel x:Name="PanelAbout" Spacing="8" Visibility="Collapsed">
+                    <StackPanel x:Name="PanelAbout" x:Load="False" Spacing="8" Visibility="Collapsed">
                         <StackPanel.RenderTransform>
                             <TranslateTransform x:Name="PanelAboutTranslate" X="0" />
                         </StackPanel.RenderTransform>

@@ -9,6 +9,7 @@ public sealed partial class SettingsPage
 {
     private void UpdateBossKeyText()
     {
+        if (BossKeyButton == null) return;
         var settings = App.Engine.SettingsService.Settings;
         BossKeyButton.Content = BossHotkey.Format(settings.BossKeyModifiers, settings.BossKeyVirtualKey);
     }

@@ -265,10 +265,10 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>Leave empty for the official server. Takes effect immediately.</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>Connection method</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>Automatic mode selects an internet route by connection quality. LAN and manually selected routes stay fixed.</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>Automatic tries P2P first and falls back to relay; P2P only uses NAT punching without relay; Direct only disables NAT punching and relay (LAN, VPN, or public IPv6 only).</value></data>
   <data name="Set_ConnModeAuto" xml:space="preserve"><value>Automatic</value></data>
-  <data name="Set_ConnModePunch" xml:space="preserve"><value>Peer-to-peer only</value></data>
-  <data name="Set_ConnModeDirect" xml:space="preserve"><value>Direct only</value></data>
+  <data name="Set_ConnModePunch" xml:space="preserve"><value>P2P only (NAT punch)</value></data>
+  <data name="Set_ConnModeDirect" xml:space="preserve"><value>Direct only (no punch)</value></data>
   <data name="Set_ConnModeRelay" xml:space="preserve"><value>Cloud relay only</value></data>
   <data name="Set_IPv6Direct" xml:space="preserve"><value>IPv6 direct connections</value></data>
   <data name="Set_IPv6DirectDesc" xml:space="preserve"><value>Both devices must enable this for new connections to use IPv6. Direct connections use IPv4 by default. LAN connections always use IPv4.</value></data>

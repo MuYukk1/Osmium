@@ -133,7 +133,12 @@ public sealed partial class SettingsPage : Page
     private bool _suppressNavSelection = false;
     private int _currentTabIndex = 0;
     private Storyboard? _tabTransitionStoryboard;
-    private string? _localizedLanguage;
+    private string? _headerLocalizedLanguage;
+    private readonly bool[] _tabLoaded = new bool[TabCount];
+    private readonly string?[] _tabLocalizedLanguage = new string?[TabCount];
+    private readonly bool[] _tabValuesDirty = new bool[TabCount];
+    private CancellationTokenSource? _postEntryCts;
+    private CancellationTokenSource? _idleTabPreloadCts;
     private bool _sponsorQrLoaded;
     private IReadOnlyDictionary<string, string> _friendlyDisplays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private readonly AsyncProbeSlot _displaysProbe;
@@ -157,6 +162,7 @@ public sealed partial class SettingsPage : Page
     public SettingsPage()
     {
         InitializeComponent();
+        _tabLoaded[0] = true;
         _displaysProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
         _gpusProbe = new AsyncProbeSlot(HeavyProbeCacheTtlMs, IsProbePaused);
         _networkAdaptersProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
@@ -169,11 +175,13 @@ public sealed partial class SettingsPage : Page
         Unloaded += SettingsPage_Unloaded;
         LocalizationService.LanguageChanged += () => DispatcherQueue.TryEnqueue(() =>
         {
-            _localizedLanguage = null;
-            ApplyLocalization();
-            LoadValues();
+            _headerLocalizedLanguage = null;
+            Array.Clear(_tabLocalizedLanguage);
+            Array.Fill(_tabValuesDirty, true);
+            if (!_isPageActive) return;
+            ApplyHeaderLocalization();
+            EnsureTabRealized(_currentTabIndex);
             EnsureTabDataLoaded(_currentTabIndex, forceRefresh: false);
-            ScheduleBackgroundPrewarm();
         });
         if (App.MainWindowInstance != null)
         {
@@ -204,14 +212,22 @@ public sealed partial class SettingsPage : Page
         => DispatcherQueue.TryEnqueue(RenderDeviceManagementPanel);
 
     private void OnSystemServiceStatusChanged()
-        => DispatcherQueue.TryEnqueue(() => RefreshHostSystemServiceRowStatus(force: true));
+        => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!_tabLoaded[CaptureSecurityTabIndex])
+            {
+                _systemServiceProbe.Invalidate();
+                return;
+            }
+            RefreshHostSystemServiceRowStatus(force: true);
+        });
 
     private void OnRemoteSessionStateChanged()
     {
         if (App.Engine.Coordinator.IsAnyRemoteSessionActive) return;
         if (Interlocked.Exchange(ref _gpuProbeDeferredForSession, 0) == 0) return;
 
-        if (IsProbePaused())
+        if (IsProbePaused() || !_tabLoaded[VideoTabIndex])
         {
             _gpusProbe.Invalidate();
             return;
@@ -219,7 +235,7 @@ public sealed partial class SettingsPage : Page
 
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (!IsLoaded || _presentationPaused)
+            if (!IsLoaded || _presentationPaused || !_tabLoaded[VideoTabIndex])
             {
                 _gpusProbe.Invalidate();
                 return;
@@ -234,7 +250,7 @@ public sealed partial class SettingsPage : Page
     {
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (!IsLoaded || _currentTabIndex != CaptureSecurityTabIndex) return;
+            if (!IsLoaded || _currentTabIndex != CaptureSecurityTabIndex || SecHostSecurityTitle == null) return;
             SettingsScrollViewer.UpdateLayout();
             SecHostSecurityTitle.StartBringIntoView(new BringIntoViewOptions
             {
@@ -258,6 +274,60 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private static string GetTabPanelName(int index) => index switch
+    {
+        0 => "PanelGeneral",
+        1 => "PanelCaptureSecurity",
+        2 => "PanelRemotePower",
+        3 => "PanelVideo",
+        4 => "PanelAudioInput",
+        5 => "PanelNetwork",
+        6 => "PanelDevices",
+        7 => "PanelAdvanced",
+        SponsorTabIndex => "PanelSponsor",
+        _ => "PanelAbout"
+    };
+
+    private bool EnsureTabRealized(int index)
+    {
+        if (index is < 0 or >= TabCount) return false;
+        if (!_tabLoaded[index])
+        {
+            FindName(GetTabPanelName(index));
+            _tabLoaded[index] = true;
+            _tabValuesDirty[index] = true;
+        }
+
+        bool needLocalize = !string.Equals(
+            _tabLocalizedLanguage[index], LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase);
+        bool needValues = _tabValuesDirty[index] || needLocalize;
+        if (!needLocalize && !needValues) return true;
+
+        bool prev = _loading;
+        _loading = true;
+        try
+        {
+            if (needLocalize)
+            {
+                ApplyTabLocalization(index);
+                _tabLocalizedLanguage[index] = LocalizationService.ActiveLanguage;
+            }
+
+            if (needValues)
+            {
+                _tabValuesDirty[index] = false;
+                LoadTabValues(index);
+                ApplyTabHostSecurityLockState(index);
+            }
+        }
+        finally
+        {
+            _loading = prev;
+        }
+
+        return true;
+    }
+
     private void SettingsPage_Loaded(object sender, RoutedEventArgs e)
     {
         if (App.MainWindowInstance is { } window)
@@ -278,17 +348,19 @@ public sealed partial class SettingsPage : Page
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         App.Engine.SettingsService.OsdPositionLockChanged += RefreshOsdPositionLock;
 
+        Array.Fill(_tabValuesDirty, true);
+
         _loading = true;
-        if (!string.Equals(_localizedLanguage, LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(_headerLocalizedLanguage, LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase))
         {
-            ApplyLocalization();
+            ApplyHeaderLocalization();
         }
-        LoadValues();
         if (IsHostLockedTab(_currentTabIndex))
         {
             _currentTabIndex = 0;
         }
 
+        EnsureTabRealized(_currentTabIndex);
         ApplyTabSelectionImmediate(_currentTabIndex);
         if (_openAccessSecurity) RevealAccessSecurity();
         ApplyHostSecurityLockState(refreshAsync: false);
@@ -305,20 +377,7 @@ public sealed partial class SettingsPage : Page
         _isPageActive = true;
         if (!_presentationPaused)
         {
-            StartLiveHardwareWatchers();
-            if (_currentTabIndex == 0) _ = RefreshLocalLogSizeAsync();
-            else if (_currentTabIndex == RemotePowerTabIndex) RefreshHostRemotePowerRowStatus(force: true);
-            else if (_currentTabIndex == DevicesTabIndex)
-            {
-                RenderDeviceManagementPanel();
-                if (App.Engine.AccountService.IsLoggedIn) _ = RefreshSettingsDevicesAsync();
-            }
-            else if (_currentTabIndex == SponsorTabIndex && !_sponsorQrLoaded)
-            {
-                _sponsorQrLoaded = true;
-                SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
-            }
-            ScheduleBackgroundPrewarm(revalidateEntry: true);
+            SchedulePostEntryWork();
         }
     }
 
@@ -328,32 +387,93 @@ public sealed partial class SettingsPage : Page
         _presentationPaused = paused;
         if (paused)
         {
+            CancelPostEntryAndIdlePreload();
             StopLiveHardwareWatchers();
             return;
         }
 
         if (!IsLoaded) return;
-        StartLiveHardwareWatchers();
         if (wasPaused)
         {
-            if (_currentTabIndex == RemotePowerTabIndex) RefreshHostRemotePowerRowStatus(force: true);
-            ScheduleBackgroundPrewarm(revalidateEntry: true);
+            SchedulePostEntryWork();
+        }
+        else
+        {
+            StartLiveHardwareWatchers();
         }
     }
 
-    private void ScheduleBackgroundPrewarm(bool revalidateEntry = false)
+    private void CancelPostEntryAndIdlePreload()
     {
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        _postEntryCts?.Cancel();
+        _postEntryCts?.Dispose();
+        _postEntryCts = null;
+        _idleTabPreloadCts?.Cancel();
+        _idleTabPreloadCts?.Dispose();
+        _idleTabPreloadCts = null;
+    }
+
+    private void SchedulePostEntryWork()
+    {
+        CancelPostEntryAndIdlePreload();
+        var cts = new CancellationTokenSource();
+        _postEntryCts = cts;
+        // Let the 280ms sidebar slide-in animation complete smoothly before starting live hardware
+        // watchers, active-tab async queries, or idle XAML realization of inactive tabs.
+        _ = Task.Delay(320, cts.Token).ContinueWith(t =>
         {
-            if (!IsLoaded || _presentationPaused) return;
-            // Always revalidate lightweight hardware/OS state on re-entry (zero-flicker via SyncComboItems),
-            // while keeping heavy GPU/DriverStore probes on a 30s cooldown and deferring WOL/powercfg until
-            // the Remote Power tab is actually open.
-            RefreshDisplaysAsync(includeGpus: true, forceDisplays: revalidateEntry, forceGpus: false);
-            RefreshHostSystemServiceRowStatus(force: revalidateEntry);
-            RefreshHostDriverRowStatus(force: revalidateEntry);
-            RefreshHidMaestroSetting(forceRescan: false);
-            RefreshNetworkAdaptersAsync(force: revalidateEntry);
+            if (t.IsCanceled) return;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!IsLoaded || _presentationPaused || !ReferenceEquals(_postEntryCts, cts)) return;
+                StartLiveHardwareWatchers();
+                if (_tabTransitionStoryboard == null)
+                {
+                    EnsureTabDataLoaded(_currentTabIndex, forceRefresh: false);
+                }
+                ScheduleIdleTabPreload();
+            });
+        });
+    }
+
+    private void ScheduleIdleTabPreload()
+    {
+        _idleTabPreloadCts?.Cancel();
+        _idleTabPreloadCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _idleTabPreloadCts = cts;
+        QueueNextIdleTabPreload(cts, delayMs: 80);
+    }
+
+    private void QueueNextIdleTabPreload(CancellationTokenSource cts, int delayMs)
+    {
+        _ = Task.Delay(delayMs, cts.Token).ContinueWith(t =>
+        {
+            if (t.IsCanceled) return;
+            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            {
+                if (!IsLoaded || _presentationPaused || !ReferenceEquals(_idleTabPreloadCts, cts)) return;
+                if (_tabTransitionStoryboard != null)
+                {
+                    QueueNextIdleTabPreload(cts, delayMs: 320);
+                    return;
+                }
+
+                int nextTab = -1;
+                for (int i = 1; i < TabCount; i++)
+                {
+                    if (!_tabLoaded[i])
+                    {
+                        nextTab = i;
+                        break;
+                    }
+                }
+                if (nextTab < 0) return;
+
+                // Pure in-memory XAML realization + local text/value fill (no hardware/GPU probes).
+                EnsureTabRealized(nextTab);
+                QueueNextIdleTabPreload(cts, delayMs: 60);
+            });
         });
     }
 
@@ -435,7 +555,15 @@ public sealed partial class SettingsPage : Page
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!IsLoaded || _presentationPaused || !ReferenceEquals(_displayChangeDebounceCts, cts)) return;
-                    RefreshDisplaysAsync(includeGpus: true, forceDisplays: true, forceGpus: true);
+                    if (_tabLoaded[CaptureSecurityTabIndex] || _tabLoaded[VideoTabIndex])
+                    {
+                        RefreshDisplaysAsync(includeGpus: _tabLoaded[VideoTabIndex], forceDisplays: true, forceGpus: _tabLoaded[VideoTabIndex]);
+                    }
+                    else
+                    {
+                        _displaysProbe.Invalidate();
+                        _gpusProbe.Invalidate();
+                    }
                 });
             });
         });
@@ -459,8 +587,15 @@ public sealed partial class SettingsPage : Page
                 DispatcherQueue.TryEnqueue(() =>
                 {
                     if (!IsLoaded || _presentationPaused || !ReferenceEquals(_networkChangeDebounceCts, cts)) return;
-                    RefreshNetworkAdaptersAsync(force: true);
-                    if (_currentTabIndex == RemotePowerTabIndex)
+                    if (_tabLoaded[NetworkTabIndex])
+                    {
+                        RefreshNetworkAdaptersAsync(force: true);
+                    }
+                    else
+                    {
+                        _networkAdaptersProbe.Invalidate();
+                    }
+                    if (_currentTabIndex == RemotePowerTabIndex && _tabLoaded[RemotePowerTabIndex])
                     {
                         RefreshHostRemotePowerRowStatus(force: true);
                     }
@@ -499,13 +634,7 @@ public sealed partial class SettingsPage : Page
         if (NavTabCaptureSecurity == null) return;
         bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
 
-        AllowCaptureSettingsSwitch.IsEnabled = !locked;
         NavTabCaptureSecurity.IsEnabled = CanEditHostVideo;
-        HostVideoNotice.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
-        var securityVisibility = locked ? Visibility.Collapsed : Visibility.Visible;
-        SecHostSecurityTitle.Visibility = HostSecuritySettings.Visibility = securityVisibility;
-        SecHostPermissionsTitle.Visibility = HostPermissionsSettings.Visibility = securityVisibility;
-        SecHostAlertsTitle.Visibility = HostAlertsSettings.Visibility = securityVisibility;
         if (NavTabRemotePower != null)
         {
             NavTabRemotePower.IsEnabled = !locked;
@@ -516,77 +645,120 @@ public sealed partial class SettingsPage : Page
             ApplyTabSelectionImmediate(0);
         }
 
-        EnableEncryptionSwitch.IsEnabled = !locked;
-        if (EncodeGpuCombo != null)
+        for (int i = 0; i < TabCount; i++)
         {
-            EncodeGpuCombo.IsEnabled = !locked;
+            if (_tabLoaded[i]) ApplyTabHostSecurityLockState(i);
         }
 
-        DeviceAliasBox.IsEnabled = !locked;
-        CodePolicyCombo.IsEnabled = !locked;
-        UseFixedCodeSwitch.IsEnabled = !locked;
-        FixedCodeBox.IsEnabled = !locked && UseFixedCodeSwitch.IsOn;
-        FixedCodeBox.AllowReveal = !locked;
-        HostDisplayCombo.IsEnabled = !locked;
-        HostFixedFrameRateSwitch.IsEnabled = CanEditHostVideo;
-        HostDisplayBehaviorCombo.IsEnabled = !locked && WindowsCompatibility.SupportsVirtualDisplay;
-        HostCaptureAudioSwitch.IsEnabled = !locked;
-        HostAllowInputSwitch.IsEnabled = !locked;
-        HostCaptureCursorSwitch.IsEnabled = !locked;
-        HostWakeDisplayOnConnectSwitch.IsEnabled = !locked;
-        HostDisableEnergySaverSwitch.IsEnabled = !locked;
-        HostAllowPrivacyScreenSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn &&
-                                                 WindowsCompatibility.SupportsPrivacyScreen;
-        RefreshPrivacyWallpaperButtons();
-        HostAllowDriverMgmtSwitch.IsEnabled = !locked;
-        HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn;
-        ApplyHidMaestroUi();
-        HostRequireDriverConfirmSwitch.IsEnabled = !locked && HostAllowDriverMgmtSwitch.IsOn;
-        RefreshSessionClipboardControls(locked);
-        HostAllowQuickLaunchSwitch.IsEnabled = !locked;
-        bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete;
-        HostAllowRemotePowerSwitch.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
-        ConfigureWolBtn.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
-        ServiceAutoStartSwitch.IsEnabled = !locked;
-        HostNotifyOnConnectSwitch.IsEnabled = !locked;
-        HostFlashTaskbarOnConnectSwitch.IsEnabled = !locked;
-        HostPopupWindowOnConnectSwitch.IsEnabled = !locked;
-        HostPopupWindowOnlyNonSameAccountSwitch.IsEnabled = !locked;
-        HostLockWindowDuringRemoteSwitch.IsEnabled = !locked;
-        HostLockScreenAfterSessionSwitch.IsEnabled = !locked;
-        InstallSystemServiceBtn.IsEnabled = !locked && !_systemServiceOpBusy;
-        InstallDriversBtn.IsEnabled = CanManageInputDrivers;
-        InstallVddDriverBtn.IsEnabled = !locked && !_vddOpBusy && WindowsCompatibility.SupportsVirtualDisplay;
-        if (locked)
+        if (!locked && refreshAsync)
         {
-            UninstallSystemServiceBtn.IsEnabled = false;
-            UninstallDriversBtn.IsEnabled = false;
-            UninstallVddDriverBtn.IsEnabled = false;
-            RestoreWolBtn.IsEnabled = false;
-            if (BtnRefreshRemotePowerStatus != null)
+            if (_currentTabIndex == CaptureSecurityTabIndex && _tabLoaded[CaptureSecurityTabIndex])
             {
-                BtnRefreshRemotePowerStatus.IsEnabled = false;
+                RefreshHostSystemServiceRowStatus();
+                RefreshHostDriverRowStatus();
+            }
+            else if (_currentTabIndex == RemotePowerTabIndex && _tabLoaded[RemotePowerTabIndex])
+            {
+                RefreshHostRemotePowerRowStatus();
             }
         }
-        else
-        {
-            ApplyHostSystemServiceRowUi();
-            ApplyHostDriverRowUi();
-            if (refreshAsync)
-            {
-                if (_currentTabIndex == CaptureSecurityTabIndex)
-                {
-                    RefreshHostSystemServiceRowStatus();
-                    RefreshHostDriverRowStatus();
-                }
-                else if (_currentTabIndex == RemotePowerTabIndex)
-                {
-                    RefreshHostRemotePowerRowStatus();
-                }
-            }
-        }
+    }
 
-        RenderDeviceManagementPanel();
+    private void ApplyTabHostSecurityLockState(int index)
+    {
+        if (!_tabLoaded[index]) return;
+        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
+        switch (index)
+        {
+            case 0:
+                RefreshSessionClipboardControls(locked);
+                ServiceAutoStartSwitch.IsEnabled = !locked;
+                break;
+
+            case CaptureSecurityTabIndex:
+                HostVideoNotice.Visibility = locked ? Visibility.Visible : Visibility.Collapsed;
+                var securityVisibility = locked ? Visibility.Collapsed : Visibility.Visible;
+                SecHostSecurityTitle.Visibility = HostSecuritySettings.Visibility = securityVisibility;
+                SecHostPermissionsTitle.Visibility = HostPermissionsSettings.Visibility = securityVisibility;
+                SecHostAlertsTitle.Visibility = HostAlertsSettings.Visibility = securityVisibility;
+
+                DeviceAliasBox.IsEnabled = !locked;
+                CodePolicyCombo.IsEnabled = !locked;
+                UseFixedCodeSwitch.IsEnabled = !locked;
+                FixedCodeBox.IsEnabled = !locked && UseFixedCodeSwitch.IsOn;
+                FixedCodeBox.AllowReveal = !locked;
+                HostDisplayCombo.IsEnabled = !locked;
+                HostFixedFrameRateSwitch.IsEnabled = CanEditHostVideo;
+                HostDisplayBehaviorCombo.IsEnabled = !locked && WindowsCompatibility.SupportsVirtualDisplay;
+                HostCaptureAudioSwitch.IsEnabled = !locked;
+                HostAllowInputSwitch.IsEnabled = !locked;
+                TermMinutes.IsEnabled = OpenLocalTerm.IsEnabled = !locked;
+                HostCaptureCursorSwitch.IsEnabled = !locked;
+                HostWakeDisplayOnConnectSwitch.IsEnabled = !locked;
+                HostDisableEnergySaverSwitch.IsEnabled = !locked;
+                HostAllowPrivacyScreenSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn &&
+                                                         WindowsCompatibility.SupportsPrivacyScreen;
+                RefreshPrivacyWallpaperButtons();
+                HostAllowDriverMgmtSwitch.IsEnabled = !locked;
+                HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && HostAllowInputSwitch.IsOn;
+                ApplyHidMaestroUi();
+                HostRequireDriverConfirmSwitch.IsEnabled = !locked && HostAllowDriverMgmtSwitch.IsOn;
+                RefreshSessionClipboardControls(locked);
+                HostAllowQuickLaunchSwitch.IsEnabled = !locked;
+                HostNotifyOnConnectSwitch.IsEnabled = !locked;
+                HostFlashTaskbarOnConnectSwitch.IsEnabled = !locked;
+                HostPopupWindowOnConnectSwitch.IsEnabled = !locked;
+                HostPopupWindowOnlyNonSameAccountSwitch.IsEnabled = !locked;
+                HostLockWindowDuringRemoteSwitch.IsEnabled = !locked;
+                HostLockScreenAfterSessionSwitch.IsEnabled = !locked;
+                InstallSystemServiceBtn.IsEnabled = !locked && !_systemServiceOpBusy;
+                InstallDriversBtn.IsEnabled = CanManageInputDrivers;
+                InstallVddDriverBtn.IsEnabled = !locked && !_vddOpBusy && WindowsCompatibility.SupportsVirtualDisplay;
+                if (locked)
+                {
+                    UninstallSystemServiceBtn.IsEnabled = false;
+                    UninstallDriversBtn.IsEnabled = false;
+                    UninstallVddDriverBtn.IsEnabled = false;
+                }
+                else
+                {
+                    ApplyHostSystemServiceRowUi();
+                    ApplyHostDriverRowUi();
+                }
+                break;
+
+            case RemotePowerTabIndex:
+                bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete;
+                HostAllowRemotePowerSwitch.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
+                ConfigureWolBtn.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
+                if (locked)
+                {
+                    RestoreWolBtn.IsEnabled = false;
+                    if (BtnRefreshRemotePowerStatus != null) BtnRefreshRemotePowerStatus.IsEnabled = false;
+                    _remotePowerProbe.Invalidate();
+                }
+                else if (BtnRefreshRemotePowerStatus != null)
+                {
+                    BtnRefreshRemotePowerStatus.IsEnabled = !_wolOpBusy;
+                }
+                break;
+
+            case VideoTabIndex:
+                if (EncodeGpuCombo != null) EncodeGpuCombo.IsEnabled = !locked;
+                break;
+
+            case NetworkTabIndex:
+                EnableEncryptionSwitch.IsEnabled = !locked;
+                break;
+
+            case DevicesTabIndex:
+                RenderDeviceManagementPanel();
+                break;
+
+            case 7:
+                AllowCaptureSettingsSwitch.IsEnabled = !locked;
+                break;
+        }
     }
 
     private void SettingsTabViewport_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -641,6 +813,7 @@ public sealed partial class SettingsPage : Page
 
     private void ApplyTabSelectionImmediate(int targetIndex)
     {
+        EnsureTabRealized(targetIndex);
         _currentTabIndex = targetIndex;
         _suppressNavSelection = true;
         SettingsNavView.SelectedItem = GetNavItem(targetIndex);
@@ -648,7 +821,9 @@ public sealed partial class SettingsPage : Page
 
         for (int i = 0; i < TabCount; i++)
         {
+            if (!_tabLoaded[i]) continue;
             var (panel, translate) = GetTabParts(i);
+            if (panel == null || translate == null) continue;
             panel.Visibility = i == targetIndex ? Visibility.Visible : Visibility.Collapsed;
             panel.Opacity = 1.0;
             translate.X = 0;
@@ -662,6 +837,7 @@ public sealed partial class SettingsPage : Page
         if (targetIndex == previousIndex) return;
 
         _tabTransitionStoryboard?.Stop();
+        EnsureTabRealized(targetIndex);
         _currentTabIndex = targetIndex;
 
         StackPanel? targetPanel = null;
@@ -669,7 +845,9 @@ public sealed partial class SettingsPage : Page
 
         for (int i = 0; i < TabCount; i++)
         {
+            if (!_tabLoaded[i]) continue;
             var (panel, translate) = GetTabParts(i);
+            if (panel == null || translate == null) continue;
             if (i == targetIndex)
             {
                 targetPanel = panel;
@@ -724,28 +902,31 @@ public sealed partial class SettingsPage : Page
         storyboard.Children.Add(fadeAnim);
 
         _tabTransitionStoryboard = storyboard;
+        int capturedTabIndex = targetIndex;
         storyboard.Completed += (_, _) =>
         {
             if (!ReferenceEquals(_tabTransitionStoryboard, storyboard)) return;
             targetTranslate.X = 0;
             targetPanel.Opacity = 1.0;
             _tabTransitionStoryboard = null;
+            if (IsLoaded && !_presentationPaused && _currentTabIndex == capturedTabIndex)
+            {
+                EnsureTabDataLoaded(capturedTabIndex, forceRefresh: false);
+            }
         };
         storyboard.Begin();
-
-        EnsureTabDataLoaded(targetIndex, forceRefresh: false);
-        DispatcherQueue.TryEnqueue(() => PopupCornerHelper.AttachToTree(targetPanel));
     }
 
     private void EnsureTabDataLoaded(int tabIndex, bool forceRefresh = false)
     {
+        if (!_tabLoaded[tabIndex]) return;
         switch (tabIndex)
         {
             case 0:
                 _ = RefreshLocalLogSizeAsync();
                 break;
             case CaptureSecurityTabIndex:
-                RefreshDisplaysAsync(includeGpus: false, forceDisplays: forceRefresh, forceGpus: false);
+                RefreshDisplaysOnlyAsync(force: forceRefresh);
                 RefreshHostSystemServiceRowStatus(force: forceRefresh);
                 RefreshHostDriverRowStatus(force: forceRefresh);
                 RefreshHidMaestroSetting(forceRescan: forceRefresh);
@@ -754,7 +935,13 @@ public sealed partial class SettingsPage : Page
                 RefreshHostRemotePowerRowStatus(force: forceRefresh);
                 break;
             case VideoTabIndex:
-                RefreshDisplaysAsync(includeGpus: true, forceDisplays: forceRefresh, forceGpus: forceRefresh);
+                RefreshDisplaysOnlyAsync(force: forceRefresh);
+                // Startup already enumerated GPUs via EngineService.Initialize(); avoid D3D11CreateDevice
+                // stalls on normal tab visits unless startup list is empty or a display hot-plug invalidated it.
+                if (forceRefresh || App.Engine.Gpus.Count == 0)
+                {
+                    RefreshGpusAsync(force: forceRefresh);
+                }
                 break;
             case NetworkTabIndex:
                 RefreshNetworkAdaptersAsync(force: forceRefresh);
@@ -858,6 +1045,7 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateHostDisplayCombo()
     {
+        if (HostDisplayCombo == null) return;
         var s = App.Engine.SettingsService.Settings;
         var desired = new List<(string Content, object Tag)>();
         foreach (var d in App.Engine.Displays)
@@ -909,9 +1097,12 @@ public sealed partial class SettingsPage : Page
                     _loading = true;
                     try
                     {
-                        PopulateHostDisplayCombo();
-                        PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-                        PopulateFpsCombo(s.Fps);
+                        if (_tabLoaded[CaptureSecurityTabIndex]) PopulateHostDisplayCombo();
+                        if (_tabLoaded[VideoTabIndex])
+                        {
+                            PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                            PopulateFpsCombo(s.Fps);
+                        }
                     }
                     finally
                     {
@@ -993,7 +1184,7 @@ public sealed partial class SettingsPage : Page
         _ => NavTabAbout
     };
 
-    private (StackPanel Panel, TranslateTransform Translate) GetTabParts(int index) => index switch
+    private (StackPanel? Panel, TranslateTransform? Translate) GetTabParts(int index) => index switch
     {
         0 => (PanelGeneral, PanelGeneralTranslate),
         1 => (PanelCaptureSecurity, PanelCaptureSecurityTranslate),
@@ -1007,159 +1198,195 @@ public sealed partial class SettingsPage : Page
         _ => (PanelAbout, PanelAboutTranslate)
     };
 
-    private void LoadValues()
+    private void LoadTabValues(int tabIndex)
     {
+        if (!_tabLoaded[tabIndex]) return;
         bool prev = _loading;
         _loading = true;
 
-        var s = App.Engine.SettingsService.Settings;
-        var id = App.Engine.SettingsService.Identity;
+        try
+        {
+            var s = App.Engine.SettingsService.Settings;
+            var id = App.Engine.SettingsService.Identity;
+            bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
 
-        PopulateHostDisplayCombo();
-        HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(s.HostDisplayBehavior)
-            ? (int)s.HostDisplayBehavior
-            : (int)HostDisplayBehavior.Unchanged;
-        UpdateHostDisplayBehaviorDescription();
+            switch (tabIndex)
+            {
+                case 0:
+                    SelectByTag(LanguageCombo, s.Language);
+                    SelectByTag(ThemeCombo, ((int)s.UiTheme).ToString());
+                    SelectByTag(UiDisplayModeCombo, ((int)s.UiDisplayMode).ToString());
+                    KeepAwakeSwitch.IsOn = s.KeepAwake;
+                    CrashReportingSwitch.IsOn = Osmium.Core.Services.CrashReports.Enabled;
+                    CloseToTraySwitch.IsOn = s.CloseToTray;
+                    ConfirmRemoteWindowCloseSwitch.IsOn = s.ConfirmRemoteWindowClose;
+                    HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
+                    ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
+                    SessionClipboardSwitch.IsOn = s.AllowSessionClipboard;
+                    RefreshSessionClipboardControls(locked);
+                    SharedClipboardDefaultSwitch.IsOn = s.EnableSharedClipboard;
+                    SharedClipboardImagesSwitch.IsOn = s.SharedClipboardSyncImages;
+                    SharedClipboardMaxSizeBox.Value = Math.Clamp(s.SharedClipboardMaxSizeMb, 1, 64);
+                    FileTransferDefaultSwitch.IsOn = s.EnableFileTransfer;
+                    SelectByTag(FileTransferDirectionCombo, ((int)s.FileTransferDirection).ToString());
+                    AllowStandaloneFileTransferSwitch.IsOn = s.AllowStandaloneFiles;
+                    LaunchOnStartupSwitch.IsOn = StartupHelper.IsAutoStartEnabled();
+                    ServiceAutoStartSwitch.IsOn = StartupHelper.IsServiceAutoStartEnabled();
+                    UpdateServiceAutoStartRowVisibility();
+                    break;
 
-        SelectByTag(HostMaxResCombo, $"{s.HostMaxWidth}x{s.HostMaxHeight}");
-        HostLimitVideoRatesSwitch.IsOn = s.HostLimitVideoRates;
-        HostFixedFrameRateSwitch.IsOn = s.HostFixedFrameRate;
-        HostVideoRateLimits.Visibility = s.HostLimitVideoRates ? Visibility.Visible : Visibility.Collapsed;
-        SelectByTag(HostMaxFpsCombo, Math.Clamp(s.HostMaxFps, OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps).ToString());
-        HostBitrateSlider.Value = Math.Clamp(s.HostMaxBitrateKbps, 2000, 500000);
-        HostBitrateLabel.Text = LocalizationService.Format("Settings_HostBitrateFmt", HostBitrateSlider.Value / 1000.0);
+                case CaptureSecurityTabIndex:
+                    PopulateHostDisplayCombo();
+                    HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(s.HostDisplayBehavior)
+                        ? (int)s.HostDisplayBehavior
+                        : (int)HostDisplayBehavior.Unchanged;
+                    UpdateHostDisplayBehaviorDescription();
 
-        SelectByTag(HostCodecCombo, ((int)s.HostCodec).ToString());
-        SelectByTag(HostEncoderModeCombo, ((int)s.HostEncoderMode).ToString());
+                    SelectByTag(HostMaxResCombo, $"{s.HostMaxWidth}x{s.HostMaxHeight}");
+                    HostLimitVideoRatesSwitch.IsOn = s.HostLimitVideoRates;
+                    HostFixedFrameRateSwitch.IsOn = s.HostFixedFrameRate;
+                    HostVideoRateLimits.Visibility = s.HostLimitVideoRates ? Visibility.Visible : Visibility.Collapsed;
+                    SelectByTag(HostMaxFpsCombo, Math.Clamp(s.HostMaxFps, OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps).ToString());
+                    HostBitrateSlider.Value = Math.Clamp(s.HostMaxBitrateKbps, 2000, 500000);
+                    HostBitrateLabel.Text = LocalizationService.Format("Settings_HostBitrateFmt", HostBitrateSlider.Value / 1000.0);
 
-        DeviceAliasBox.Text = id.DeviceName;
-        SelectByTag(CodePolicyCombo, ((int)id.RefreshPolicy).ToString());
-        UseFixedCodeSwitch.IsOn = id.UseFixedAccessCode;
-        FixedCodeBox.Password = id.FixedAccessCode;
-        bool locked = App.Engine.Coordinator.IsHostSettingsLocked;
-        FixedCodeBox.IsEnabled = !locked && id.UseFixedAccessCode;
-        FixedCodeBox.AllowReveal = !locked;
+                    SelectByTag(HostCodecCombo, ((int)s.HostCodec).ToString());
+                    SelectByTag(HostEncoderModeCombo, ((int)s.HostEncoderMode).ToString());
 
-        HostCaptureAudioSwitch.IsOn = s.HostCaptureAudio;
-        HostAllowInputSwitch.IsOn = s.HostAllowInputControl;
-        TermMinutes.Value = Math.Clamp(s.TerminalIdleMinutes, 1, 10080);
-        TermMinutes.IsEnabled = OpenLocalTerm.IsEnabled = !App.Engine.Coordinator.IsHostSettingsLocked;
-        HostCaptureCursorSwitch.IsOn = s.HostCaptureCursor;
-        HostWakeDisplayOnConnectSwitch.IsOn = s.HostWakeDisplayOnConnect;
-        HostDisableEnergySaverSwitch.IsOn = s.HostDisableEnergySaverDuringSession;
-        HostAllowPrivacyScreenSwitch.IsOn = s.HostAllowPrivacyScreen;
-        HostAllowPrivacyScreenSwitch.IsEnabled = !locked && s.HostAllowInputControl &&
-                                                  WindowsCompatibility.SupportsPrivacyScreen;
-        var privacyVisibility = WindowsCompatibility.SupportsPrivacyScreen ? Visibility.Visible : Visibility.Collapsed;
-        HostPrivacyScreenDivider.Visibility = RowHostAllowPrivacyScreen.Visibility = privacyVisibility;
-        HostPrivacyWallpaperDivider.Visibility = RowHostPrivacyWallpaper.Visibility = privacyVisibility;
-        RefreshPrivacyWallpaperButtons();
-        HostAllowDriverMgmtSwitch.IsOn = s.HostAllowRemoteDriverMgmt;
-        HostAllowVirtualKeyboardSwitch.IsOn = s.HostAllowVirtualKeyboard;
-        HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && s.HostAllowInputControl;
-        ApplyHidMaestroUi();
-        HostRequireDriverConfirmSwitch.IsOn = s.HostRequireDriverConfirm;
-        HostRequireDriverConfirmSwitch.IsEnabled = !locked && s.HostAllowRemoteDriverMgmt;
-        HostAllowFileTransferSwitch.IsOn = s.HostAllowFileTransfer;
-        AllowStandaloneFileTransferSwitch.IsOn = s.AllowStandaloneFiles;
-        HostAllowQuickLaunchSwitch.IsOn = s.HostAllowQuickLaunch;
-        HostAllowRemotePowerSwitch.IsOn = s.HostAllowRemotePower;
-        HostNotifyOnConnectSwitch.IsOn = s.HostNotifyOnConnect;
-        HostFlashTaskbarOnConnectSwitch.IsOn = s.HostFlashTaskbarOnConnect;
-        HostPopupWindowOnConnectSwitch.IsOn = s.HostPopupWindowOnConnect;
-        HostPopupWindowOnlyNonSameAccountSwitch.IsOn =
-            s.HostPopupWindowOnConnect && s.HostPopupWindowOnlyNonSameAccount;
-        HostLockWindowDuringRemoteSwitch.IsOn = s.HostLockWindowDuringRemote;
-        HostLockScreenAfterSessionSwitch.IsOn = s.HostLockScreenAfterSession;
-        ApplyHostSystemServiceRowUi();
-        ApplyHostDriverRowUi();
+                    DeviceAliasBox.Text = id.DeviceName;
+                    SelectByTag(CodePolicyCombo, ((int)id.RefreshPolicy).ToString());
+                    UseFixedCodeSwitch.IsOn = id.UseFixedAccessCode;
+                    FixedCodeBox.Password = id.FixedAccessCode;
+                    FixedCodeBox.IsEnabled = !locked && id.UseFixedAccessCode;
+                    FixedCodeBox.AllowReveal = !locked;
 
-        SignalingServerBox.Text = s.SignalingServerOverride;
-        StunPortBox.Value = s.StunPortOverride;
-        PopulatePacketSizeCombo(s.PacketSize);
-        SelectByTag(NetworkAdapterPolicyCombo, ((int)s.NetworkAdapterPolicy).ToString());
-        PopulateNetworkAdapterCombo(s.PreferredNetworkAdapterId);
-        RowPreferredNetworkAdapter.Visibility = s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
-            ? Visibility.Visible : Visibility.Collapsed;
-        BypassProxySwitch.IsOn = s.BypassLocalProxy;
-        SelectByTag(ConnectionModeCombo, ((int)s.ConnectionMode).ToString());
-        AutomaticRelayFallbackSwitch.IsOn = s.AutomaticRelayFallback;
-        IPv6DirectSwitch.IsOn = s.EnableIPv6Direct;
-        ConservativeNatPunchSwitch.IsOn = s.ConservativeNatPunch;
-        EnableEncryptionSwitch.IsOn = s.EnableEncryption;
+                    HostCaptureAudioSwitch.IsOn = s.HostCaptureAudio;
+                    HostAllowInputSwitch.IsOn = s.HostAllowInputControl;
+                    TermMinutes.Value = Math.Clamp(s.TerminalIdleMinutes, 1, 10080);
+                    TermMinutes.IsEnabled = OpenLocalTerm.IsEnabled = !locked;
+                    HostCaptureCursorSwitch.IsOn = s.HostCaptureCursor;
+                    HostWakeDisplayOnConnectSwitch.IsOn = s.HostWakeDisplayOnConnect;
+                    HostDisableEnergySaverSwitch.IsOn = s.HostDisableEnergySaverDuringSession;
+                    HostAllowPrivacyScreenSwitch.IsOn = s.HostAllowPrivacyScreen;
+                    HostAllowPrivacyScreenSwitch.IsEnabled = !locked && s.HostAllowInputControl &&
+                                                              WindowsCompatibility.SupportsPrivacyScreen;
+                    var privacyVisibility = WindowsCompatibility.SupportsPrivacyScreen ? Visibility.Visible : Visibility.Collapsed;
+                    HostPrivacyScreenDivider.Visibility = RowHostAllowPrivacyScreen.Visibility = privacyVisibility;
+                    HostPrivacyWallpaperDivider.Visibility = RowHostPrivacyWallpaper.Visibility = privacyVisibility;
+                    RefreshPrivacyWallpaperButtons();
+                    HostAllowDriverMgmtSwitch.IsOn = s.HostAllowRemoteDriverMgmt;
+                    HostAllowVirtualKeyboardSwitch.IsOn = s.HostAllowVirtualKeyboard;
+                    HostAllowVirtualKeyboardSwitch.IsEnabled = !locked && s.HostAllowInputControl;
+                    ApplyHidMaestroUi();
+                    HostRequireDriverConfirmSwitch.IsOn = s.HostRequireDriverConfirm;
+                    HostRequireDriverConfirmSwitch.IsEnabled = !locked && s.HostAllowRemoteDriverMgmt;
+                    HostAllowFileTransferSwitch.IsOn = s.HostAllowFileTransfer;
+                    HostAllowQuickLaunchSwitch.IsOn = s.HostAllowQuickLaunch;
+                    HostNotifyOnConnectSwitch.IsOn = s.HostNotifyOnConnect;
+                    HostFlashTaskbarOnConnectSwitch.IsOn = s.HostFlashTaskbarOnConnect;
+                    HostPopupWindowOnConnectSwitch.IsOn = s.HostPopupWindowOnConnect;
+                    HostPopupWindowOnlyNonSameAccountSwitch.IsOn =
+                        s.HostPopupWindowOnConnect && s.HostPopupWindowOnlyNonSameAccount;
+                    HostLockWindowDuringRemoteSwitch.IsOn = s.HostLockWindowDuringRemote;
+                    HostLockScreenAfterSessionSwitch.IsOn = s.HostLockScreenAfterSession;
+                    ApplyHostSystemServiceRowUi();
+                    ApplyHostDriverRowUi();
+                    break;
 
-        PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-        if (s.Fps != OsmiumSettings.FollowHostFps)
-            s.Fps = OsmiumSettings.ResolveStreamFps(s.Fps);
-        PopulateFpsCombo(s.Fps);
+                case RemotePowerTabIndex:
+                    HostAllowRemotePowerSwitch.IsOn = s.HostAllowRemotePower;
+                    break;
 
-        UnlockBitrateSwitch.IsOn = s.UnlockBitrate;
-        AutoAdjustBitrateSwitch.IsOn = s.AutoAdjustBitrate;
-        UpdateBitrateSliderBoundsAndValue();
+                case VideoTabIndex:
+                    PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                    if (s.Fps != OsmiumSettings.FollowHostFps)
+                        s.Fps = OsmiumSettings.ResolveStreamFps(s.Fps);
+                    PopulateFpsCombo(s.Fps);
 
-        SelectByTag(WindowModeCombo, ((int)s.WindowMode).ToString());
-        SelectByTag(DisplayModeCombo, ((int)s.DisplayMode).ToString());
-        SelectByTag(ClientCodecCombo, ((int)s.VideoCodec).ToString());
-        SelectByTag(ClientDecoderCombo, ((int)s.VideoDecoderMode).ToString());
-        PopulateGpuCombos();
-        SelectByTag(AudioChannelsCombo, ((int)s.AudioChannels).ToString());
-        UpdateBossKeyText();
-        SelectByTag(LanguageCombo, s.Language);
-        SelectByTag(ThemeCombo, ((int)s.UiTheme).ToString());
-        SelectByTag(UiDisplayModeCombo, ((int)s.UiDisplayMode).ToString());
+                    UnlockBitrateSwitch.IsOn = s.UnlockBitrate;
+                    AutoAdjustBitrateSwitch.IsOn = s.AutoAdjustBitrate;
+                    UpdateBitrateSliderBoundsAndValue();
 
-        VsyncSwitch.IsOn = s.EnableVsync;
-        FramePacingSwitch.IsOn = s.EnableFramePacing;
-        FramePacingSwitch.IsEnabled = s.EnableVsync;
-        EnableHdrSwitch.IsOn = s.EnableHdr;
-        EnableYuv444Switch.IsOn = s.EnableYuv444;
-        PerfOverlaySwitch.IsOn = s.ShowPerformanceOverlay;
-        RefreshOsdPositionLock();
-        ConnWarningsSwitch.IsOn = s.ShowConnectionWarnings;
-        ConfWarningsSwitch.IsOn = s.ShowConfigurationWarnings;
+                    SelectByTag(WindowModeCombo, ((int)s.WindowMode).ToString());
+                    SelectByTag(DisplayModeCombo, ((int)s.DisplayMode).ToString());
+                    SelectByTag(ClientCodecCombo, ((int)s.VideoCodec).ToString());
+                    SelectByTag(ClientDecoderCombo, ((int)s.VideoDecoderMode).ToString());
+                    PopulateGpuCombos();
 
-        MuteHostSpeakersSwitch.IsOn = s.MuteHostSpeakers;
-        MuteOnFocusLossSwitch.IsOn = s.MuteOnFocusLoss;
+                    VsyncSwitch.IsOn = s.EnableVsync;
+                    FramePacingSwitch.IsOn = s.EnableFramePacing;
+                    FramePacingSwitch.IsEnabled = s.EnableVsync;
+                    EnableHdrSwitch.IsOn = s.EnableHdr;
+                    EnableYuv444Switch.IsOn = s.EnableYuv444;
+                    PerfOverlaySwitch.IsOn = s.ShowPerformanceOverlay;
+                    RefreshOsdPositionLock();
+                    ConnWarningsSwitch.IsOn = s.ShowConnectionWarnings;
+                    ConfWarningsSwitch.IsOn = s.ShowConfigurationWarnings;
+                    break;
 
-        AbsMouseSwitch.IsOn = s.AbsoluteMouseMode;
-        AbsTouchSwitch.IsOn = s.AbsoluteTouchMode;
-        SwapMouseSwitch.IsOn = s.SwapMouseButtons;
-        ReverseScrollSwitch.IsOn = s.ReverseScrollDirection;
-        MultiControllerSwitch.IsOn = s.MultiController;
-        SwapFaceButtonsSwitch.IsOn = s.SwapFaceButtons;
-        GamepadMouseSwitch.IsOn = s.GamepadMouse;
-        BackgroundGamepadSwitch.IsOn = s.BackgroundGamepad;
-        KeepAwakeSwitch.IsOn = s.KeepAwake;
-        CrashReportingSwitch.IsOn = Osmium.Core.Services.CrashReports.Enabled;
-        CloseToTraySwitch.IsOn = s.CloseToTray;
-        ConfirmRemoteWindowCloseSwitch.IsOn = s.ConfirmRemoteWindowClose;
-        HideToTrayOnMinimizeSwitch.IsOn = s.HideToTrayOnMinimize;
-        ShowLaunchAnimationSwitch.IsOn = s.ShowLaunchAnimation;
-        SessionClipboardSwitch.IsOn = s.AllowSessionClipboard;
-        RefreshSessionClipboardControls(locked);
-        SharedClipboardDefaultSwitch.IsOn = s.EnableSharedClipboard;
-        SharedClipboardImagesSwitch.IsOn = s.SharedClipboardSyncImages;
-        SharedClipboardMaxSizeBox.Value = Math.Clamp(s.SharedClipboardMaxSizeMb, 1, 64);
-        FileTransferDefaultSwitch.IsOn = s.EnableFileTransfer;
-        SelectByTag(FileTransferDirectionCombo, ((int)s.FileTransferDirection).ToString());
-        ShowSidebarDevicesSwitch.IsOn = s.ShowSameAccountDevicesInSidebar;
-        ShowLocalDeviceSwitch.IsOn = s.ShowLocalDeviceInSidebar;
-        LaunchOnStartupSwitch.IsOn = StartupHelper.IsAutoStartEnabled();
-        ServiceAutoStartSwitch.IsOn = StartupHelper.IsServiceAutoStartEnabled();
-        UpdateServiceAutoStartRowVisibility();
-        RenderDeviceManagementPanel();
-        AboutBuildText.Text = AppVersionInfo.BuildIdentifier;
-        LoadAdvancedValues();
+                case 4:
+                    SelectByTag(AudioChannelsCombo, ((int)s.AudioChannels).ToString());
+                    UpdateBossKeyText();
+                    MuteHostSpeakersSwitch.IsOn = s.MuteHostSpeakers;
+                    MuteOnFocusLossSwitch.IsOn = s.MuteOnFocusLoss;
+                    AbsMouseSwitch.IsOn = s.AbsoluteMouseMode;
+                    AbsTouchSwitch.IsOn = s.AbsoluteTouchMode;
+                    SwapMouseSwitch.IsOn = s.SwapMouseButtons;
+                    ReverseScrollSwitch.IsOn = s.ReverseScrollDirection;
+                    MultiControllerSwitch.IsOn = s.MultiController;
+                    SwapFaceButtonsSwitch.IsOn = s.SwapFaceButtons;
+                    GamepadMouseSwitch.IsOn = s.GamepadMouse;
+                    BackgroundGamepadSwitch.IsOn = s.BackgroundGamepad;
+                    break;
 
-        _loading = prev;
+                case NetworkTabIndex:
+                    SignalingServerBox.Text = s.SignalingServerOverride;
+                    StunPortBox.Value = s.StunPortOverride;
+                    PopulatePacketSizeCombo(s.PacketSize);
+                    SelectByTag(NetworkAdapterPolicyCombo, ((int)s.NetworkAdapterPolicy).ToString());
+                    PopulateNetworkAdapterCombo(s.PreferredNetworkAdapterId);
+                    RowPreferredNetworkAdapter.Visibility = s.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
+                        ? Visibility.Visible : Visibility.Collapsed;
+                    BypassProxySwitch.IsOn = s.BypassLocalProxy;
+                    SelectByTag(ConnectionModeCombo, ((int)s.ConnectionMode).ToString());
+                    AutomaticRelayFallbackSwitch.IsOn = s.AutomaticRelayFallback;
+                    IPv6DirectSwitch.IsOn = s.EnableIPv6Direct;
+                    ConservativeNatPunchSwitch.IsOn = s.ConservativeNatPunch;
+                    EnableEncryptionSwitch.IsOn = s.EnableEncryption;
+                    break;
+
+                case DevicesTabIndex:
+                    ShowSidebarDevicesSwitch.IsOn = s.ShowSameAccountDevicesInSidebar;
+                    ShowLocalDeviceSwitch.IsOn = s.ShowLocalDeviceInSidebar;
+                    RenderDeviceManagementPanel();
+                    break;
+
+                case 7:
+                    LoadAdvancedValues();
+                    break;
+
+                case SponsorTabIndex:
+                    if (!_sponsorQrLoaded)
+                    {
+                        _sponsorQrLoaded = true;
+                        SponsorQrImage.Source = QrCodeBitmap.Create(SponsorLink.NavigateUri.AbsoluteUri, targetPixels: 224);
+                    }
+                    break;
+
+                case 9:
+                    AboutBuildText.Text = AppVersionInfo.BuildIdentifier;
+                    break;
+            }
+        }
+        finally
+        {
+            _loading = prev;
+        }
     }
 
-    private void ApplyLocalization()
+    private void ApplyHeaderLocalization()
     {
-        bool prev = _loading;
-        _loading = true;
-        _localizedLanguage = LocalizationService.ActiveLanguage;
-
+        _headerLocalizedLanguage = LocalizationService.ActiveLanguage;
         SettingsTitleText.Text = LocalizationService.GetString("Settings_PageTitle");
         NavTabGeneral.Content = LocalizationService.GetString("Tab_General");
         NavTabCaptureSecurity.Content = LocalizationService.GetString("Tab_CaptureSecurity");
@@ -1171,345 +1398,383 @@ public sealed partial class SettingsPage : Page
         NavTabAdvanced.Content = LocalizationService.GetString("Tab_Advanced");
         NavTabSponsor.Content = LocalizationService.GetString("Tab_Sponsor");
         NavTabAbout.Content = LocalizationService.GetString("Tab_About");
-        SponsorLink.Content = LocalizationService.GetString("Set_SponsorLink");
-        SponsorQrHint.Text = LocalizationService.GetString("Set_SponsorQrHint");
-        AutomationProperties.SetName(SponsorQrImage, SponsorQrHint.Text);
+    }
 
-        RowLanguage.Title = LocalizationService.GetString("Set_Language");
-        RowTheme.Title = LocalizationService.GetString("Set_Theme");
-        LocalizeBackgroundSettings();
-        RowUiDisplayMode.Title = LocalizationService.GetString("Set_UiMode");
-        RowKeepAwake.Title = LocalizationService.GetString("Set_KeepAwake");
-        RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
-        RowCloseToTray.Title = LocalizationService.GetString("Set_CloseToTray");
-        RowConfirmRemoteWindowClose.Title = LocalizationService.GetString("Set_ConfirmRemoteWindowClose");
-        RowHideToTrayOnMinimize.Title = LocalizationService.GetString("Set_HideToTrayOnMinimize");
-        RowShowLaunchAnimation.Title = LocalizationService.GetString("Set_ShowLaunchAnimation");
-        AutomationProperties.SetName(ShowLaunchAnimationSwitch, RowShowLaunchAnimation.Title);
-        RowLaunchOnStartup.Title = LocalizationService.GetString("Set_AutoStart");
-        RowLaunchOnStartup.Description = LocalizationService.GetString("Set_AutoStartDesc");
-        RowServiceAutoStart.Title = LocalizationService.GetString("Set_ServiceAutoStart");
-        RowServiceAutoStart.Description = LocalizationService.GetString("Set_ServiceAutoStartDesc");
-
-        SecClipboardTransferTitle.Text = LocalizationService.GetString("Set_SecClipboardTransfer");
-        RowSessionClipboard.Title = LocalizationService.GetString("Set_SessionClipboard");
-        RefreshSessionClipboardControls(App.Engine.Coordinator.IsHostSettingsLocked);
-        AutomationProperties.SetName(SessionClipboardSwitch, RowSessionClipboard.Title);
-        RowSharedClipboardDefault.Title = LocalizationService.GetString("Set_SharedClipboardDefault");
-        RowSharedClipboardDefault.Description = LocalizationService.GetString("Set_SharedClipboardDefaultDesc");
-        RowSharedClipboardImages.Title = LocalizationService.GetString("Set_SharedClipboardImages");
-        RowSharedClipboardImages.Description = LocalizationService.GetString("Set_SharedClipboardImagesDesc");
-        RowSharedClipboardMaxSize.Title = LocalizationService.GetString("Set_SharedClipboardMaxSize");
-        RowSharedClipboardMaxSize.Description = LocalizationService.GetString("Set_SharedClipboardMaxSizeDesc");
-        AutomationProperties.SetName(SharedClipboardMaxSizeBox, RowSharedClipboardMaxSize.Title);
-        RowFileTransferDefault.Title = LocalizationService.GetString("Set_FileTransferDefault");
-        RowFileTransferDefault.Description = LocalizationService.GetString("Set_FileTransferDefaultDesc");
-        RowFileTransferDirection.Title = LocalizationService.GetString("Set_FileTransferDirection");
-        RowFileTransferClearCache.Title = LocalizationService.GetString("Set_FileTransferClearCache");
-        RowFileTransferClearCache.Description = LocalizationService.GetString("Set_FileTransferClearCacheDesc");
-        ClearTransferCacheBtn.Content = LocalizationService.GetString("Set_ClearCacheBtn");
-
-        SecLocalLogsTitle.Text = LocalizationService.GetString("Set_SecLocalLogs");
-        RowLocalLogs.Title = LocalizationService.GetString("Set_LocalLogsTitle");
-        RowCrashReporting.Title = LocalizationService.GetString("Set_CrashReporting");
-        RowSteamPreferences.Title = LocalizationService.GetString("Steam_Settings");
-        RowSteamPreferences.Description = LocalizationService.GetString("Steam_PolicyHint");
-        BtnSteamPreferences.Content = LocalizationService.GetString("Steam_Manage");
-        RowCrashReporting.Description = LocalizationService.GetString("Set_CrashReportingDesc");
-        RowShellCredentials.Title = LocalizationService.GetString("Shell_Credentials");
-        RowShellCredentials.Description = LocalizationService.GetString("Shell_CredentialsDescription");
-        ManageShellCredentialsButton.Content = LocalizationService.GetString("Shell_ManageCredentials");
-        RowLocalLogs.Description = LocalizationService.GetString("Set_LocalLogsDesc");
-        OpenLogDirBtn.Content = LocalizationService.GetString("Set_OpenLogDirBtn");
-        ClearLogsBtn.Content = LocalizationService.GetString("Set_ClearLogsBtn");
-
-        LocalizationService.SetComboItems(FileTransferDirectionCombo,
-            ("Set_FileDirBidirectional", "0"),
-            ("Set_FileDirCtrlToHost", "1"),
-            ("Set_FileDirHostToCtrl", "2"));
-
-        LocalizationService.SetComboItems(LanguageCombo,
-            ("Set_LangAuto", "auto"), ("Set_LangZh", "zh-CN"), ("Set_LangEn", "en-US"));
-        LocalizationService.SetComboItems(ThemeCombo,
-            ("Set_ThemeLight", "0"), ("Set_ThemeDark", "1"), ("Set_ThemeSystem", "2"));
-        LocalizationService.SetComboItems(UiDisplayModeCombo,
-            ("Set_UiWindowed", "0"), ("Set_UiMaximized", "1"), ("Set_UiFullscreen", "2"));
-
-        SecHostVideoTitle.Text = LocalizationService.GetString("Host_SecVideo");
-        HostVideoNotice.Text = LocalizationService.GetString("Host_VideoNextConnection");
-        SecHostSecurityTitle.Text = LocalizationService.GetString("Host_SecSecurity");
-        SecHostPermissionsTitle.Text = LocalizationService.GetString("Host_SecPermissions");
-
-        RowHostDisplay.Title = LocalizationService.GetString("Host_RowDisplay");
-        RowHostDisplayBehavior.Title = LocalizationService.GetString("Host_DisplayBehavior");
-        HostDisplayBehaviorCombo.Items.Clear();
-        HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorUnchanged"));
-        HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorExtend"));
-        HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorPrimary"));
-        HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorOnly"));
-        HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorMirrored"));
-        var displayBehavior = App.Engine.SettingsService.Settings.HostDisplayBehavior;
-        HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(displayBehavior)
-            ? (int)displayBehavior
-            : (int)HostDisplayBehavior.Unchanged;
-        UpdateHostDisplayBehaviorDescription();
-        RowHostMaxRes.Title = LocalizationService.GetString("Host_RowMaxRes");
-        RowHostMaxRes.Description = LocalizationService.GetString("Host_RowMaxResDesc");
-        RowHostLimitVideoRates.Title = LocalizationService.GetString("Host_LimitVideoRates");
-        RowHostFixedFrameRate.Title = LocalizationService.GetString("Host_FixedFrameRate");
-        RowHostFixedFrameRate.Description = LocalizationService.GetString("Host_FixedFrameRateDesc");
-        RowHostMaxFps.Title = LocalizationService.GetString("Host_RowMaxFps");
-        int hostMaxFps = Math.Clamp(App.Engine.SettingsService.Settings.HostMaxFps,
-            OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps);
-        HostMaxFpsCombo.Items.Clear();
-        foreach (int fps in OsmiumSettings.StreamFpsPresets.Append(hostMaxFps).Distinct().Order())
+    private void ApplyTabLocalization(int tabIndex)
+    {
+        if (!_tabLoaded[tabIndex]) return;
+        bool prev = _loading;
+        _loading = true;
+        try
         {
-            HostMaxFpsCombo.Items.Add(new ComboBoxItem
-                { Content = LocalizationService.Format("Settings_FrameRateFmt", fps), Tag = fps.ToString() });
+            switch (tabIndex)
+            {
+                case 0:
+                    RowLanguage.Title = LocalizationService.GetString("Set_Language");
+                    RowTheme.Title = LocalizationService.GetString("Set_Theme");
+                    LocalizeBackgroundSettings();
+                    RowUiDisplayMode.Title = LocalizationService.GetString("Set_UiMode");
+                    RowKeepAwake.Title = LocalizationService.GetString("Set_KeepAwake");
+                    RowKeepAwake.Description = LocalizationService.GetString("Set_KeepAwakeDesc");
+                    RowCloseToTray.Title = LocalizationService.GetString("Set_CloseToTray");
+                    RowConfirmRemoteWindowClose.Title = LocalizationService.GetString("Set_ConfirmRemoteWindowClose");
+                    RowHideToTrayOnMinimize.Title = LocalizationService.GetString("Set_HideToTrayOnMinimize");
+                    RowShowLaunchAnimation.Title = LocalizationService.GetString("Set_ShowLaunchAnimation");
+                    AutomationProperties.SetName(ShowLaunchAnimationSwitch, RowShowLaunchAnimation.Title);
+                    RowLaunchOnStartup.Title = LocalizationService.GetString("Set_AutoStart");
+                    RowLaunchOnStartup.Description = LocalizationService.GetString("Set_AutoStartDesc");
+                    RowServiceAutoStart.Title = LocalizationService.GetString("Set_ServiceAutoStart");
+                    RowServiceAutoStart.Description = LocalizationService.GetString("Set_ServiceAutoStartDesc");
+
+                    SecClipboardTransferTitle.Text = LocalizationService.GetString("Set_SecClipboardTransfer");
+                    RowSessionClipboard.Title = LocalizationService.GetString("Set_SessionClipboard");
+                    RefreshSessionClipboardControls(App.Engine.Coordinator.IsHostSettingsLocked);
+                    AutomationProperties.SetName(SessionClipboardSwitch, RowSessionClipboard.Title);
+                    RowSharedClipboardDefault.Title = LocalizationService.GetString("Set_SharedClipboardDefault");
+                    RowSharedClipboardDefault.Description = LocalizationService.GetString("Set_SharedClipboardDefaultDesc");
+                    RowSharedClipboardImages.Title = LocalizationService.GetString("Set_SharedClipboardImages");
+                    RowSharedClipboardImages.Description = LocalizationService.GetString("Set_SharedClipboardImagesDesc");
+                    RowSharedClipboardMaxSize.Title = LocalizationService.GetString("Set_SharedClipboardMaxSize");
+                    RowSharedClipboardMaxSize.Description = LocalizationService.GetString("Set_SharedClipboardMaxSizeDesc");
+                    AutomationProperties.SetName(SharedClipboardMaxSizeBox, RowSharedClipboardMaxSize.Title);
+                    RowFileTransferDefault.Title = LocalizationService.GetString("Set_FileTransferDefault");
+                    RowFileTransferDefault.Description = LocalizationService.GetString("Set_FileTransferDefaultDesc");
+                    RowFileTransferDirection.Title = LocalizationService.GetString("Set_FileTransferDirection");
+                    RowFileTransferClearCache.Title = LocalizationService.GetString("Set_FileTransferClearCache");
+                    RowFileTransferClearCache.Description = LocalizationService.GetString("Set_FileTransferClearCacheDesc");
+                    ClearTransferCacheBtn.Content = LocalizationService.GetString("Set_ClearCacheBtn");
+                    SecStandaloneFileTransferTitle.Text = LocalizationService.GetString("FileTransfer_Title");
+                    RowAllowStandaloneFileTransfer.Title = LocalizationService.GetString("Host_StandaloneFileTransfer");
+                    StandaloneFileTransferDescription.Text = LocalizationService.GetString("Host_StandaloneFileTransferDescription");
+
+                    SecLocalLogsTitle.Text = LocalizationService.GetString("Set_SecLocalLogs");
+                    RowLocalLogs.Title = LocalizationService.GetString("Set_LocalLogsTitle");
+                    RowCrashReporting.Title = LocalizationService.GetString("Set_CrashReporting");
+                    RowSteamPreferences.Title = LocalizationService.GetString("Steam_Settings");
+                    RowSteamPreferences.Description = LocalizationService.GetString("Steam_PolicyHint");
+                    BtnSteamPreferences.Content = LocalizationService.GetString("Steam_Manage");
+                    RowCrashReporting.Description = LocalizationService.GetString("Set_CrashReportingDesc");
+                    RowShellCredentials.Title = LocalizationService.GetString("Shell_Credentials");
+                    RowShellCredentials.Description = LocalizationService.GetString("Shell_CredentialsDescription");
+                    ManageShellCredentialsButton.Content = LocalizationService.GetString("Shell_ManageCredentials");
+                    RowLocalLogs.Description = LocalizationService.GetString("Set_LocalLogsDesc");
+                    OpenLogDirBtn.Content = LocalizationService.GetString("Set_OpenLogDirBtn");
+                    ClearLogsBtn.Content = LocalizationService.GetString("Set_ClearLogsBtn");
+
+                    LocalizationService.SetComboItems(FileTransferDirectionCombo,
+                        ("Set_FileDirBidirectional", "0"),
+                        ("Set_FileDirCtrlToHost", "1"),
+                        ("Set_FileDirHostToCtrl", "2"));
+
+                    LocalizationService.SetComboItems(LanguageCombo,
+                        ("Set_LangAuto", "auto"), ("Set_LangZh", "zh-CN"), ("Set_LangEn", "en-US"));
+                    LocalizationService.SetComboItems(ThemeCombo,
+                        ("Set_ThemeLight", "0"), ("Set_ThemeDark", "1"), ("Set_ThemeSystem", "2"));
+                    LocalizationService.SetComboItems(UiDisplayModeCombo,
+                        ("Set_UiWindowed", "0"), ("Set_UiMaximized", "1"), ("Set_UiFullscreen", "2"));
+                    break;
+
+                case CaptureSecurityTabIndex:
+                    SecHostVideoTitle.Text = LocalizationService.GetString("Host_SecVideo");
+                    HostVideoNotice.Text = LocalizationService.GetString("Host_VideoNextConnection");
+                    SecHostSecurityTitle.Text = LocalizationService.GetString("Host_SecSecurity");
+                    SecHostPermissionsTitle.Text = LocalizationService.GetString("Host_SecPermissions");
+
+                    RowHostDisplay.Title = LocalizationService.GetString("Host_RowDisplay");
+                    RowHostDisplayBehavior.Title = LocalizationService.GetString("Host_DisplayBehavior");
+                    HostDisplayBehaviorCombo.Items.Clear();
+                    HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorUnchanged"));
+                    HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorExtend"));
+                    HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorPrimary"));
+                    HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorOnly"));
+                    HostDisplayBehaviorCombo.Items.Add(LocalizationService.GetString("Host_DisplayBehaviorMirrored"));
+                    var displayBehavior = App.Engine.SettingsService.Settings.HostDisplayBehavior;
+                    HostDisplayBehaviorCombo.SelectedIndex = Enum.IsDefined(displayBehavior)
+                        ? (int)displayBehavior
+                        : (int)HostDisplayBehavior.Unchanged;
+                    UpdateHostDisplayBehaviorDescription();
+                    RowHostMaxRes.Title = LocalizationService.GetString("Host_RowMaxRes");
+                    RowHostMaxRes.Description = LocalizationService.GetString("Host_RowMaxResDesc");
+                    RowHostLimitVideoRates.Title = LocalizationService.GetString("Host_LimitVideoRates");
+                    RowHostFixedFrameRate.Title = LocalizationService.GetString("Host_FixedFrameRate");
+                    RowHostFixedFrameRate.Description = LocalizationService.GetString("Host_FixedFrameRateDesc");
+                    RowHostMaxFps.Title = LocalizationService.GetString("Host_RowMaxFps");
+                    int hostMaxFps = Math.Clamp(App.Engine.SettingsService.Settings.HostMaxFps,
+                        OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps);
+                    HostMaxFpsCombo.Items.Clear();
+                    foreach (int fps in OsmiumSettings.StreamFpsPresets.Append(hostMaxFps).Distinct().Order())
+                    {
+                        HostMaxFpsCombo.Items.Add(new ComboBoxItem
+                            { Content = LocalizationService.Format("Settings_FrameRateFmt", fps), Tag = fps.ToString() });
+                    }
+                    SelectByTag(HostMaxFpsCombo, hostMaxFps.ToString());
+                    RowHostMaxBitrate.Title = LocalizationService.GetString("Host_RowMaxBitrate");
+                    RowHostCodec.Title = LocalizationService.GetString("Host_RowCodec");
+                    RowHostEncoderMode.Title = LocalizationService.GetString("Host_RowEncoderMode");
+
+                    RowDeviceAlias.Title = LocalizationService.GetString("Host_RowAlias");
+                    RowCodePolicy.Title = LocalizationService.GetString("Host_RowCodePolicy");
+                    RowFixedSwitch.Title = LocalizationService.GetString("Host_RowFixedSwitch");
+                    RowFixedBox.Title = LocalizationService.GetString("Host_RowFixedBox");
+                    FixedCodeBox.PlaceholderText = LocalizationService.GetString("Host_FixedPlaceholder");
+
+                    RowHostAudio.Title = LocalizationService.GetString("Host_RowAudio");
+                    RowHostInput.Title = LocalizationService.GetString("Host_RowInput");
+                    RowTermTimeout.Title = LocalizationService.GetString("Term_IdleTime");
+                    RowTermTimeout.Description = LocalizationService.GetString("Term_IdleInfo");
+                    RowLocalTerm.Title = LocalizationService.GetString("Term_Local");
+                    RowLocalTerm.Description = LocalizationService.GetString("Term_LocalInfo");
+                    OpenLocalTerm.Content = LocalizationService.GetString("Term_Manage");
+                    RowHostCursor.Title = LocalizationService.GetString("Host_RowCursor");
+                    RowHostWakeDisplayOnConnect.Title = LocalizationService.GetString("Host_RowWakeDisplayOnConnect");
+                    RowHostWakeDisplayOnConnect.Description = LocalizationService.GetString("Host_RowWakeDisplayOnConnectDesc");
+                    RowHostDisableEnergySaver.Title = LocalizationService.GetString("Host_RowDisableEnergySaver");
+                    RowHostDisableEnergySaver.Description = LocalizationService.GetString("Host_RowDisableEnergySaverDesc");
+                    RowHostAllowPrivacyScreen.Title = LocalizationService.GetString("Host_AllowPrivacyScreen");
+                    RowHostAllowPrivacyScreen.Description = LocalizationService.GetString("Host_PrivacyScreenExitHint");
+                    RowHostPrivacyWallpaper.Title = LocalizationService.GetString("Host_PrivacyWallpaper");
+                    RowHostPrivacyWallpaper.Description = LocalizationService.GetString("Host_PrivacyWallpaperHint");
+                    HostResetPrivacyWallpaperBtn.Content = LocalizationService.GetString("Host_PrivacyWallpaperReset");
+                    RefreshPrivacyWallpaperButtons();
+                    RowHostSystemService.Title = LocalizationService.GetString("Host_RowSystemService");
+                    RowHostDrivers.Title = LocalizationService.GetString("Host_RowDrivers");
+                    RowHostVddDriver.Title = LocalizationService.GetString("Host_RowVddDriver");
+                    RowHostAllowRemoteDriverMgmt.Title = LocalizationService.GetString("Host_RowAllowDriverMgmt");
+                    RowHostAllowRemoteDriverMgmt.Description = LocalizationService.GetString("Host_RowAllowDriverMgmtDesc");
+                    RowHostAllowVirtualKeyboard.Title = LocalizationService.GetString("Host_RowAllowVirtualKeyboard");
+                    RowHostAllowVirtualKeyboard.Description = LocalizationService.GetString("Host_RowAllowVirtualKeyboardDesc");
+                    RowHostHidMaestro.Title = LocalizationService.GetString("Host_HidMaestro");
+                    UninstallHidMaestroBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
+                    ApplyHidMaestroUi();
+                    RowHostRequireDriverConfirm.Title = LocalizationService.GetString("Host_RowRequireDriverConfirm");
+                    RowHostRequireDriverConfirm.Description = LocalizationService.GetString("Host_RowRequireDriverConfirmDesc");
+                    RowHostAllowFileTransfer.Title = LocalizationService.GetString("Host_RowAllowFileTransfer");
+                    RowHostAllowFileTransfer.Description = LocalizationService.GetString("Host_RowAllowFileTransferDesc");
+                    RowHostAllowQuickLaunch.Title = LocalizationService.GetString("Host_RowAllowQuickLaunch");
+                    RowHostAllowQuickLaunch.Description = LocalizationService.GetString("Host_RowAllowQuickLaunchDesc");
+                    SecHostAlertsTitle.Text = LocalizationService.GetString("Host_SecAlerts");
+                    RowHostNotifyOnConnect.Title = LocalizationService.GetString("Host_RowNotifyOnConnect");
+                    RowHostNotifyOnConnect.Description = LocalizationService.GetString("Host_RowNotifyOnConnectDesc");
+                    RowHostFlashTaskbarOnConnect.Title = LocalizationService.GetString("Host_RowFlashTaskbarOnConnect");
+                    RowHostFlashTaskbarOnConnect.Description = LocalizationService.GetString("Host_RowFlashTaskbarOnConnectDesc");
+                    RowHostPopupWindowOnConnect.Title = LocalizationService.GetString("Host_RowPopupWindowOnConnect");
+                    RowHostPopupWindowOnConnect.Description = LocalizationService.GetString("Host_RowPopupWindowOnConnectDesc");
+                    RowHostPopupWindowOnlyNonSameAccount.Title =
+                        LocalizationService.GetString("Host_RowPopupWindowOnlyNonSameAccount");
+                    RowHostPopupWindowOnlyNonSameAccount.Description =
+                        LocalizationService.GetString("Host_RowPopupWindowOnlyNonSameAccountDesc");
+                    RowHostLockWindowDuringRemote.Title = LocalizationService.GetString("Set_HostLockWindowTitle");
+                    RowHostLockWindowDuringRemote.Description = LocalizationService.GetString("Set_HostLockWindowDesc");
+                    RowHostLockScreenAfterSession.Title = LocalizationService.GetString("Host_RowLockScreenAfterSession");
+                    RowHostLockScreenAfterSession.Description = LocalizationService.GetString("Host_RowLockScreenAfterSessionDesc");
+                    ApplyHostSystemServiceRowUi();
+                    ApplyHostDriverRowUi();
+
+                    HostMaxResCombo.Items.Clear();
+                    HostMaxResCombo.Items.Add(new ComboBoxItem
+                        { Content = LocalizationService.GetString("Host_ResNative"), Tag = "0x0" });
+                    foreach (string res in new[]
+                             {
+                                 "7680x4320 - 8K", "5120x2880 - 5K", "3840x2160 - 4K",
+                                 "3440x1440 - UWQHD", "2560x1440 - 2K", "1920x1080 - 1080p", "1280x720 - 720p"
+                             })
+                    {
+                        HostMaxResCombo.Items.Add(new ComboBoxItem { Content = res, Tag = res.Split(' ')[0] });
+                    }
+
+                    HostCodecCombo.Items.Clear();
+                    HostCodecCombo.Items.Add(new ComboBoxItem
+                        { Content = LocalizationService.GetString("Host_CodecAuto"), Tag = "0" });
+                    HostCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_H264"), Tag = "1" });
+                    HostCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_HEVC"), Tag = "2" });
+                    HostCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_AV1"), Tag = "3" });
+
+                    LocalizationService.SetComboItems(
+                        HostEncoderModeCombo,
+                        ("Host_EncAuto", "0"),
+                        ("Host_EncHw", "1"),
+                        ("Host_EncSw", "2"));
+
+                    LocalizationService.SetComboItems(
+                        CodePolicyCombo,
+                        ("Host_PolicyManual", "0"),
+                        ("Host_PolicyAfterSession", "1"),
+                        ("Host_PolicyOnStartup", "2"));
+                    break;
+
+                case RemotePowerTabIndex:
+                    SecRemotePowerLocalTitle.Text = LocalizationService.GetString("Power_SecLocalTitle");
+                    SecRemotePowerEnvTitle.Text = LocalizationService.GetString("Power_SecEnvTitle");
+                    RowHostAllowRemotePower.Title = LocalizationService.GetString("Host_RowAllowRemotePower");
+                    RowHostAllowRemotePower.Description = LocalizationService.GetString("Host_RowAllowRemotePowerDesc");
+                    RowHostWolConfig.Title = LocalizationService.GetString("Power_RowWolConfigTitle");
+                    ConfigureWolBtn.Content = LocalizationService.GetString("Host_ConfigureWolBtn");
+                    RestoreWolBtn.Content = LocalizationService.GetString("Host_RestoreWolBtn");
+                    RowRemotePowerNicInfo.Title = LocalizationService.GetString("Power_RowNicInfoTitle");
+                    RowRemotePowerBiosTip.Title = LocalizationService.GetString("Power_RowBiosTipTitle");
+                    RowRemotePowerBiosTip.Description = LocalizationService.GetString("Power_RowBiosTipDesc");
+                    BtnRefreshRemotePowerStatus.Content = LocalizationService.GetString("Gamepad_RefreshBtn");
+                    break;
+
+                case VideoTabIndex:
+                    RowClientRes.Title = LocalizationService.GetString("Set_ResTitle");
+                    RowClientRes.Description = LocalizationService.GetString("Set_ResDesc");
+                    BtnCustomRes.Content = LocalizationService.GetString("Set_CustomBtn");
+                    RowClientFps.Title = LocalizationService.GetString("Set_FpsTitle");
+                    BtnCustomFps.Content = LocalizationService.GetString("Set_CustomBtn");
+                    RowClientBitrate.Title = LocalizationService.GetString("Set_BitrateTitle");
+                    RowAutoBitrate.Title = LocalizationService.GetString("Set_AutoBitrate");
+                    RowUnlockBitrate.Title = LocalizationService.GetString("Set_UnlockBitrate");
+                    RowUnlockBitrate.Description = LocalizationService.GetString("Set_UnlockBitrateDesc");
+                    RowWindowMode.Title = LocalizationService.GetString("Set_WindowMode");
+                    RowDisplayMode.Title = LocalizationService.GetString("Set_DisplayMode");
+                    RowDisplayMode.Description = LocalizationService.GetString("Set_DisplayModeDesc");
+                    RowVsync.Title = LocalizationService.GetString("Set_Vsync");
+                    RowFramePacing.Title = LocalizationService.GetString("Set_FramePacing");
+                    RowFramePacing.Description = LocalizationService.GetString("Set_FramePacingDesc");
+                    RowClientCodec.Title = LocalizationService.GetString("Set_Codec");
+                    RowClientDecoder.Title = LocalizationService.GetString("Set_Decoder");
+                    RowEncodeGpu.Title = LocalizationService.GetString("Set_EncodeGpu");
+                    RowEncodeGpu.Description = LocalizationService.GetString("Set_EncodeGpuDesc");
+                    RowDecodeGpu.Title = LocalizationService.GetString("Set_DecodeGpu");
+                    RowDecodeGpu.Description = LocalizationService.GetString("Set_DecodeGpuDesc");
+                    RowHdr.Title = LocalizationService.GetString("Set_Hdr");
+                    RowHdr.Description = LocalizationService.GetString("Set_HdrDesc");
+                    RowYuv444.Title = LocalizationService.GetString("Set_Yuv444");
+                    RowPerfOverlay.Title = LocalizationService.GetString("Set_PerfOverlay");
+                    RowOsdPositionLock.Title = LocalizationService.GetString("Session_OsdPositionLock");
+                    RowOsdPositionLock.Description = LocalizationService.GetString("Set_OsdPositionLockDesc");
+                    RowConnWarn.Title = LocalizationService.GetString("Set_ConnWarn");
+                    RowConfWarn.Title = LocalizationService.GetString("Set_ConfWarn");
+
+                    LocalizationService.SetComboItems(WindowModeCombo,
+                        ("Set_WinFullscreen", "0"), ("Set_WinBorderless", "1"), ("Set_WinWindowed", "2"));
+                    LocalizationService.SetComboItems(DisplayModeCombo,
+                        ("Set_DisplayFit", "0"), ("Set_DisplayStretch", "1"), ("Set_DisplayOriginal", "2"));
+                    LocalizationService.SetComboItems(ClientDecoderCombo,
+                        ("Set_DecAuto", "0"), ("Set_DecHw", "1"), ("Set_DecSw", "2"));
+
+                    ClientCodecCombo.Items.Clear();
+                    ClientCodecCombo.Items.Add(new ComboBoxItem
+                        { Content = LocalizationService.GetString("Host_CodecAuto"), Tag = "0" });
+                    ClientCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_H264"), Tag = "1" });
+                    ClientCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_HEVC"), Tag = "2" });
+                    ClientCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_AV1"), Tag = "3" });
+                    break;
+
+                case 4:
+                    RowAudioChannels.Title = LocalizationService.GetString("Set_AudioChannels");
+                    RowMuteHost.Title = LocalizationService.GetString("Set_MuteHost");
+                    RowMuteFocus.Title = LocalizationService.GetString("Set_MuteFocus");
+                    RowBossKey.Title = LocalizationService.GetString("Set_BossKey");
+                    UpdateBossKeyText();
+                    RowAbsMouse.Title = LocalizationService.GetString("Set_AbsMouse");
+                    RowAbsTouch.Title = LocalizationService.GetString("Set_AbsTouch");
+                    RowSwapMouse.Title = LocalizationService.GetString("Set_SwapMouse");
+                    RowReverseScroll.Title = LocalizationService.GetString("Set_ReverseScroll");
+                    RowMultiGamepad.Title = LocalizationService.GetString("Set_MultiGamepad");
+                    RowSwapFace.Title = LocalizationService.GetString("Set_SwapFace");
+                    RowGamepadMouse.Title = LocalizationService.GetString("Set_GamepadMouse");
+                    RowBgGamepad.Title = LocalizationService.GetString("Set_BgGamepad");
+
+                    LocalizationService.SetComboItems(AudioChannelsCombo,
+                        ("Set_AudioStereo", "0"), ("Set_Audio51", "1"), ("Set_Audio71", "2"));
+                    break;
+
+                case NetworkTabIndex:
+                    RowSignalingServer.Title = LocalizationService.GetString("Set_SignalingServer");
+                    RowSignalingServer.Description = LocalizationService.GetString("Set_SignalingServerDesc");
+                    SignalingServerBox.PlaceholderText = OsmiumSettings.FixedSignalingServerUrl;
+                    RowBypassProxy.Title = LocalizationService.GetString("Set_BypassProxy");
+                    RowConnectionMode.Title = LocalizationService.GetString("Set_ConnectionMode");
+                    RowConnectionMode.Description = LocalizationService.GetString("Set_ConnectionModeDesc");
+                    RowAutomaticRelayFallback.Title = LocalizationService.GetString("Session_AutomaticRelayFallback");
+                    RowAutomaticRelayFallback.Description = LocalizationService.GetString("Session_AutomaticRelayFallbackDesc");
+                    LocalizationService.SetComboItems(ConnectionModeCombo,
+                        ("Set_ConnModeAuto", "0"), ("Set_ConnModePunch", "1"), ("Set_ConnModeDirect", "2"),
+                        ("Set_ConnModeRelay", "3"));
+                    RowIPv6Direct.Title = LocalizationService.GetString("Set_IPv6Direct");
+                    RowIPv6Direct.Description = LocalizationService.GetString("Set_IPv6DirectDesc");
+                    RowConservativeNatPunch.Title = LocalizationService.GetString("Set_ConservativeNatPunch");
+                    RowConservativeNatPunch.Description = LocalizationService.GetString("Set_ConservativeNatPunchDesc");
+                    RowUdpPort.Title = LocalizationService.GetString("Set_UdpPort");
+                    RowUdpPort.Description = LocalizationService.GetString("Set_UdpPortDesc");
+                    RowPacketSize.Title = LocalizationService.GetString("Set_Mtu");
+                    RowPacketSize.Description = LocalizationService.GetString("Set_MtuDesc");
+                    PopulatePacketSizeCombo(App.Engine.SettingsService.Settings.PacketSize);
+                    RowNetworkAdapterPolicy.Title = LocalizationService.GetString("Set_AdapterPolicy");
+                    RowNetworkAdapterPolicy.Description = LocalizationService.GetString("Set_AdapterPolicyDesc");
+                    LocalizationService.SetComboItems(NetworkAdapterPolicyCombo,
+                        ("Set_AdapterPolicyAuto", "0"),
+                        ("Set_AdapterPolicyPrefer", "1"),
+                        ("Set_AdapterPolicyOnly", "2"));
+                    SelectByTag(NetworkAdapterPolicyCombo, ((int)App.Engine.SettingsService.Settings.NetworkAdapterPolicy).ToString());
+                    RowPreferredNetworkAdapter.Title = LocalizationService.GetString("Set_PreferredAdapter");
+                    RowPreferredNetworkAdapter.Description = LocalizationService.GetString("Set_PreferredAdapterDesc");
+                    PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
+                    RowPreferredNetworkAdapter.Visibility = App.Engine.SettingsService.Settings.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
+                        ? Visibility.Visible : Visibility.Collapsed;
+                    RowEnableEncryption.Title = LocalizationService.GetString("Set_EnableEncryption");
+                    RowEnableEncryption.Description = LocalizationService.GetString("Set_EnableEncryptionDesc");
+                    break;
+
+                case DevicesTabIndex:
+                    RowShowSidebarDevices.Title = LocalizationService.GetString("Set_ShowSidebarDevices");
+                    RowShowSidebarDevices.Description = LocalizationService.GetString("Set_ShowSidebarDevicesDesc");
+                    RowShowLocalDevice.Title = LocalizationService.GetString("Set_ShowLocalDevice");
+                    RowShowLocalDevice.Description = LocalizationService.GetString("Set_ShowLocalDeviceDesc");
+                    RowSettingsDevicesHeader.Title = LocalizationService.GetString("Set_DevicesSectionTitle");
+                    BtnRefreshSettingsDevices.Content = LocalizationService.GetString("Gamepad_RefreshBtn");
+                    RowDevicesLoginPrompt.Title = LocalizationService.GetString("Set_DevicesLoginPromptTitle");
+                    RowDevicesLoginPrompt.Description = LocalizationService.GetString("Set_DevicesLoginPromptDesc");
+                    BtnDevicesGoLogin.Content = LocalizationService.GetString("Assist_GoLoginBtn");
+                    RenderDeviceManagementPanel();
+                    break;
+
+                case 7:
+                    ApplyAdvancedLocalization();
+                    break;
+
+                case SponsorTabIndex:
+                    SponsorLink.Content = LocalizationService.GetString("Set_SponsorLink");
+                    SponsorQrHint.Text = LocalizationService.GetString("Set_SponsorQrHint");
+                    AutomationProperties.SetName(SponsorQrImage, SponsorQrHint.Text);
+                    break;
+
+                case 9:
+                    AboutBrandTitleText.Text = LocalizationService.GetString("About_ProductFamily");
+                    AboutOsmiumProjectText.Text = LocalizationService.GetString("About_ForkProject");
+                    AboutRepoOsmiumLink.Content = LocalizationService.GetString("About_OsmiumRepository");
+                    AboutUpstreamOsmiumProjectText.Text = LocalizationService.GetString("About_UpstreamProject");
+                    AboutRepoUpstreamOsmiumLink.Content = LocalizationService.GetString("About_UpstreamRepository");
+                    AboutOsmiumWebProjectText.Text = LocalizationService.GetString("About_WebProject");
+                    AboutRepoWebLink.Content = LocalizationService.GetString("About_WebRepository");
+                    AboutPlatformWebText.Text = LocalizationService.GetString("About_PlatformWeb");
+                    AboutPlatformWindowsText.Text = LocalizationService.GetString("About_PlatformWindows");
+                    AboutPlatformAndroidText.Text = LocalizationService.GetString("About_PlatformAndroid");
+                    AboutPlatformMacText.Text = LocalizationService.GetString("About_PlatformMac");
+                    var iosLabel = LocalizationService.GetString("About_PlatformIos");
+                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AboutPlatformIosLogo, iosLabel);
+                    ToolTipService.SetToolTip(AboutPlatformIosLogo, iosLabel);
+                    AboutCloudLabel.Text = LocalizationService.GetString("About_CloudProviderLabel");
+                    AboutCloudLambda.Text = LocalizationService.GetString("About_CloudProviderLambda");
+                    AboutCloudJoin.Text = LocalizationService.GetString("About_CloudProviderAnd");
+                    AboutCloudAliyun.Text = LocalizationService.GetString("About_CloudProviderAliyun");
+                    AboutFooterCopyrightText.Text = LocalizationService.GetString("About_Copyright");
+                    AboutVersionText.Text = AppVersionInfo.DisplayVersion;
+                    RowAboutVersion.Title = LocalizationService.GetString("About_RowVersion");
+                    RowAboutBuild.Title = LocalizationService.GetString("About_RowBuild");
+                    RowAboutCheckUpdate.Title = LocalizationService.GetString("About_RowCheckUpdate");
+                    BtnAboutCheckUpdate.Content = LocalizationService.GetString("About_CheckUpdateBtn");
+                    AboutPlatformsSupportedText.Text = LocalizationService.GetString("About_PlatformsSupported");
+                    AboutPlatformLinuxText.Text = LocalizationService.GetString("About_PlatformLinuxLabel");
+                    break;
+            }
         }
-        SelectByTag(HostMaxFpsCombo, hostMaxFps.ToString());
-        RowHostMaxBitrate.Title = LocalizationService.GetString("Host_RowMaxBitrate");
-        RowHostCodec.Title = LocalizationService.GetString("Host_RowCodec");
-        RowHostEncoderMode.Title = LocalizationService.GetString("Host_RowEncoderMode");
-
-        RowDeviceAlias.Title = LocalizationService.GetString("Host_RowAlias");
-        RowCodePolicy.Title = LocalizationService.GetString("Host_RowCodePolicy");
-        RowFixedSwitch.Title = LocalizationService.GetString("Host_RowFixedSwitch");
-        RowFixedBox.Title = LocalizationService.GetString("Host_RowFixedBox");
-        FixedCodeBox.PlaceholderText = LocalizationService.GetString("Host_FixedPlaceholder");
-
-        RowHostAudio.Title = LocalizationService.GetString("Host_RowAudio");
-        RowHostInput.Title = LocalizationService.GetString("Host_RowInput");
-        RowTermTimeout.Title = LocalizationService.GetString("Term_IdleTime");
-        RowTermTimeout.Description = LocalizationService.GetString("Term_IdleInfo");
-        RowLocalTerm.Title = LocalizationService.GetString("Term_Local");
-        RowLocalTerm.Description = LocalizationService.GetString("Term_LocalInfo");
-        OpenLocalTerm.Content = LocalizationService.GetString("Term_Manage");
-        RowHostCursor.Title = LocalizationService.GetString("Host_RowCursor");
-        RowHostWakeDisplayOnConnect.Title = LocalizationService.GetString("Host_RowWakeDisplayOnConnect");
-        RowHostWakeDisplayOnConnect.Description = LocalizationService.GetString("Host_RowWakeDisplayOnConnectDesc");
-        RowHostDisableEnergySaver.Title = LocalizationService.GetString("Host_RowDisableEnergySaver");
-        RowHostDisableEnergySaver.Description = LocalizationService.GetString("Host_RowDisableEnergySaverDesc");
-        RowHostAllowPrivacyScreen.Title = LocalizationService.GetString("Host_AllowPrivacyScreen");
-        RowHostAllowPrivacyScreen.Description = LocalizationService.GetString("Host_PrivacyScreenExitHint");
-        RowHostPrivacyWallpaper.Title = LocalizationService.GetString("Host_PrivacyWallpaper");
-        RowHostPrivacyWallpaper.Description = LocalizationService.GetString("Host_PrivacyWallpaperHint");
-        HostResetPrivacyWallpaperBtn.Content = LocalizationService.GetString("Host_PrivacyWallpaperReset");
-        RefreshPrivacyWallpaperButtons();
-        RowHostSystemService.Title = LocalizationService.GetString("Host_RowSystemService");
-        RowHostDrivers.Title = LocalizationService.GetString("Host_RowDrivers");
-        RowHostVddDriver.Title = LocalizationService.GetString("Host_RowVddDriver");
-        RowHostAllowRemoteDriverMgmt.Title = LocalizationService.GetString("Host_RowAllowDriverMgmt");
-        RowHostAllowRemoteDriverMgmt.Description = LocalizationService.GetString("Host_RowAllowDriverMgmtDesc");
-        RowHostAllowVirtualKeyboard.Title = LocalizationService.GetString("Host_RowAllowVirtualKeyboard");
-        RowHostAllowVirtualKeyboard.Description = LocalizationService.GetString("Host_RowAllowVirtualKeyboardDesc");
-        RowHostHidMaestro.Title = LocalizationService.GetString("Host_HidMaestro");
-        UninstallHidMaestroBtn.Content = LocalizationService.GetString("Host_DriversUninstallBtn");
-        ApplyHidMaestroUi();
-        RowHostRequireDriverConfirm.Title = LocalizationService.GetString("Host_RowRequireDriverConfirm");
-        RowHostRequireDriverConfirm.Description = LocalizationService.GetString("Host_RowRequireDriverConfirmDesc");
-        SecStandaloneFileTransferTitle.Text = LocalizationService.GetString("FileTransfer_Title");
-        RowAllowStandaloneFileTransfer.Title = LocalizationService.GetString("Host_StandaloneFileTransfer");
-        StandaloneFileTransferDescription.Text = LocalizationService.GetString("Host_StandaloneFileTransferDescription");
-        RowHostAllowFileTransfer.Title = LocalizationService.GetString("Host_RowAllowFileTransfer");
-        RowHostAllowFileTransfer.Description = LocalizationService.GetString("Host_RowAllowFileTransferDesc");
-        RowHostAllowQuickLaunch.Title = LocalizationService.GetString("Host_RowAllowQuickLaunch");
-        RowHostAllowQuickLaunch.Description = LocalizationService.GetString("Host_RowAllowQuickLaunchDesc");
-        SecRemotePowerLocalTitle.Text = LocalizationService.GetString("Power_SecLocalTitle");
-        SecRemotePowerEnvTitle.Text = LocalizationService.GetString("Power_SecEnvTitle");
-        RowHostAllowRemotePower.Title = LocalizationService.GetString("Host_RowAllowRemotePower");
-        RowHostAllowRemotePower.Description = LocalizationService.GetString("Host_RowAllowRemotePowerDesc");
-        RowHostWolConfig.Title = LocalizationService.GetString("Power_RowWolConfigTitle");
-        ConfigureWolBtn.Content = LocalizationService.GetString("Host_ConfigureWolBtn");
-        RestoreWolBtn.Content = LocalizationService.GetString("Host_RestoreWolBtn");
-        RowRemotePowerNicInfo.Title = LocalizationService.GetString("Power_RowNicInfoTitle");
-        RowRemotePowerBiosTip.Title = LocalizationService.GetString("Power_RowBiosTipTitle");
-        RowRemotePowerBiosTip.Description = LocalizationService.GetString("Power_RowBiosTipDesc");
-        BtnRefreshRemotePowerStatus.Content = LocalizationService.GetString("Gamepad_RefreshBtn");
-        SecHostAlertsTitle.Text = LocalizationService.GetString("Host_SecAlerts");
-        RowHostNotifyOnConnect.Title = LocalizationService.GetString("Host_RowNotifyOnConnect");
-        RowHostNotifyOnConnect.Description = LocalizationService.GetString("Host_RowNotifyOnConnectDesc");
-        RowHostFlashTaskbarOnConnect.Title = LocalizationService.GetString("Host_RowFlashTaskbarOnConnect");
-        RowHostFlashTaskbarOnConnect.Description = LocalizationService.GetString("Host_RowFlashTaskbarOnConnectDesc");
-        RowHostPopupWindowOnConnect.Title = LocalizationService.GetString("Host_RowPopupWindowOnConnect");
-        RowHostPopupWindowOnConnect.Description = LocalizationService.GetString("Host_RowPopupWindowOnConnectDesc");
-        RowHostPopupWindowOnlyNonSameAccount.Title =
-            LocalizationService.GetString("Host_RowPopupWindowOnlyNonSameAccount");
-        RowHostPopupWindowOnlyNonSameAccount.Description =
-            LocalizationService.GetString("Host_RowPopupWindowOnlyNonSameAccountDesc");
-        RowHostLockWindowDuringRemote.Title = LocalizationService.GetString("Set_HostLockWindowTitle");
-        RowHostLockWindowDuringRemote.Description = LocalizationService.GetString("Set_HostLockWindowDesc");
-        RowHostLockScreenAfterSession.Title = LocalizationService.GetString("Host_RowLockScreenAfterSession");
-        RowHostLockScreenAfterSession.Description = LocalizationService.GetString("Host_RowLockScreenAfterSessionDesc");
-        ApplyHostSystemServiceRowUi();
-        ApplyHostDriverRowUi();
-
-        HostMaxResCombo.Items.Clear();
-        HostMaxResCombo.Items.Add(new ComboBoxItem
-            { Content = LocalizationService.GetString("Host_ResNative"), Tag = "0x0" });
-        foreach (string res in new[]
-                 {
-                     "7680x4320 - 8K", "5120x2880 - 5K", "3840x2160 - 4K",
-                     "3440x1440 - UWQHD", "2560x1440 - 2K", "1920x1080 - 1080p", "1280x720 - 720p"
-                 })
+        finally
         {
-            HostMaxResCombo.Items.Add(new ComboBoxItem { Content = res, Tag = res.Split(' ')[0] });
+            _loading = prev;
         }
-
-        HostCodecCombo.Items.Clear();
-        HostCodecCombo.Items.Add(new ComboBoxItem
-            { Content = LocalizationService.GetString("Host_CodecAuto"), Tag = "0" });
-        HostCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_H264"), Tag = "1" });
-        HostCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_HEVC"), Tag = "2" });
-        HostCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_AV1"), Tag = "3" });
-
-        LocalizationService.SetComboItems(
-            HostEncoderModeCombo,
-            ("Host_EncAuto", "0"),
-            ("Host_EncHw", "1"),
-            ("Host_EncSw", "2"));
-
-        LocalizationService.SetComboItems(
-            CodePolicyCombo,
-            ("Host_PolicyManual", "0"),
-            ("Host_PolicyAfterSession", "1"),
-            ("Host_PolicyOnStartup", "2"));
-
-        RowClientRes.Title = LocalizationService.GetString("Set_ResTitle");
-        RowClientRes.Description = LocalizationService.GetString("Set_ResDesc");
-        BtnCustomRes.Content = LocalizationService.GetString("Set_CustomBtn");
-        RowClientFps.Title = LocalizationService.GetString("Set_FpsTitle");
-        BtnCustomFps.Content = LocalizationService.GetString("Set_CustomBtn");
-        RowClientBitrate.Title = LocalizationService.GetString("Set_BitrateTitle");
-        RowAutoBitrate.Title = LocalizationService.GetString("Set_AutoBitrate");
-        RowUnlockBitrate.Title = LocalizationService.GetString("Set_UnlockBitrate");
-        RowUnlockBitrate.Description = LocalizationService.GetString("Set_UnlockBitrateDesc");
-        RowWindowMode.Title = LocalizationService.GetString("Set_WindowMode");
-        RowDisplayMode.Title = LocalizationService.GetString("Set_DisplayMode");
-        RowDisplayMode.Description = LocalizationService.GetString("Set_DisplayModeDesc");
-        RowVsync.Title = LocalizationService.GetString("Set_Vsync");
-        RowFramePacing.Title = LocalizationService.GetString("Set_FramePacing");
-        RowFramePacing.Description = LocalizationService.GetString("Set_FramePacingDesc");
-        RowClientCodec.Title = LocalizationService.GetString("Set_Codec");
-        RowClientDecoder.Title = LocalizationService.GetString("Set_Decoder");
-        RowEncodeGpu.Title = LocalizationService.GetString("Set_EncodeGpu");
-        RowEncodeGpu.Description = LocalizationService.GetString("Set_EncodeGpuDesc");
-        RowDecodeGpu.Title = LocalizationService.GetString("Set_DecodeGpu");
-        RowDecodeGpu.Description = LocalizationService.GetString("Set_DecodeGpuDesc");
-        RowHdr.Title = LocalizationService.GetString("Set_Hdr");
-        RowHdr.Description = LocalizationService.GetString("Set_HdrDesc");
-        RowYuv444.Title = LocalizationService.GetString("Set_Yuv444");
-        RowPerfOverlay.Title = LocalizationService.GetString("Set_PerfOverlay");
-        RowOsdPositionLock.Title = LocalizationService.GetString("Session_OsdPositionLock");
-        RowOsdPositionLock.Description = LocalizationService.GetString("Set_OsdPositionLockDesc");
-        RowConnWarn.Title = LocalizationService.GetString("Set_ConnWarn");
-        RowConfWarn.Title = LocalizationService.GetString("Set_ConfWarn");
-
-        LocalizationService.SetComboItems(WindowModeCombo,
-            ("Set_WinFullscreen", "0"), ("Set_WinBorderless", "1"), ("Set_WinWindowed", "2"));
-        LocalizationService.SetComboItems(DisplayModeCombo,
-            ("Set_DisplayFit", "0"), ("Set_DisplayStretch", "1"), ("Set_DisplayOriginal", "2"));
-        LocalizationService.SetComboItems(ClientDecoderCombo,
-            ("Set_DecAuto", "0"), ("Set_DecHw", "1"), ("Set_DecSw", "2"));
-
-        ClientCodecCombo.Items.Clear();
-        ClientCodecCombo.Items.Add(new ComboBoxItem
-            { Content = LocalizationService.GetString("Host_CodecAuto"), Tag = "0" });
-        ClientCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_H264"), Tag = "1" });
-        ClientCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_HEVC"), Tag = "2" });
-        ClientCodecCombo.Items.Add(new ComboBoxItem { Content = LocalizationService.GetString("Codec_AV1"), Tag = "3" });
-
-        RowAudioChannels.Title = LocalizationService.GetString("Set_AudioChannels");
-        RowMuteHost.Title = LocalizationService.GetString("Set_MuteHost");
-        RowMuteFocus.Title = LocalizationService.GetString("Set_MuteFocus");
-        RowBossKey.Title = LocalizationService.GetString("Set_BossKey");
-        UpdateBossKeyText();
-        RowAbsMouse.Title = LocalizationService.GetString("Set_AbsMouse");
-        RowAbsTouch.Title = LocalizationService.GetString("Set_AbsTouch");
-        RowSwapMouse.Title = LocalizationService.GetString("Set_SwapMouse");
-        RowReverseScroll.Title = LocalizationService.GetString("Set_ReverseScroll");
-        RowMultiGamepad.Title = LocalizationService.GetString("Set_MultiGamepad");
-        RowSwapFace.Title = LocalizationService.GetString("Set_SwapFace");
-        RowGamepadMouse.Title = LocalizationService.GetString("Set_GamepadMouse");
-        RowBgGamepad.Title = LocalizationService.GetString("Set_BgGamepad");
-
-        LocalizationService.SetComboItems(AudioChannelsCombo,
-            ("Set_AudioStereo", "0"), ("Set_Audio51", "1"), ("Set_Audio71", "2"));
-
-        RowSignalingServer.Title = LocalizationService.GetString("Set_SignalingServer");
-        RowSignalingServer.Description = LocalizationService.GetString("Set_SignalingServerDesc");
-        SignalingServerBox.PlaceholderText = OsmiumSettings.FixedSignalingServerUrl;
-        RowBypassProxy.Title = LocalizationService.GetString("Set_BypassProxy");
-        RowConnectionMode.Title = LocalizationService.GetString("Set_ConnectionMode");
-        RowConnectionMode.Description = LocalizationService.GetString("Set_ConnectionModeDesc");
-        RowAutomaticRelayFallback.Title = LocalizationService.GetString("Session_AutomaticRelayFallback");
-        RowAutomaticRelayFallback.Description = LocalizationService.GetString("Session_AutomaticRelayFallbackDesc");
-        LocalizationService.SetComboItems(ConnectionModeCombo,
-            ("Set_ConnModeAuto", "0"), ("Set_ConnModePunch", "1"), ("Set_ConnModeDirect", "2"),
-            ("Set_ConnModeRelay", "3"));
-        RowIPv6Direct.Title = LocalizationService.GetString("Set_IPv6Direct");
-        RowIPv6Direct.Description = LocalizationService.GetString("Set_IPv6DirectDesc");
-        RowConservativeNatPunch.Title = LocalizationService.GetString("Set_ConservativeNatPunch");
-        RowConservativeNatPunch.Description = LocalizationService.GetString("Set_ConservativeNatPunchDesc");
-        RowUdpPort.Title = LocalizationService.GetString("Set_UdpPort");
-        RowUdpPort.Description = LocalizationService.GetString("Set_UdpPortDesc");
-        RowPacketSize.Title = LocalizationService.GetString("Set_Mtu");
-        RowPacketSize.Description = LocalizationService.GetString("Set_MtuDesc");
-        PopulatePacketSizeCombo(App.Engine.SettingsService.Settings.PacketSize);
-        RowNetworkAdapterPolicy.Title = LocalizationService.GetString("Set_AdapterPolicy");
-        RowNetworkAdapterPolicy.Description = LocalizationService.GetString("Set_AdapterPolicyDesc");
-        LocalizationService.SetComboItems(NetworkAdapterPolicyCombo,
-            ("Set_AdapterPolicyAuto", "0"),
-            ("Set_AdapterPolicyPrefer", "1"),
-            ("Set_AdapterPolicyOnly", "2"));
-        SelectByTag(NetworkAdapterPolicyCombo, ((int)App.Engine.SettingsService.Settings.NetworkAdapterPolicy).ToString());
-        RowPreferredNetworkAdapter.Title = LocalizationService.GetString("Set_PreferredAdapter");
-        RowPreferredNetworkAdapter.Description = LocalizationService.GetString("Set_PreferredAdapterDesc");
-        PopulateNetworkAdapterCombo(App.Engine.SettingsService.Settings.PreferredNetworkAdapterId);
-        RowPreferredNetworkAdapter.Visibility = App.Engine.SettingsService.Settings.NetworkAdapterPolicy != NetworkAdapterPolicy.Auto
-            ? Visibility.Visible : Visibility.Collapsed;
-        RowEnableEncryption.Title = LocalizationService.GetString("Set_EnableEncryption");
-        RowEnableEncryption.Description = LocalizationService.GetString("Set_EnableEncryptionDesc");
-
-        RowShowSidebarDevices.Title = LocalizationService.GetString("Set_ShowSidebarDevices");
-        RowShowSidebarDevices.Description = LocalizationService.GetString("Set_ShowSidebarDevicesDesc");
-        RowShowLocalDevice.Title = LocalizationService.GetString("Set_ShowLocalDevice");
-        RowShowLocalDevice.Description = LocalizationService.GetString("Set_ShowLocalDeviceDesc");
-        RowSettingsDevicesHeader.Title = LocalizationService.GetString("Set_DevicesSectionTitle");
-        BtnRefreshSettingsDevices.Content = LocalizationService.GetString("Gamepad_RefreshBtn");
-        RowDevicesLoginPrompt.Title = LocalizationService.GetString("Set_DevicesLoginPromptTitle");
-        RowDevicesLoginPrompt.Description = LocalizationService.GetString("Set_DevicesLoginPromptDesc");
-        BtnDevicesGoLogin.Content = LocalizationService.GetString("Assist_GoLoginBtn");
-        AboutBrandTitleText.Text = LocalizationService.GetString("About_ProductFamily");
-        AboutOsmiumProjectText.Text = LocalizationService.GetString("About_ForkProject");
-        AboutRepoOsmiumLink.Content = LocalizationService.GetString("About_OsmiumRepository");
-        AboutUpstreamOsmiumProjectText.Text = LocalizationService.GetString("About_UpstreamProject");
-        AboutRepoUpstreamOsmiumLink.Content = LocalizationService.GetString("About_UpstreamRepository");
-        AboutOsmiumWebProjectText.Text = LocalizationService.GetString("About_WebProject");
-        AboutRepoWebLink.Content = LocalizationService.GetString("About_WebRepository");
-        AboutPlatformWebText.Text = LocalizationService.GetString("About_PlatformWeb");
-        AboutPlatformWindowsText.Text = LocalizationService.GetString("About_PlatformWindows");
-        AboutPlatformAndroidText.Text = LocalizationService.GetString("About_PlatformAndroid");
-        AboutPlatformMacText.Text = LocalizationService.GetString("About_PlatformMac");
-        var iosLabel = LocalizationService.GetString("About_PlatformIos");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(AboutPlatformIosLogo, iosLabel);
-        ToolTipService.SetToolTip(AboutPlatformIosLogo, iosLabel);
-        AboutCloudLabel.Text = LocalizationService.GetString("About_CloudProviderLabel");
-        AboutCloudLambda.Text = LocalizationService.GetString("About_CloudProviderLambda");
-        AboutCloudJoin.Text = LocalizationService.GetString("About_CloudProviderAnd");
-        AboutCloudAliyun.Text = LocalizationService.GetString("About_CloudProviderAliyun");
-        AboutFooterCopyrightText.Text = LocalizationService.GetString("About_Copyright");
-        AboutVersionText.Text = AppVersionInfo.DisplayVersion;
-        RowAboutVersion.Title = LocalizationService.GetString("About_RowVersion");
-        RowAboutBuild.Title = LocalizationService.GetString("About_RowBuild");
-        RowAboutCheckUpdate.Title = LocalizationService.GetString("About_RowCheckUpdate");
-        BtnAboutCheckUpdate.Content = LocalizationService.GetString("About_CheckUpdateBtn");
-        AboutPlatformsSupportedText.Text = LocalizationService.GetString("About_PlatformsSupported");
-        AboutPlatformLinuxText.Text = LocalizationService.GetString("About_PlatformLinuxLabel");
-        ApplyAdvancedLocalization();
-        RenderDeviceManagementPanel();
-
-        _loading = prev;
     }
 
     private void HostDisplayCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1742,6 +2007,7 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateResolutionCombo(int currentW, int currentH)
     {
+        if (ClientResCombo == null) return;
         var entries = new List<(int w, int h, string label)>
         {
             (1280, 720, "720p - 1280×720"),
@@ -1795,6 +2061,7 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateFpsCombo(int currentFps)
     {
+        if (ClientFpsCombo == null) return;
         var desired = new List<(string Content, object Tag)>
         {
             (LocalizationService.GetString("Set_FpsFollowHost"), OsmiumSettings.FollowHostFps.ToString())

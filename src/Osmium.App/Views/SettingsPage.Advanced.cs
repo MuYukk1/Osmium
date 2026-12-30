@@ -10,6 +10,7 @@ public sealed partial class SettingsPage : Page
 
     private void ApplyAdvancedLocalization()
     {
+        if (RowAllowCaptureSettings == null) return;
         RowAllowCaptureSettings.Title = LocalizationService.GetString("Adv_AllowCaptureSettings");
         RowAllowCaptureSettings.Description = LocalizationService.GetString("Adv_AllowCaptureSettingsDesc");
         RowAdvancedEnable.Title = LocalizationService.GetString("Adv_EnableTitle");
@@ -63,6 +64,7 @@ public sealed partial class SettingsPage : Page
 
     private void LoadAdvancedValues()
     {
+        if (AllowCaptureSettingsSwitch == null) return;
         bool prev = _loading;
         _loading = true;
 

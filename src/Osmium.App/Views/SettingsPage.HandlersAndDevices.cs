@@ -19,6 +19,7 @@ public sealed partial class SettingsPage : Page
 
     private void RefreshPrivacyWallpaperButtons()
     {
+        if (HostPrivacyWallpaperBtn == null || HostResetPrivacyWallpaperBtn == null) return;
         bool custom = App.Engine.SettingsService.Settings.HostUsePrivacyWallpaper;
         bool canEdit = !_selectingPrivacyWallpaper && !App.Engine.Coordinator.IsHostSettingsLocked;
         HostPrivacyWallpaperBtn.Content = LocalizationService.GetString(custom
@@ -239,6 +240,7 @@ public sealed partial class SettingsPage : Page
 
     private void PopulateNetworkAdapterCombo(string currentAdapterId)
     {
+        if (PreferredNetworkAdapterCombo == null) return;
         var desired = new List<(string Content, object Tag)>
         {
             (LocalizationService.GetString("Set_PreferredAdapterNone"), string.Empty)
@@ -449,21 +451,21 @@ public sealed partial class SettingsPage : Page
         if (_loading) return;
         var s = App.Engine.SettingsService.Settings;
 
-        if (WindowModeCombo.SelectedItem is ComboBoxItem wmItem && int.TryParse(wmItem.Tag?.ToString(), out int wm))
+        if (WindowModeCombo?.SelectedItem is ComboBoxItem wmItem && int.TryParse(wmItem.Tag?.ToString(), out int wm))
             s.WindowMode = (StreamWindowMode)wm;
-        if (DisplayModeCombo.SelectedItem is ComboBoxItem dmItem && int.TryParse(dmItem.Tag?.ToString(), out int dm) &&
+        if (DisplayModeCombo?.SelectedItem is ComboBoxItem dmItem && int.TryParse(dmItem.Tag?.ToString(), out int dm) &&
             Enum.IsDefined((RemoteDisplayMode)dm))
             s.DisplayMode = (RemoteDisplayMode)dm;
-        if (ClientCodecCombo.SelectedItem is ComboBoxItem codecItem &&
+        if (ClientCodecCombo?.SelectedItem is ComboBoxItem codecItem &&
             int.TryParse(codecItem.Tag?.ToString(), out int c))
             s.VideoCodec = (VideoCodecPreference)c;
-        if (ClientDecoderCombo.SelectedItem is ComboBoxItem decItem && int.TryParse(decItem.Tag?.ToString(), out int d))
+        if (ClientDecoderCombo?.SelectedItem is ComboBoxItem decItem && int.TryParse(decItem.Tag?.ToString(), out int d))
             s.VideoDecoderMode = (HardwarePreference)d;
-        if (AudioChannelsCombo.SelectedItem is ComboBoxItem audItem && int.TryParse(audItem.Tag?.ToString(), out int a))
+        if (AudioChannelsCombo?.SelectedItem is ComboBoxItem audItem && int.TryParse(audItem.Tag?.ToString(), out int a))
             s.AudioChannels = (AudioChannelConfig)a;
-        if (UiDisplayModeCombo.SelectedItem is ComboBoxItem uiItem && int.TryParse(uiItem.Tag?.ToString(), out int ui))
+        if (UiDisplayModeCombo?.SelectedItem is ComboBoxItem uiItem && int.TryParse(uiItem.Tag?.ToString(), out int ui))
             s.UiDisplayMode = (UiWindowDisplayMode)ui;
-        if (FileTransferDirectionCombo.SelectedItem is ComboBoxItem dirItem &&
+        if (FileTransferDirectionCombo?.SelectedItem is ComboBoxItem dirItem &&
             int.TryParse(dirItem.Tag?.ToString(), out int dirVal))
             s.FileTransferDirection = (FileTransferDirection)Math.Clamp(dirVal, 0, 2);
         App.Engine.SettingsService.SaveSettings();
@@ -685,8 +687,11 @@ public sealed partial class SettingsPage : Page
         settings.SaveSettings();
     }
 
-    private void RefreshOsdPositionLock() =>
+    private void RefreshOsdPositionLock()
+    {
+        if (!_tabLoaded[VideoTabIndex] || OsdPositionLockSwitch == null) return;
         OsdPositionLockSwitch.IsOn = App.Engine.SettingsService.Settings.OsdPositionLocked;
+    }
 
     private void OsdPositionLockSwitch_Toggled(object sender, RoutedEventArgs e)
     {
@@ -705,7 +710,10 @@ public sealed partial class SettingsPage : Page
         SharedClipboardMaxSizeBox.IsEnabled = allowed && !locked;
         FileTransferDefaultSwitch.IsEnabled = allowed;
         FileTransferDirectionCombo.IsEnabled = allowed;
-        HostAllowFileTransferSwitch.IsEnabled = allowed && !locked;
+        if (HostAllowFileTransferSwitch != null)
+        {
+            HostAllowFileTransferSwitch.IsEnabled = allowed && !locked;
+        }
     }
 
     private void SessionClipboardSwitch_Toggled(object sender, RoutedEventArgs e)
@@ -725,29 +733,37 @@ public sealed partial class SettingsPage : Page
         if (_loading) return;
         var s = App.Engine.SettingsService.Settings;
 
-        bool yuvChanged = s.EnableYuv444 != EnableYuv444Switch.IsOn;
+        bool yuvChanged = false;
+        if (_tabLoaded[VideoTabIndex] && VsyncSwitch != null)
+        {
+            yuvChanged = s.EnableYuv444 != EnableYuv444Switch.IsOn;
 
-        s.AutoAdjustBitrate = AutoAdjustBitrateSwitch.IsOn;
-        s.EnableVsync = VsyncSwitch.IsOn;
-        FramePacingSwitch.IsEnabled = s.EnableVsync;
-        s.EnableFramePacing = FramePacingSwitch.IsOn;
-        s.EnableHdr = EnableHdrSwitch.IsOn;
-        s.EnableYuv444 = EnableYuv444Switch.IsOn;
-        s.ShowPerformanceOverlay = PerfOverlaySwitch.IsOn;
-        s.ShowConnectionWarnings = ConnWarningsSwitch.IsOn;
-        s.ShowConfigurationWarnings = ConfWarningsSwitch.IsOn;
+            s.AutoAdjustBitrate = AutoAdjustBitrateSwitch.IsOn;
+            s.EnableVsync = VsyncSwitch.IsOn;
+            FramePacingSwitch.IsEnabled = s.EnableVsync;
+            s.EnableFramePacing = FramePacingSwitch.IsOn;
+            s.EnableHdr = EnableHdrSwitch.IsOn;
+            s.EnableYuv444 = EnableYuv444Switch.IsOn;
+            s.ShowPerformanceOverlay = PerfOverlaySwitch.IsOn;
+            s.ShowConnectionWarnings = ConnWarningsSwitch.IsOn;
+            s.ShowConfigurationWarnings = ConfWarningsSwitch.IsOn;
+        }
 
-        s.MuteHostSpeakers = MuteHostSpeakersSwitch.IsOn;
-        s.MuteOnFocusLoss = MuteOnFocusLossSwitch.IsOn;
+        if (_tabLoaded[4] && MuteHostSpeakersSwitch != null)
+        {
+            s.MuteHostSpeakers = MuteHostSpeakersSwitch.IsOn;
+            s.MuteOnFocusLoss = MuteOnFocusLossSwitch.IsOn;
 
-        s.AbsoluteMouseMode = AbsMouseSwitch.IsOn;
-        s.AbsoluteTouchMode = AbsTouchSwitch.IsOn;
-        s.SwapMouseButtons = SwapMouseSwitch.IsOn;
-        s.ReverseScrollDirection = ReverseScrollSwitch.IsOn;
-        s.MultiController = MultiControllerSwitch.IsOn;
-        s.SwapFaceButtons = SwapFaceButtonsSwitch.IsOn;
-        s.GamepadMouse = GamepadMouseSwitch.IsOn;
-        s.BackgroundGamepad = BackgroundGamepadSwitch.IsOn;
+            s.AbsoluteMouseMode = AbsMouseSwitch.IsOn;
+            s.AbsoluteTouchMode = AbsTouchSwitch.IsOn;
+            s.SwapMouseButtons = SwapMouseSwitch.IsOn;
+            s.ReverseScrollDirection = ReverseScrollSwitch.IsOn;
+            s.MultiController = MultiControllerSwitch.IsOn;
+            s.SwapFaceButtons = SwapFaceButtonsSwitch.IsOn;
+            s.GamepadMouse = GamepadMouseSwitch.IsOn;
+            s.BackgroundGamepad = BackgroundGamepadSwitch.IsOn;
+        }
+
         s.KeepAwake = KeepAwakeSwitch.IsOn;
         bool trayChanged = s.CloseToTray != CloseToTraySwitch.IsOn ||
                            s.HideToTrayOnMinimize != HideToTrayOnMinimizeSwitch.IsOn;
@@ -1755,7 +1771,7 @@ public sealed partial class SettingsPage : Page
 
     private void RenderDeviceManagementPanel()
     {
-        if (SettingsDevicesListPanel == null || _currentTabIndex != DevicesTabIndex) return;
+        if (!_tabLoaded[DevicesTabIndex] || SettingsDevicesListPanel == null || _currentTabIndex != DevicesTabIndex) return;
 
         var acc = App.Engine.AccountService;
         var settings = App.Engine.SettingsService.Settings;

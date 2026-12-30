@@ -265,11 +265,11 @@
   <data name="Set_SignalingServerDesc" xml:space="preserve"><value>留空使用官方服务器，填写后立即生效</value></data>
   <data name="Set_RelayOnly" xml:space="preserve"><value>仅使用云端中继</value></data>
   <data name="Set_ConnectionMode" xml:space="preserve"><value>连接方式</value></data>
-  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>自动模式会根据公网线路质量选路。局域网和手动指定的线路不自动切换。</value></data>
+  <data name="Set_ConnectionModeDesc" xml:space="preserve"><value>自动：优先 P2P 直连，失败回退云端中转；仅 P2P 打洞：支持公网打洞但不走中转；仅直连（不打洞）：禁用 NAT 打洞与中转，仅限同局域网/虚拟局域网/公网 IPv6。</value></data>
   <data name="Set_ConnModeAuto" xml:space="preserve"><value>自动</value></data>
-  <data name="Set_ConnModePunch" xml:space="preserve"><value>仅打洞</value></data>
-  <data name="Set_ConnModeDirect" xml:space="preserve"><value>仅直连</value></data>
-  <data name="Set_ConnModeRelay" xml:space="preserve"><value>仅中转</value></data>
+  <data name="Set_ConnModePunch" xml:space="preserve"><value>仅 P2P 打洞</value></data>
+  <data name="Set_ConnModeDirect" xml:space="preserve"><value>仅直连（不打洞）</value></data>
+  <data name="Set_ConnModeRelay" xml:space="preserve"><value>仅云端中转</value></data>
   <data name="Set_IPv6Direct" xml:space="preserve"><value>IPv6直连</value></data>
   <data name="Set_IPv6DirectDesc" xml:space="preserve"><value>双方都开启后，新连接才可使用IPv6直连。默认使用IPv4 P2P，局域网始终使用IPv4。</value></data>
   <data name="Set_ConservativeNatPunch" xml:space="preserve"><value>保守打洞模式</value></data>
