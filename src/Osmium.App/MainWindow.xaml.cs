@@ -527,7 +527,7 @@ public sealed partial class MainWindow : Window
             onToggleAutoStart: () => DispatcherQueue.TryEnqueue(async () =>
             {
                 bool next = !StartupHelper.IsAutoStartEnabled();
-                StartupHelper.SetAutoStartEnabled(next, App.Engine.SettingsService.Settings.LightweightBackgroundMode);
+                StartupHelper.SetAutoStartEnabled(next);
                 if (!next && StartupHelper.IsServiceAutoStartEnabled())
                 {
                     await StartupHelper.DisableServiceAutoStartAsync();

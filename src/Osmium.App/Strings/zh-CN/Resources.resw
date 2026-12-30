@@ -313,12 +313,13 @@
   <data name="Set_PreferredAdapterOffline" xml:space="preserve"><value>离线</value></data>
   <data name="Session_ResetProfileToGlobal" xml:space="preserve"><value>恢复此设备为全局默认设置</value></data>
   <data name="Session_ToastProfileResetToGlobal" xml:space="preserve"><value>已恢复此设备为全局默认设置</value></data>
-  <data name="Nav_VirtualLan" xml:space="preserve"><value>虚拟局域网</value></data>
-  <data name="Set_LightweightBackground" xml:space="preserve"><value>轻量无头后台待机</value></data>
-  <data name="Set_LightweightBackgroundDesc" xml:space="preserve"><value>关闭主窗口至托盘时彻底释放 WinUI 界面进程（释放约 150-250 MB 内存），仅保留轻量后台守护（约 50-80 MB、0% GPU），且不中断已加入的联机房间</value></data>
-  <data name="Tray_LightweightStandby" xml:space="preserve"><value>轻量后台待机中</value></data>
-  <data name="Tray_ActiveStreamProtected" xml:space="preserve"><value>当前有正在进行的远程控制会话，为避免中断画面，请在会话结束后再打开主界面。</value></data>
-  <data name="Tray_HostConnectedFmt" xml:space="preserve"><value>{0} 已连接到本机</value></data>
+  <data name="Session_NetworkAdapterMenu" xml:space="preserve"><value>切换网卡</value></data>
+  <data name="Session_NetworkAdapterAuto" xml:space="preserve"><value>自动选路（默认）</value></data>
+  <data name="Session_NetworkAdapterStrict" xml:space="preserve"><value>严格锁定所选网卡（仅使用该网卡）</value></data>
+  <data name="Session_NetworkAdapterVirtualTag" xml:space="preserve"><value>虚拟</value></data>
+  <data name="Session_NetworkAdapterPhysicalTag" xml:space="preserve"><value>物理</value></data>
+  <data name="Session_ToastSwitchingAdapterFmt" xml:space="preserve"><value>正在切换网卡：{0}...</value></data>
+  <data name="Session_ToastAdapterSavedNextFmt" xml:space="preserve"><value>已设置网卡偏好：{0}（下次连接生效）</value></data>
   <data name="VLan_Title" xml:space="preserve"><value>虚拟局域网 / 游戏联机</value></data>
   <data name="VLan_Subtitle" xml:space="preserve"><value>内置 EasyTier P2P 组网：输入同一个房间码即可局域网开黑联机，并直接对房间成员发起免账号低延迟远控。</value></data>
   <data name="VLan_RoomCodeHeader" xml:space="preserve"><value>房间码</value></data>

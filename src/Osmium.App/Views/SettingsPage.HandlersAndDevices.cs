@@ -755,28 +755,10 @@ public sealed partial class SettingsPage : Page
         s.GamepadMouse = GamepadMouseSwitch.IsOn;
         s.BackgroundGamepad = BackgroundGamepadSwitch.IsOn;
         s.KeepAwake = KeepAwakeSwitch.IsOn;
-        bool prevCloseToTray = s.CloseToTray;
-        bool prevLightweight = s.LightweightBackgroundMode;
-        bool prevHideOnMin = s.HideToTrayOnMinimize;
+        bool trayChanged = s.CloseToTray != CloseToTraySwitch.IsOn ||
+                           s.HideToTrayOnMinimize != HideToTrayOnMinimizeSwitch.IsOn;
         s.CloseToTray = CloseToTraySwitch.IsOn;
-        s.LightweightBackgroundMode = LightweightBackgroundSwitch.IsOn;
-        if (ReferenceEquals(sender, CloseToTraySwitch) && !s.CloseToTray && s.LightweightBackgroundMode)
-        {
-            s.LightweightBackgroundMode = false;
-            _loading = true;
-            LightweightBackgroundSwitch.IsOn = false;
-            _loading = false;
-        }
-        else if (s.LightweightBackgroundMode && !s.CloseToTray)
-        {
-            s.CloseToTray = true;
-            _loading = true;
-            CloseToTraySwitch.IsOn = true;
-            _loading = false;
-        }
         s.HideToTrayOnMinimize = HideToTrayOnMinimizeSwitch.IsOn;
-        bool trayChanged = s.CloseToTray != prevCloseToTray || s.HideToTrayOnMinimize != prevHideOnMin;
-        bool lightweightChanged = s.LightweightBackgroundMode != prevLightweight;
         s.ShowLaunchAnimation = ShowLaunchAnimationSwitch.IsOn;
         s.ConfirmRemoteWindowClose = ConfirmRemoteWindowCloseSwitch.IsOn;
         s.EnableSharedClipboard = SharedClipboardDefaultSwitch.IsOn;
@@ -788,10 +770,6 @@ public sealed partial class SettingsPage : Page
         }
 
         App.Engine.SettingsService.SaveSettings();
-        if (lightweightChanged)
-        {
-            StartupHelper.SyncExecutablePathIfEnabled(s.LightweightBackgroundMode);
-        }
         if (trayChanged)
         {
             App.MainWindowInstance?.SyncTrayIconVisibility();
@@ -811,7 +789,7 @@ public sealed partial class SettingsPage : Page
     {
         if (_loading) return;
         bool desired = LaunchOnStartupSwitch.IsOn;
-        if (!StartupHelper.SetAutoStartEnabled(desired, App.Engine.SettingsService.Settings.LightweightBackgroundMode))
+        if (!StartupHelper.SetAutoStartEnabled(desired))
         {
             bool prev = _loading;
             _loading = true;

@@ -50,8 +50,9 @@ internal static class LanDiscovery
     public static async Task<List<LanPeer>> SearchAsync(CancellationToken cancellation, string? untilFingerprint = null)
     {
         var networks = LanNetwork.GetInterfaces();
-        var peers = new Dictionary<string, (LanPeer Peer, bool IsVirtual)>(StringComparer.Ordinal);
+        var peers = new Dictionary<string, (LanPeer Peer, bool IsVirtual, bool IsPreferred)>(StringComparer.Ordinal);
         if (networks.Length == 0) return [];
+        bool anyPreferred = networks.Any(n => n.IsPreferred);
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(ScanTimeoutMs);
@@ -88,30 +89,36 @@ internal static class LanDiscovery
                     var peer = ParseReply(buffer, source.Address);
                     if (peer == null) continue;
                     bool stopNow = false;
-                    bool shortenForVirtualTarget = false;
+                    bool shortenForHigherPriorityTarget = false;
                     lock (peers)
                     {
                         if (peers.TryGetValue(peer.Fingerprint, out var existing))
                         {
-                            // Prefer physical LAN over virtual LAN when the same device responds on both.
-                            if (existing.IsVirtual && !network.IsVirtual)
+                            // Prefer explicitly preferred adapter first, then physical LAN over virtual LAN.
+                            bool better = (!existing.IsPreferred && network.IsPreferred) ||
+                                          (existing.IsPreferred == network.IsPreferred && existing.IsVirtual && !network.IsVirtual);
+                            if (better)
                             {
-                                peers[peer.Fingerprint] = (peer, false);
-                                if (peer.Fingerprint == untilFingerprint) stopNow = true;
+                                peers[peer.Fingerprint] = (peer, network.IsVirtual, network.IsPreferred);
+                                if (peer.Fingerprint == untilFingerprint &&
+                                    (network.IsPreferred || (!anyPreferred && !network.IsVirtual)))
+                                {
+                                    stopNow = true;
+                                }
                             }
                         }
                         else
                         {
                             if (peers.Count >= MaxResults) return;
-                            peers[peer.Fingerprint] = (peer, network.IsVirtual);
+                            peers[peer.Fingerprint] = (peer, network.IsVirtual, network.IsPreferred);
                             if (peers.Count >= MaxResults)
                             {
                                 stopNow = true;
                             }
                             else if (peer.Fingerprint == untilFingerprint)
                             {
-                                if (!network.IsVirtual) stopNow = true;
-                                else shortenForVirtualTarget = true;
+                                if (network.IsPreferred || (!anyPreferred && !network.IsVirtual)) stopNow = true;
+                                else shortenForHigherPriorityTarget = true;
                             }
                         }
                     }
@@ -120,9 +127,9 @@ internal static class LanDiscovery
                         deadline.Cancel();
                         break;
                     }
-                    if (shortenForVirtualTarget)
+                    if (shortenForHigherPriorityTarget)
                     {
-                        // Give physical LAN at most 120ms to beat a virtual LAN reply instead of waiting the full 1.8s scan timeout.
+                        // Give higher-priority adapter at most 120ms to reply instead of waiting the full 1.8s scan timeout.
                         try { deadline.CancelAfter(120); } catch (ObjectDisposedException) { }
                     }
                 }

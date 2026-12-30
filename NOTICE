@@ -38,15 +38,14 @@ Apache License, Version 2.0.
 
 Major modifications in OsmiumX include:
 - Adaptive PLPMTUD MTU probing and FEC-safe blackhole self-healing
-- Multi-candidate RTT racing, NIC routing policy, and virtual LAN WAN-safe
-  media transport decoupling
+- Multi-candidate RTT racing, NIC routing policy (with in-session adapter
+  switching), and virtual LAN WAN-safe media transport decoupling
 - Congestion-bounded video pacing, encoder crash circuit breaker, and sparse
   per-device session profile overrides
 - Built-in EasyTier P2P virtual LAN room integration and unified physical/virtual
   LAN discovery
-- Optional headless lightweight tray standby mode (--tray-host) and async
-  Settings page loading
-- Independent GitHub Releases distribution and update checking
+- Async non-blocking Settings page loading, default close-to-tray behavior, and
+  independent GitHub Releases distribution and update checking
 
 Bundled Third-Party Components:
 

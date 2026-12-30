@@ -567,6 +567,153 @@ public sealed partial class RemoteSessionWindow : Window
     private bool IsUsingVideoRelay => CurrentVideoRoute == 4;
     private bool IsLanVideo => _launchArgs.IsLan || CurrentVideoRoute == 1;
 
+    private IReadOnlyList<SelectableNetworkAdapter> _cachedSessionAdapters = [];
+    private int _sessionAdapterRefreshVersion;
+
+    private void RefreshNetworkAdapterMenu()
+    {
+        RenderNetworkAdapterMenu();
+        int version = Interlocked.Increment(ref _sessionAdapterRefreshVersion);
+        _ = Task.Run(LanNetwork.GetSelectableAdapters).ContinueWith(t =>
+        {
+            if (t.IsFaulted) return;
+            var adapters = t.Result;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed || version != _sessionAdapterRefreshVersion) return;
+                _cachedSessionAdapters = adapters;
+                RenderNetworkAdapterMenu();
+            });
+        });
+    }
+
+    private void RenderNetworkAdapterMenu()
+    {
+        if (MenuSubNetworkAdapter == null) return;
+        var s = App.Engine.SettingsService.Settings;
+        bool isAuto = s.NetworkAdapterPolicy == NetworkAdapterPolicy.Auto ||
+                      string.IsNullOrWhiteSpace(s.PreferredNetworkAdapterId);
+        bool isStrict = s.NetworkAdapterPolicy == NetworkAdapterPolicy.OnlySelected &&
+                        !string.IsNullOrWhiteSpace(s.PreferredNetworkAdapterId);
+
+        MenuSubNetworkAdapter.Items.Clear();
+
+        var autoItem = new RadioMenuFlyoutItem
+        {
+            Text = LocalizationService.GetString("Session_NetworkAdapterAuto"),
+            GroupName = "SessionNetAdapter",
+            IsChecked = isAuto
+        };
+        autoItem.Click += (_, _) => SelectInSessionNetworkAdapter(null, LocalizationService.GetString("Session_NetworkAdapterAuto"));
+        MenuSubNetworkAdapter.Items.Add(autoItem);
+
+        MenuSubNetworkAdapter.Items.Add(new MenuFlyoutSeparator());
+
+        var strictItem = new ToggleMenuFlyoutItem
+        {
+            Text = LocalizationService.GetString("Session_NetworkAdapterStrict"),
+            IsChecked = isStrict,
+            IsEnabled = !isAuto
+        };
+        strictItem.Click += (_, _) => ToggleInSessionAdapterStrict(strictItem.IsChecked);
+        MenuSubNetworkAdapter.Items.Add(strictItem);
+
+        if (_cachedSessionAdapters.Count > 0 || !isAuto)
+        {
+            MenuSubNetworkAdapter.Items.Add(new MenuFlyoutSeparator());
+        }
+
+        string physTag = LocalizationService.GetString("Session_NetworkAdapterPhysicalTag");
+        string virtTag = LocalizationService.GetString("Session_NetworkAdapterVirtualTag");
+        bool matchedSaved = isAuto;
+
+        foreach (var nic in _cachedSessionAdapters)
+        {
+            bool selected = !isAuto && string.Equals(nic.Id, s.PreferredNetworkAdapterId, StringComparison.OrdinalIgnoreCase);
+            if (selected) matchedSaved = true;
+            string tag = nic.IsVirtual ? virtTag : physTag;
+            string label = $"[{tag}] {nic.Name} ({nic.Ipv4})";
+            var item = new RadioMenuFlyoutItem
+            {
+                Text = label,
+                GroupName = "SessionNetAdapter",
+                IsChecked = selected
+            };
+            string capturedId = nic.Id;
+            string capturedName = nic.Name;
+            item.Click += (_, _) => SelectInSessionNetworkAdapter(capturedId, capturedName);
+            MenuSubNetworkAdapter.Items.Add(item);
+        }
+
+        if (!matchedSaved && !string.IsNullOrWhiteSpace(s.PreferredNetworkAdapterId))
+        {
+            var offlineItem = new RadioMenuFlyoutItem
+            {
+                Text = $"{s.PreferredNetworkAdapterId} ({LocalizationService.GetString("Set_PreferredAdapterOffline")})",
+                GroupName = "SessionNetAdapter",
+                IsChecked = true,
+                IsEnabled = false
+            };
+            MenuSubNetworkAdapter.Items.Add(offlineItem);
+        }
+    }
+
+    private void SelectInSessionNetworkAdapter(string? adapterId, string displayLabel)
+    {
+        if (_isClosed || _remoteSessionEnded) return;
+        var s = App.Engine.SettingsService.Settings;
+        var nextPolicy = string.IsNullOrWhiteSpace(adapterId)
+            ? NetworkAdapterPolicy.Auto
+            : (s.NetworkAdapterPolicy == NetworkAdapterPolicy.OnlySelected
+                ? NetworkAdapterPolicy.OnlySelected
+                : NetworkAdapterPolicy.PreferSelected);
+        string nextId = string.IsNullOrWhiteSpace(adapterId) ? string.Empty : adapterId;
+
+        bool unchanged = s.NetworkAdapterPolicy == nextPolicy &&
+                         string.Equals(s.PreferredNetworkAdapterId, nextId, StringComparison.OrdinalIgnoreCase);
+        if (unchanged) return;
+
+        s.NetworkAdapterPolicy = nextPolicy;
+        s.PreferredNetworkAdapterId = nextId;
+        App.Engine.SettingsService.SaveSettings();
+        App.Engine.ApplyNetworkPreferences();
+        RenderNetworkAdapterMenu();
+        TriggerInSessionAdapterReconnect(displayLabel);
+    }
+
+    private void ToggleInSessionAdapterStrict(bool strict)
+    {
+        if (_isClosed || _remoteSessionEnded) return;
+        var s = App.Engine.SettingsService.Settings;
+        if (string.IsNullOrWhiteSpace(s.PreferredNetworkAdapterId)) return;
+
+        var nextPolicy = strict ? NetworkAdapterPolicy.OnlySelected : NetworkAdapterPolicy.PreferSelected;
+        if (s.NetworkAdapterPolicy == nextPolicy) return;
+
+        s.NetworkAdapterPolicy = nextPolicy;
+        App.Engine.SettingsService.SaveSettings();
+        App.Engine.ApplyNetworkPreferences();
+        RenderNetworkAdapterMenu();
+
+        string label = _cachedSessionAdapters
+            .FirstOrDefault(a => string.Equals(a.Id, s.PreferredNetworkAdapterId, StringComparison.OrdinalIgnoreCase))
+            ?.Name ?? s.PreferredNetworkAdapterId;
+        TriggerInSessionAdapterReconnect(label);
+    }
+
+    private void TriggerInSessionAdapterReconnect(string displayLabel)
+    {
+        if (Continuation is { } state && !_launchArgs.RelayOnly)
+        {
+            state.Recovery.RouteSelection = SessionRouteSelection.Automatic;
+            state.Recovery.Stable();
+            ShowTopToast(LocalizationService.Format("Session_ToastSwitchingAdapterFmt", displayLabel), persistent: true);
+            if (RecoverInterruptedStream()) return;
+        }
+
+        ShowTopToast(LocalizationService.Format("Session_ToastAdapterSavedNextFmt", displayLabel));
+    }
+
     private void UpdateRelayMenuItems()
     {
         UseRelayMenuItem.Visibility = IsLanVideo ? Visibility.Collapsed : Visibility.Visible;
@@ -1771,6 +1918,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         UpdateNetworkOsdMenu();
         UpdateRelayMenuItems();
+        RefreshNetworkAdapterMenu();
         ShellAssistanceMenuItem.IsEnabled = ShellMapping != null;
         CtrlAltDelMenuItem.Text = LocalizationService.GetString("Session_CtrlAltDel");
         ShellAssistanceMenuItem.Text = LocalizationService.GetString("Shell_MenuAction");

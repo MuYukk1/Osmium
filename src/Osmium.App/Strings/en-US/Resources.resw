@@ -313,12 +313,13 @@
   <data name="Set_PreferredAdapterOffline" xml:space="preserve"><value>Offline</value></data>
   <data name="Session_ResetProfileToGlobal" xml:space="preserve"><value>Reset Device Overrides to Global Defaults</value></data>
   <data name="Session_ToastProfileResetToGlobal" xml:space="preserve"><value>Restored this device to global settings</value></data>
-  <data name="Nav_VirtualLan" xml:space="preserve"><value>Virtual LAN</value></data>
-  <data name="Set_LightweightBackground" xml:space="preserve"><value>Lightweight Background Mode</value></data>
-  <data name="Set_LightweightBackgroundDesc" xml:space="preserve"><value>Release UI memory (~150-250 MB) when closing to tray by running a headless background host (~50-80 MB, 0% GPU) while keeping active rooms alive</value></data>
-  <data name="Tray_LightweightStandby" xml:space="preserve"><value>Lightweight Standby</value></data>
-  <data name="Tray_ActiveStreamProtected" xml:space="preserve"><value>A remote session is currently active. Open the main window once it ends so the stream is not interrupted.</value></data>
-  <data name="Tray_HostConnectedFmt" xml:space="preserve"><value>{0} connected to this device</value></data>
+  <data name="Session_NetworkAdapterMenu" xml:space="preserve"><value>Switch Network Adapter</value></data>
+  <data name="Session_NetworkAdapterAuto" xml:space="preserve"><value>Auto Routing (Default)</value></data>
+  <data name="Session_NetworkAdapterStrict" xml:space="preserve"><value>Strict Lock (Only Selected Adapter)</value></data>
+  <data name="Session_NetworkAdapterVirtualTag" xml:space="preserve"><value>Virtual</value></data>
+  <data name="Session_NetworkAdapterPhysicalTag" xml:space="preserve"><value>Physical</value></data>
+  <data name="Session_ToastSwitchingAdapterFmt" xml:space="preserve"><value>Switching network adapter: {0}...</value></data>
+  <data name="Session_ToastAdapterSavedNextFmt" xml:space="preserve"><value>Adapter preference saved: {0} (applies on next connection)</value></data>
   <data name="VLan_Title" xml:space="preserve"><value>Virtual LAN &amp; Game Room</value></data>
   <data name="VLan_Subtitle" xml:space="preserve"><value>Built-in EasyTier P2P mesh: share one room code to play LAN games together and launch account-free low-latency remote control.</value></data>
   <data name="VLan_RoomCodeHeader" xml:space="preserve"><value>Room Code</value></data>
