@@ -1360,8 +1360,10 @@ public sealed partial class SettingsPage : Page
         RowDevicesLoginPrompt.Description = LocalizationService.GetString("Set_DevicesLoginPromptDesc");
         BtnDevicesGoLogin.Content = LocalizationService.GetString("Assist_GoLoginBtn");
         AboutBrandTitleText.Text = LocalizationService.GetString("About_ProductFamily");
-        AboutOsmiumProjectText.Text = LocalizationService.GetString("App_Name");
+        AboutOsmiumProjectText.Text = LocalizationService.GetString("About_ForkProject");
         AboutRepoOsmiumLink.Content = LocalizationService.GetString("About_OsmiumRepository");
+        AboutUpstreamOsmiumProjectText.Text = LocalizationService.GetString("About_UpstreamProject");
+        AboutRepoUpstreamOsmiumLink.Content = LocalizationService.GetString("About_UpstreamRepository");
         AboutOsmiumWebProjectText.Text = LocalizationService.GetString("About_WebProject");
         AboutRepoWebLink.Content = LocalizationService.GetString("About_WebRepository");
         AboutPlatformWebText.Text = LocalizationService.GetString("About_PlatformWeb");
@@ -1816,6 +1818,9 @@ public sealed partial class SettingsPage : Page
 
     private void AboutRepoOsmiumLink_Click(object sender, RoutedEventArgs e)
         => OpenExternalUrl(AppVersionInfo.ForkRepositoryUrl);
+
+    private void AboutRepoUpstreamOsmiumLink_Click(object sender, RoutedEventArgs e)
+        => OpenExternalUrl("https://github.com/OsmiumRemote/Osmium");
 
     private async void BtnAboutCheckUpdate_Click(object sender, RoutedEventArgs e)
     {

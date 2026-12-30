@@ -560,7 +560,7 @@ public sealed partial class MainWindow : Window
     {
         if (!App.Engine.Coordinator.IsHostStreaming)
         {
-            return "Osmium";
+            return LocalizationService.GetString("App_Name");
         }
 
         var info = App.Engine.Coordinator.ActiveHostSessionInfo;
