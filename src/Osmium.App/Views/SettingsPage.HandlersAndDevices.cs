@@ -755,20 +755,28 @@ public sealed partial class SettingsPage : Page
         s.GamepadMouse = GamepadMouseSwitch.IsOn;
         s.BackgroundGamepad = BackgroundGamepadSwitch.IsOn;
         s.KeepAwake = KeepAwakeSwitch.IsOn;
-        bool trayChanged = s.CloseToTray != CloseToTraySwitch.IsOn ||
-                           s.HideToTrayOnMinimize != HideToTrayOnMinimizeSwitch.IsOn;
-        bool lightweightChanged = s.LightweightBackgroundMode != LightweightBackgroundSwitch.IsOn;
+        bool prevCloseToTray = s.CloseToTray;
+        bool prevLightweight = s.LightweightBackgroundMode;
+        bool prevHideOnMin = s.HideToTrayOnMinimize;
         s.CloseToTray = CloseToTraySwitch.IsOn;
         s.LightweightBackgroundMode = LightweightBackgroundSwitch.IsOn;
-        if (s.LightweightBackgroundMode && !s.CloseToTray)
+        if (ReferenceEquals(sender, CloseToTraySwitch) && !s.CloseToTray && s.LightweightBackgroundMode)
+        {
+            s.LightweightBackgroundMode = false;
+            _loading = true;
+            LightweightBackgroundSwitch.IsOn = false;
+            _loading = false;
+        }
+        else if (s.LightweightBackgroundMode && !s.CloseToTray)
         {
             s.CloseToTray = true;
             _loading = true;
             CloseToTraySwitch.IsOn = true;
             _loading = false;
-            trayChanged = true;
         }
         s.HideToTrayOnMinimize = HideToTrayOnMinimizeSwitch.IsOn;
+        bool trayChanged = s.CloseToTray != prevCloseToTray || s.HideToTrayOnMinimize != prevHideOnMin;
+        bool lightweightChanged = s.LightweightBackgroundMode != prevLightweight;
         s.ShowLaunchAnimation = ShowLaunchAnimationSwitch.IsOn;
         s.ConfirmRemoteWindowClose = ConfirmRemoteWindowCloseSwitch.IsOn;
         s.EnableSharedClipboard = SharedClipboardDefaultSwitch.IsOn;
