@@ -27,10 +27,95 @@ public sealed partial class SettingsPage : Page
     private const long ProbeCacheTtlMs = 15_000;
     private const long HeavyProbeCacheTtlMs = 30_000;
 
-    private static bool IsProbeFresh(long lastTickMs, long ttlMs = ProbeCacheTtlMs)
+    private sealed class AsyncProbeSlot
     {
-        long tick = Volatile.Read(ref lastTickMs);
-        return tick > 0 && Environment.TickCount64 - tick < ttlMs;
+        private readonly long _ttlMs;
+        private readonly Func<bool> _isPaused;
+        private int _inFlight;
+        private int _rerunPending;
+        private int _generation;
+        private long _lastSuccessMs;
+
+        public AsyncProbeSlot(long ttlMs, Func<bool> isPaused)
+        {
+            _ttlMs = ttlMs;
+            _isPaused = isPaused;
+        }
+
+        public bool IsFresh
+        {
+            get
+            {
+                long tick = Volatile.Read(ref _lastSuccessMs);
+                return tick > 0 && Environment.TickCount64 - tick < _ttlMs;
+            }
+        }
+
+        public void Invalidate()
+        {
+            Interlocked.Increment(ref _generation);
+            Interlocked.Exchange(ref _lastSuccessMs, 0);
+        }
+
+        public void Request(bool force, Func<bool> probeAndApply, Action scheduleRerun)
+        {
+            if (_isPaused())
+            {
+                if (force) Invalidate();
+                return;
+            }
+
+            if (!force && IsFresh) return;
+
+            if (force) Invalidate();
+            Interlocked.Exchange(ref _rerunPending, 1);
+            if (Interlocked.CompareExchange(ref _inFlight, 1, 0) != 0) return;
+
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    while (Interlocked.Exchange(ref _rerunPending, 0) != 0)
+                    {
+                        if (_isPaused())
+                        {
+                            Invalidate();
+                            break;
+                        }
+
+                        int gen = Volatile.Read(ref _generation);
+                        bool ok = false;
+                        try
+                        {
+                            ok = probeAndApply();
+                        }
+                        catch
+                        {
+                        }
+
+                        if (ok && Volatile.Read(ref _generation) == gen)
+                        {
+                            Interlocked.Exchange(ref _lastSuccessMs, Environment.TickCount64);
+                        }
+                    }
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _inFlight, 0);
+                    if (Volatile.Read(ref _rerunPending) != 0)
+                    {
+                        if (_isPaused())
+                        {
+                            Invalidate();
+                        }
+                        else
+                        {
+                            scheduleRerun();
+                        }
+                    }
+                }
+            });
+        }
     }
 
     internal static bool CanEditHostVideo => !App.Engine.Coordinator.IsHostSettingsLocked ||
@@ -51,21 +136,34 @@ public sealed partial class SettingsPage : Page
     private string? _localizedLanguage;
     private bool _sponsorQrLoaded;
     private IReadOnlyDictionary<string, string> _friendlyDisplays = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    private long _lastDisplaysProbeMs;
-    private long _lastGpusProbeMs;
-    private int _displaysAndGpusProbeInFlight;
-    private int _displaysRerunPending;
-    private int _gpusRerunPending;
-    private bool _presentationPaused;
+    private readonly AsyncProbeSlot _displaysProbe;
+    private readonly AsyncProbeSlot _gpusProbe;
+    private readonly AsyncProbeSlot _networkAdaptersProbe;
+    private readonly AsyncProbeSlot _systemServiceProbe;
+    private readonly AsyncProbeSlot _driverStatusProbe;
+    private readonly AsyncProbeSlot _hidMaestroProbe;
+    private readonly AsyncProbeSlot _remotePowerProbe;
+    private int _gpuProbeDeferredForSession;
+    private volatile bool _isPageActive;
+    private volatile bool _presentationPaused;
     private DisplayAreaWatcher? _displayWatcher;
     private bool _displayWatcherEnumerated;
     private CancellationTokenSource? _displayChangeDebounceCts;
     private CancellationTokenSource? _networkChangeDebounceCts;
     private readonly Dictionary<ComboBox, Action> _deferredComboRetries = [];
 
+    private bool IsProbePaused() => _presentationPaused || !_isPageActive;
+
     public SettingsPage()
     {
         InitializeComponent();
+        _displaysProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _gpusProbe = new AsyncProbeSlot(HeavyProbeCacheTtlMs, IsProbePaused);
+        _networkAdaptersProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _systemServiceProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _driverStatusProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
+        _hidMaestroProbe = new AsyncProbeSlot(HeavyProbeCacheTtlMs, IsProbePaused);
+        _remotePowerProbe = new AsyncProbeSlot(ProbeCacheTtlMs, IsProbePaused);
         AccentPicker.ColorCommitted += AccentPicker_ColorCommitted;
         Loaded += SettingsPage_Loaded;
         Unloaded += SettingsPage_Unloaded;
@@ -107,6 +205,28 @@ public sealed partial class SettingsPage : Page
 
     private void OnSystemServiceStatusChanged()
         => DispatcherQueue.TryEnqueue(() => RefreshHostSystemServiceRowStatus(force: true));
+
+    private void OnRemoteSessionStateChanged()
+    {
+        if (App.Engine.Coordinator.IsAnyRemoteSessionActive) return;
+        if (Interlocked.Exchange(ref _gpuProbeDeferredForSession, 0) == 0) return;
+
+        if (IsProbePaused())
+        {
+            _gpusProbe.Invalidate();
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsLoaded || _presentationPaused)
+            {
+                _gpusProbe.Invalidate();
+                return;
+            }
+            RefreshGpusAsync(force: true);
+        });
+    }
 
     private bool _openAccessSecurity;
 
@@ -153,6 +273,8 @@ public sealed partial class SettingsPage : Page
         SystemServiceHelper.StatusChanged += OnSystemServiceStatusChanged;
         InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         InputDriverSetup.StateChanged += RefreshInputDriverSettings;
+        App.Engine.Coordinator.RemoteSessionStateChanged -= OnRemoteSessionStateChanged;
+        App.Engine.Coordinator.RemoteSessionStateChanged += OnRemoteSessionStateChanged;
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         App.Engine.SettingsService.OsdPositionLockChanged += RefreshOsdPositionLock;
 
@@ -180,6 +302,7 @@ public sealed partial class SettingsPage : Page
         _loading = false;
 
         _presentationPaused = App.MainWindowInstance?.PresentationPaused == true;
+        _isPageActive = true;
         if (!_presentationPaused)
         {
             StartLiveHardwareWatchers();
@@ -343,7 +466,7 @@ public sealed partial class SettingsPage : Page
                     }
                     else
                     {
-                        Interlocked.Exchange(ref _lastRemotePowerProbeMs, 0);
+                        _remotePowerProbe.Invalidate();
                     }
                 });
             });
@@ -352,8 +475,14 @@ public sealed partial class SettingsPage : Page
 
     private void SettingsPage_Unloaded(object sender, RoutedEventArgs e)
     {
+        _isPageActive = false;
+        if (Interlocked.Exchange(ref _gpuProbeDeferredForSession, 0) != 0)
+        {
+            _gpusProbe.Invalidate();
+        }
         SetPresentationPaused(true);
         ClearDeferredComboRetries();
+        App.Engine.Coordinator.RemoteSessionStateChanged -= OnRemoteSessionStateChanged;
         App.Engine.SettingsService.OsdPositionLockChanged -= RefreshOsdPositionLock;
         InputDriverSetup.StateChanged -= RefreshInputDriverSettings;
         if (App.MainWindowInstance is { } window)
@@ -416,8 +545,8 @@ public sealed partial class SettingsPage : Page
         RefreshSessionClipboardControls(locked);
         HostAllowQuickLaunchSwitch.IsEnabled = !locked;
         bool powerProfileBlocked = App.Engine.AccountService.IsLoggedIn && !App.Engine.AccountService.IsProfileComplete;
-        HostAllowRemotePowerSwitch.IsEnabled = !locked && !powerProfileBlocked;
-        ConfigureWolBtn.IsEnabled = !locked && !powerProfileBlocked;
+        HostAllowRemotePowerSwitch.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
+        ConfigureWolBtn.IsEnabled = !locked && !_wolOpBusy && !powerProfileBlocked;
         ServiceAutoStartSwitch.IsEnabled = !locked;
         HostNotifyOnConnectSwitch.IsEnabled = !locked;
         HostFlashTaskbarOnConnectSwitch.IsEnabled = !locked;
@@ -425,9 +554,9 @@ public sealed partial class SettingsPage : Page
         HostPopupWindowOnlyNonSameAccountSwitch.IsEnabled = !locked;
         HostLockWindowDuringRemoteSwitch.IsEnabled = !locked;
         HostLockScreenAfterSessionSwitch.IsEnabled = !locked;
-        InstallSystemServiceBtn.IsEnabled = !locked;
+        InstallSystemServiceBtn.IsEnabled = !locked && !_systemServiceOpBusy;
         InstallDriversBtn.IsEnabled = CanManageInputDrivers;
-        InstallVddDriverBtn.IsEnabled = !locked && WindowsCompatibility.SupportsVirtualDisplay;
+        InstallVddDriverBtn.IsEnabled = !locked && !_vddOpBusy && WindowsCompatibility.SupportsVirtualDisplay;
         if (locked)
         {
             UninstallSystemServiceBtn.IsEnabled = false;
@@ -757,90 +886,82 @@ public sealed partial class SettingsPage : Page
 
     private void RefreshDisplaysAsync(bool includeGpus, bool forceDisplays = false, bool forceGpus = false)
     {
-        bool isStreamingNow = App.Engine.Coordinator.IsAnyRemoteSessionActive;
-        bool canProbeGpus = !isStreamingNow || App.Engine.Gpus.Count == 0;
-
-        bool needDisplays = forceDisplays || !IsProbeFresh(Volatile.Read(ref _lastDisplaysProbeMs));
-        bool needGpus = includeGpus && canProbeGpus &&
-                        (forceGpus || !IsProbeFresh(Volatile.Read(ref _lastGpusProbeMs), HeavyProbeCacheTtlMs));
-        if (!needDisplays && !needGpus) return;
-
-        if (needDisplays) Interlocked.Exchange(ref _displaysRerunPending, 1);
-        if (needGpus) Interlocked.Exchange(ref _gpusRerunPending, 1);
-        if (Interlocked.CompareExchange(ref _displaysAndGpusProbeInFlight, 1, 0) != 0) return;
-
-        _ = Task.Run(() =>
+        RefreshDisplaysOnlyAsync(forceDisplays);
+        if (includeGpus)
         {
-            try
+            RefreshGpusAsync(forceGpus);
+        }
+    }
+
+    private void RefreshDisplaysOnlyAsync(bool force = false)
+    {
+        _displaysProbe.Request(force,
+            () =>
             {
-                while (true)
+                App.Engine.RefreshDisplays();
+                var friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    bool runDisplays = Interlocked.Exchange(ref _displaysRerunPending, 0) != 0;
-                    bool runGpus = Interlocked.Exchange(ref _gpusRerunPending, 0) != 0;
-                    if (!runDisplays && !runGpus) break;
-
-                    IReadOnlyDictionary<string, string>? friendly = null;
-                    if (runDisplays)
+                    if (!IsLoaded) return;
+                    _friendlyDisplays = friendly;
+                    var s = App.Engine.SettingsService.Settings;
+                    bool prev = _loading;
+                    _loading = true;
+                    try
                     {
-                        App.Engine.RefreshDisplays();
-                        friendly = DisplayHelper.GetFriendlyMonitorNamesByGdiDevice();
-                        Interlocked.Exchange(ref _lastDisplaysProbeMs, Environment.TickCount64);
+                        PopulateHostDisplayCombo();
+                        PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+                        PopulateFpsCombo(s.Fps);
                     }
-                    if (runGpus)
+                    finally
                     {
-                        App.Engine.RefreshGpus();
-                        Interlocked.Exchange(ref _lastGpusProbeMs, Environment.TickCount64);
+                        _loading = prev;
                     }
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshDisplaysOnlyAsync(force: true)));
+    }
 
-                    var capturedFriendly = friendly;
-                    bool applyDisplays = runDisplays;
-                    bool applyGpus = runGpus;
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!IsLoaded) return;
-                        if (applyDisplays && capturedFriendly != null)
-                        {
-                            _friendlyDisplays = capturedFriendly;
-                        }
-
-                        var s = App.Engine.SettingsService.Settings;
-                        bool prev = _loading;
-                        _loading = true;
-                        try
-                        {
-                            if (applyDisplays)
-                            {
-                                PopulateHostDisplayCombo();
-                                PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-                                PopulateFpsCombo(s.Fps);
-                            }
-                            if (applyGpus)
-                            {
-                                PopulateGpuCombos();
-                            }
-                        }
-                        finally
-                        {
-                            _loading = prev;
-                        }
-                    });
-                }
-            }
-            finally
+    private void RefreshGpusAsync(bool force = false)
+    {
+        if (App.Engine.Coordinator.IsAnyRemoteSessionActive && App.Engine.Gpus.Count > 0)
+        {
+            if (force || !_gpusProbe.IsFresh)
             {
-                Interlocked.Exchange(ref _displaysAndGpusProbeInFlight, 0);
-                if (Volatile.Read(ref _displaysRerunPending) != 0 || Volatile.Read(ref _gpusRerunPending) != 0)
-                {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!IsLoaded || _presentationPaused) return;
-                        bool rerunD = Volatile.Read(ref _displaysRerunPending) != 0;
-                        bool rerunG = Volatile.Read(ref _gpusRerunPending) != 0;
-                        RefreshDisplaysAsync(includeGpus: rerunG, forceDisplays: rerunD, forceGpus: rerunG);
-                    });
-                }
+                if (force) _gpusProbe.Invalidate();
+                Interlocked.Exchange(ref _gpuProbeDeferredForSession, 1);
             }
-        });
+            return;
+        }
+
+        _gpusProbe.Request(force,
+            () =>
+            {
+                if (App.Engine.Coordinator.IsAnyRemoteSessionActive && App.Engine.Gpus.Count > 0)
+                {
+                    Interlocked.Exchange(ref _gpuProbeDeferredForSession, 1);
+                    return false;
+                }
+
+                App.Engine.RefreshGpus();
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (!IsLoaded) return;
+                    bool prev = _loading;
+                    _loading = true;
+                    try
+                    {
+                        PopulateGpuCombos();
+                    }
+                    finally
+                    {
+                        _loading = prev;
+                    }
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshGpusAsync(force: true)));
     }
 
     private static int GetTabIndex(string tag) => tag switch

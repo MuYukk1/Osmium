@@ -9,9 +9,6 @@ public sealed partial class SettingsPage
 {
     private bool? _hidMaestroInstalled;
     private bool _updatingHidMaestro;
-    private long _lastHidMaestroProbeMs;
-    private int _hidMaestroProbeInFlight;
-    private int _hidMaestroRerunPending;
 
     private static bool CanManageInputDrivers => !InputDriverSetup.IsBusy &&
         !App.Engine.Coordinator.IsHostSettingsLocked && !App.Engine.Coordinator.IsHostStreaming;
@@ -49,52 +46,19 @@ public sealed partial class SettingsPage
     {
         if (HostHidMaestroSwitch == null) return;
         ApplyHidMaestroUi();
-        if (!forceRescan && _hidMaestroInstalled.HasValue &&
-            IsProbeFresh(Volatile.Read(ref _lastHidMaestroProbeMs), HeavyProbeCacheTtlMs))
-            return;
-
-        Interlocked.Exchange(ref _hidMaestroRerunPending, 1);
-        if (Interlocked.CompareExchange(ref _hidMaestroProbeInFlight, 1, 0) != 0)
-            return;
-
-        _ = Task.Run(() =>
-        {
-            try
+        _hidMaestroProbe.Request(forceRescan,
+            () =>
             {
-                while (Interlocked.Exchange(ref _hidMaestroRerunPending, 0) != 0)
+                bool installed = HidMaestroInput.HasMatchingDrivers();
+                DispatcherQueue.TryEnqueue(() =>
                 {
-                    bool? installed = null;
-                    try
-                    {
-                        installed = HidMaestroInput.HasMatchingDrivers();
-                        Interlocked.Exchange(ref _lastHidMaestroProbeMs, Environment.TickCount64);
-                    }
-                    catch
-                    {
-                    }
-
-                    if (!installed.HasValue) continue;
-                    bool captured = installed.Value;
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (!IsLoaded) return;
-                        _hidMaestroInstalled = captured;
-                        ApplyHidMaestroUi();
-                    });
-                }
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _hidMaestroProbeInFlight, 0);
-                if (Volatile.Read(ref _hidMaestroRerunPending) != 0)
-                {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (IsLoaded && !_presentationPaused) RefreshHidMaestroSetting(forceRescan: true);
-                    });
-                }
-            }
-        });
+                    if (!IsLoaded) return;
+                    _hidMaestroInstalled = installed;
+                    ApplyHidMaestroUi();
+                });
+                return true;
+            },
+            () => DispatcherQueue.TryEnqueue(() => RefreshHidMaestroSetting(forceRescan: true)));
     }
 
     private async void HostHidMaestroSwitch_Toggled(object sender, RoutedEventArgs e)
