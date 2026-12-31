@@ -182,4 +182,153 @@ internal static partial class StartupWindowsUpdate
             }
         }
     }
+
+    private static async Task<string> DownloadGitHubChecksumAsync(
+        string checksumsUrl, string assetName, CancellationToken token)
+    {
+        if (!Uri.TryCreate(checksumsUrl, UriKind.Absolute, out var uri) || !ValidInstallerUri(uri))
+            throw new InvalidDataException();
+
+        using var client = new HttpClient(new HttpClientHandler
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            Proxy = LocalProxyPolicy.Instance
+        }) { Timeout = TimeSpan.FromSeconds(30) };
+
+        const int maxChecksumBytes = 65536;
+        for (int hop = 0; hop <= 4; hop++)
+        {
+            if (!ValidInstallerUri(uri)) throw new InvalidDataException();
+            using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (response.StatusCode is HttpStatusCode.MovedPermanently or HttpStatusCode.Found or HttpStatusCode.SeeOther
+                or HttpStatusCode.TemporaryRedirect or HttpStatusCode.PermanentRedirect)
+            {
+                uri = new Uri(uri, response.Headers.Location ?? throw new InvalidDataException());
+                continue;
+            }
+            response.EnsureSuccessStatusCode();
+            if (response.StatusCode != HttpStatusCode.OK ||
+                response.Content.Headers.ContentLength is > maxChecksumBytes)
+                throw new InvalidDataException();
+
+            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buf = new byte[4096];
+            int read;
+            while ((read = await stream.ReadAsync(buf, token).ConfigureAwait(false)) > 0)
+            {
+                if (ms.Length + read > maxChecksumBytes) throw new InvalidDataException();
+                ms.Write(buf, 0, read);
+            }
+
+            string text = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+            foreach (string rawLine in text.Split('\n'))
+            {
+                string line = rawLine.Trim();
+                if (line.Length == 0) continue;
+                string[] parts = line.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                string hash = parts[0].ToLowerInvariant();
+                string fileName = parts[1].TrimStart('*');
+                if (string.Equals(fileName, assetName, StringComparison.OrdinalIgnoreCase) &&
+                    ReleaseIndex.IsHash(hash))
+                {
+                    return hash;
+                }
+            }
+            throw new InvalidDataException("Missing SHA-256 entry for GitHub installer asset.");
+        }
+        throw new HttpRequestException();
+    }
+
+    private static async Task<FileStream> OpenVerifiedGitHubInstallerAsync(
+        string expectedSha256, long expectedSize, string path, CancellationToken token)
+    {
+        ReleaseIndex.RequirePlainPath(path);
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 131072,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
+        try
+        {
+            if (file.Length is <= 0 or > InstallerLimit || (expectedSize > 0 && file.Length != expectedSize))
+                throw new InvalidDataException();
+            var hash = await SHA256.HashDataAsync(file, token).ConfigureAwait(false);
+            if (Convert.ToHexStringLower(hash) != expectedSha256) throw new InvalidDataException();
+            var info = FileVersionInfo.GetVersionInfo(path);
+            if (info.FileDescription != "Osmium Installer")
+                throw new InvalidDataException();
+            return file;
+        }
+        catch
+        {
+            await file.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal static async Task<RemoteUpdateStatus> LaunchGitHubInstallerAsync(
+        GitHubInstallerOffer offer,
+        Func<bool, RemoteUpdateStatus?>? blocked,
+        IProgress<UpdateProgress>? progress,
+        CancellationToken token)
+    {
+        if (WindowsUpdateLocation.IsInstalling(Root) || WindowsUpdateLocation.RequiresRecovery(Root))
+            return RemoteUpdateStatus.Busy;
+        if (blocked?.Invoke(false) is { } initial) return initial;
+
+        string state = ReleaseIndex.StateDirectory(Root);
+        string directory = Path.Combine(state, "installers");
+        string gate = UpdateHandoff.LockPath(state);
+        ReleaseIndex.RequirePlainPath(gate);
+        ReleaseIndex.RequirePlainPath(directory);
+        Directory.CreateDirectory(directory);
+        FileStream lease;
+        try { lease = File.Open(gate, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { return RemoteUpdateStatus.Busy; }
+        using (lease)
+        {
+            CleanOldInstallers(directory);
+            string path = Path.Combine(directory, $"Osmium_Setup_{Guid.NewGuid():N}.exe");
+            bool launched = false;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(offer.ChecksumsUrl) ||
+                    !Uri.TryCreate(offer.Url, UriKind.Absolute, out var installerUri) ||
+                    !ValidInstallerUri(installerUri))
+                    throw new InvalidDataException();
+
+                progress?.Report(new(UpdateStage.DownloadInstaller, 0, offer.Size));
+                string expectedSha256 = await DownloadGitHubChecksumAsync(
+                    offer.ChecksumsUrl, offer.AssetName, token).ConfigureAwait(false);
+                var pkg = new InnoPackage(1, "OsmiumX", "inno", ArchitectureName, offer.Version,
+                    offer.Url, expectedSha256, offer.Size, 0, 0);
+                await DownloadInstallerAsync(pkg, path, progress, token).ConfigureAwait(false);
+                progress?.Report(new(UpdateStage.CheckInstaller, 0, 0));
+                await using var verified = await OpenVerifiedGitHubInstallerAsync(
+                    expectedSha256, offer.Size, path, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                if (WindowsUpdateLocation.IsInstalling(Root) || WindowsUpdateLocation.RequiresRecovery(Root))
+                    return RemoteUpdateStatus.Busy;
+                if (blocked?.Invoke(true) is { } final) return final;
+                token.ThrowIfCancellationRequested();
+                progress?.Report(new(UpdateStage.LaunchInstaller, 0, 0));
+                using var setup = Process.Start(new ProcessStartInfo(path)
+                {
+                    WorkingDirectory = Environment.SystemDirectory,
+                    Arguments = "/SP- /SILENT /NORESTART /OSMIUMREMOTEUPDATE=1",
+                    UseShellExecute = true
+                }) ?? throw new IOException();
+                launched = true;
+                return RemoteUpdateStatus.Started;
+            }
+            finally
+            {
+                if (!launched)
+                {
+                    try { File.Delete(path); }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                }
+            }
+        }
+    }
 }

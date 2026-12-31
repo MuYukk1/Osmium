@@ -17,6 +17,11 @@ on:
         type: string
         required: false
         default: ''
+      include_portable:
+        description: Build and upload Windows portable ZIP artifact
+        type: boolean
+        required: false
+        default: true
   workflow_call:
     inputs:
       arch:
@@ -27,6 +32,10 @@ on:
         type: string
         required: false
         default: ''
+      include_portable:
+        type: boolean
+        required: false
+        default: true
     outputs:
       version:
         value: ${{ jobs.prepare.outputs.version }}
@@ -448,6 +457,7 @@ jobs:
 
   package-portable:
     name: Package Portable ZIP
+    if: ${{ inputs.include_portable != false }}
     needs: [prepare, build-app]
     runs-on: ubuntu-latest
     strategy:

@@ -146,6 +146,56 @@ public partial class App
         }
     }
 
+    private async Task StartGitHubInstallerUpdateAsync(GitHubInstallerOffer offer)
+    {
+        if (_updateLifetime.IsCancellationRequested || MainWindowInstance is not { } window || _updateInProgress) return;
+        _updateInProgress = true;
+        bool handedOff = false;
+        try
+        {
+            var decision = await TryGitHubUpdateAsync(window, offer, autoStart: true);
+            handedOff = decision == ManualUpdateResult.HandedOff;
+            if (handedOff) window.ForceExit();
+        }
+        catch (Exception ex)
+        {
+            Engine.Logging.Warn($"GitHub installer update failed: {DescribeUpdateFailure(ex)}");
+        }
+        finally
+        {
+            if (!handedOff) _updateInProgress = false;
+        }
+    }
+
+    private async Task<ManualUpdateResult> TryGitHubUpdateAsync(
+        MainWindow window, GitHubInstallerOffer offer, bool autoStart)
+    {
+        if (GetUpdateBlocker(false) != null) return ManualUpdateResult.Busy;
+        CloseUpdateAnnouncement();
+        var progress = new WindowsUpdateWindow(offer.Version,
+            (window.Content as FrameworkElement)?.ActualTheme ?? ElementTheme.Default, false, _updateLifetime.Token, ApplyAsync);
+        try
+        {
+            var decision = await progress.ShowAsync(false, autoStart);
+            return decision == UpdateDecision.HandedOff ? ManualUpdateResult.HandedOff : ManualUpdateResult.Cancelled;
+        }
+        finally { progress.Close(); }
+
+        async Task<RemoteUpdateStatus> ApplyAsync(IProgress<UpdateProgress> reporter, CancellationToken token)
+        {
+            var status = RemoteUpdateStatus.Failed;
+            try
+            {
+                status = await StartupWindowsUpdate.LaunchGitHubInstallerAsync(offer, GetUpdateBlocker, reporter, token);
+                return status;
+            }
+            finally
+            {
+                if (status != RemoteUpdateStatus.Started) Engine.Coordinator.CancelUpdateHandoff();
+            }
+        }
+    }
+
     private RemoteUpdateStatus? GetUpdateBlocker(bool handoff)
     {
         if (_updateLifetime.IsCancellationRequested) return RemoteUpdateStatus.Unavailable;
@@ -190,8 +240,11 @@ public partial class App
 
         try
         {
+            Action startInstaller = release.GitHubInstaller is { } ghOffer
+                ? () => _ = StartGitHubInstallerUpdateAsync(ghOffer)
+                : () => _ = CheckForUpdateManuallyAsync();
             var window = new UpdateAnnouncementWindow(release,
-                (MainWindowInstance?.Content as FrameworkElement)?.ActualTheme, () => _ = CheckForUpdateManuallyAsync());
+                (MainWindowInstance?.Content as FrameworkElement)?.ActualTheme, startInstaller);
             _updateWindow = window;
             window.Closed += (_, _) =>
             {

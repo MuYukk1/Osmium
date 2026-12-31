@@ -120,12 +120,12 @@ internal sealed class WindowsUpdateWindow : Window
         };
     }
 
-    internal async Task<UpdateDecision> ShowAsync(bool retryRequired)
+    internal async Task<UpdateDecision> ShowAsync(bool retryRequired, bool autoStart = false)
     {
         using var registration = _lifetime.Register(() => DispatcherQueue.TryEnqueue(() => Cancel(UpdateDecision.Cancel)));
         Activate();
         if (retryRequired) ShowFailure(LocalizationService.Format("FastUpdate_Failed", "UP-001"));
-        else if (!_startup)
+        else if (!_startup && !autoStart)
         {
             _bar.Visibility = Visibility.Collapsed;
             _stage.Text = LocalizationService.GetString("About_UpdateFound");

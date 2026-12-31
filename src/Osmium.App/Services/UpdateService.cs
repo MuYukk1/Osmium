@@ -6,8 +6,16 @@ namespace Osmium.App.Services;
 
 internal sealed record InstallerSignature(string KeyId, string PublicKey, string Payload, string Signature);
 
+internal sealed record GitHubInstallerOffer(
+    string Version,
+    string AssetName,
+    string Url,
+    long Size,
+    string? ChecksumsUrl);
+
 internal sealed record UpdateRelease(string Version, string? Notes, Dictionary<string, string>? Downloads,
-    bool ChunkUpdates = false, InstallerSignature? InstallerOffer = null)
+    bool ChunkUpdates = false, InstallerSignature? InstallerOffer = null,
+    GitHubInstallerOffer? GitHubInstaller = null)
 {
     public Uri? GetDownloadUri(string kind)
     {
@@ -76,6 +84,10 @@ internal static class UpdateService
         string archToken = $"win-{architecture}";
 
         var downloads = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string? exeName = null;
+        string? exeUrl = null;
+        long exeSize = 0;
+        string? checksumsUrl = null;
         if (root.TryGetProperty("assets", out var assetsEl) && assetsEl.ValueKind == JsonValueKind.Array)
         {
             foreach (var asset in assetsEl.EnumerateArray())
@@ -84,11 +96,24 @@ internal static class UpdateService
                 string? url = asset.TryGetProperty("browser_download_url", out var urlEl) ? urlEl.GetString() : null;
                 if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(url)) continue;
 
+                if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                {
+                    checksumsUrl = url;
+                    continue;
+                }
+
                 if (name.Contains(archToken, StringComparison.OrdinalIgnoreCase))
                 {
                     if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !downloads.ContainsKey("installer"))
                     {
                         downloads["installer"] = url;
+                        exeName = name;
+                        exeUrl = url;
+                        if (asset.TryGetProperty("size", out var sizeEl) &&
+                            sizeEl.TryGetInt64(out long parsedSize) && parsedSize > 0)
+                        {
+                            exeSize = parsedSize;
+                        }
                     }
                     else if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && !downloads.ContainsKey("portable"))
                     {
@@ -103,7 +128,13 @@ internal static class UpdateService
             downloads["installer"] = htmlUrl;
         }
 
-        return new UpdateRelease(versionLabel, notes, downloads);
+        bool isPortable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.dat"));
+        GitHubInstallerOffer? ghInstaller =
+            !isPortable && !string.IsNullOrWhiteSpace(exeName) && !string.IsNullOrWhiteSpace(exeUrl)
+                ? new GitHubInstallerOffer(versionLabel, exeName, exeUrl, exeSize, checksumsUrl)
+                : null;
+
+        return new UpdateRelease(versionLabel, notes, downloads, GitHubInstaller: ghInstaller);
     }
 
     internal static async Task<UpdateRelease?> ReadAsync(Uri endpoint, string currentVersion, CancellationToken token)
