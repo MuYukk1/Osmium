@@ -291,22 +291,22 @@ public sealed partial class SettingsPage : Page
     private bool EnsureTabRealized(int index)
     {
         if (index is < 0 or >= TabCount) return false;
-        if (!_tabLoaded[index])
-        {
-            FindName(GetTabPanelName(index));
-            _tabLoaded[index] = true;
-            _tabValuesDirty[index] = true;
-        }
-
-        bool needLocalize = !string.Equals(
-            _tabLocalizedLanguage[index], LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase);
-        bool needValues = _tabValuesDirty[index] || needLocalize;
-        if (!needLocalize && !needValues) return true;
-
         bool prev = _loading;
         _loading = true;
         try
         {
+            if (!_tabLoaded[index])
+            {
+                if (FindName(GetTabPanelName(index)) == null) return false;
+                _tabLoaded[index] = true;
+                _tabValuesDirty[index] = true;
+            }
+
+            bool needLocalize = !string.Equals(
+                _tabLocalizedLanguage[index], LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase);
+            bool needValues = _tabValuesDirty[index] || needLocalize;
+            if (!needLocalize && !needValues) return true;
+
             if (needLocalize)
             {
                 ApplyTabLocalization(index);
@@ -351,27 +351,32 @@ public sealed partial class SettingsPage : Page
         Array.Fill(_tabValuesDirty, true);
 
         _loading = true;
-        if (!string.Equals(_headerLocalizedLanguage, LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase))
+        try
         {
-            ApplyHeaderLocalization();
-        }
-        if (IsHostLockedTab(_currentTabIndex))
-        {
-            _currentTabIndex = 0;
-        }
+            if (!string.Equals(_headerLocalizedLanguage, LocalizationService.ActiveLanguage, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyHeaderLocalization();
+            }
+            if (IsHostLockedTab(_currentTabIndex))
+            {
+                _currentTabIndex = 0;
+            }
 
-        EnsureTabRealized(_currentTabIndex);
-        ApplyTabSelectionImmediate(_currentTabIndex);
-        if (_openAccessSecurity) RevealAccessSecurity();
-        ApplyHostSecurityLockState(refreshAsync: false);
-        if (App.IsPendingLanguageRestart)
-        {
-            LangRestartBar.Severity = InfoBarSeverity.Informational;
-            LangRestartBar.Message = LocalizationService.GetString("Settings_LangRestartPendingMsg");
-            LangRestartBar.IsOpen = true;
+            EnsureTabRealized(_currentTabIndex);
+            ApplyTabSelectionImmediate(_currentTabIndex);
+            if (_openAccessSecurity) RevealAccessSecurity();
+            ApplyHostSecurityLockState(refreshAsync: false);
+            if (App.IsPendingLanguageRestart)
+            {
+                LangRestartBar.Severity = InfoBarSeverity.Informational;
+                LangRestartBar.Message = LocalizationService.GetString("Settings_LangRestartPendingMsg");
+                LangRestartBar.IsOpen = true;
+            }
         }
-
-        _loading = false;
+        finally
+        {
+            _loading = false;
+        }
 
         _presentationPaused = App.MainWindowInstance?.PresentationPaused == true;
         _isPageActive = true;
@@ -471,7 +476,7 @@ public sealed partial class SettingsPage : Page
                 if (nextTab < 0) return;
 
                 // Pure in-memory XAML realization + local text/value fill (no hardware/GPU probes).
-                EnsureTabRealized(nextTab);
+                if (!EnsureTabRealized(nextTab)) return;
                 QueueNextIdleTabPreload(cts, delayMs: 60);
             });
         });
@@ -1845,9 +1850,9 @@ public sealed partial class SettingsPage : Page
 
     private void HostBitrateSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (HostBitrateLabel == null) return;
+        if (_loading || HostBitrateLabel == null) return;
         HostBitrateLabel.Text = LocalizationService.Format("Settings_HostBitrateFmt", e.NewValue / 1000.0);
-        if (_loading || !CanEditHostVideo) return;
+        if (!CanEditHostVideo) return;
         App.Engine.SettingsService.Settings.HostMaxBitrateKbps = (int)e.NewValue;
         App.Engine.SettingsService.SaveSettings();
     }
@@ -1986,8 +1991,14 @@ public sealed partial class SettingsPage : Page
                 s.HostPopupWindowOnConnect = true;
                 bool prev = _loading;
                 _loading = true;
-                HostPopupWindowOnConnectSwitch.IsOn = true;
-                _loading = prev;
+                try
+                {
+                    HostPopupWindowOnConnectSwitch.IsOn = true;
+                }
+                finally
+                {
+                    _loading = prev;
+                }
             }
         }
         else
@@ -1999,8 +2010,14 @@ public sealed partial class SettingsPage : Page
                 s.HostPopupWindowOnlyNonSameAccount = false;
                 bool prev = _loading;
                 _loading = true;
-                HostPopupWindowOnlyNonSameAccountSwitch.IsOn = false;
-                _loading = prev;
+                try
+                {
+                    HostPopupWindowOnlyNonSameAccountSwitch.IsOn = false;
+                }
+                finally
+                {
+                    _loading = prev;
+                }
             }
         }
 
@@ -2182,8 +2199,14 @@ public sealed partial class SettingsPage : Page
 
         bool prev = _loading;
         _loading = true;
-        UpdateBitrateSliderBoundsAndValue();
-        _loading = prev;
+        try
+        {
+            UpdateBitrateSliderBoundsAndValue();
+        }
+        finally
+        {
+            _loading = prev;
+        }
     }
 
     private static int GetRecommendedClientBitrate(OsmiumSettings settings)
