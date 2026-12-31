@@ -178,8 +178,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   static const double _trackpadWheelUnitsPerPixel = 120 / 96;
 
   static const Duration _holdDelay = Duration(milliseconds: 380);
-  static const Duration _tapDragHoldDelay = Duration(milliseconds: 80);
-  static const double _tapDragSlop = 2.0;
+  static const double _dockMoveSlop = 2.0;
   static const Duration _twoFingerTapWindow = Duration(milliseconds: 400);
   static const double _touchSlop = 8.0;
   // Two-finger jitter allowed before a tap becomes a pinch or a scroll.
@@ -188,7 +187,6 @@ class TouchControlLayerState extends State<TouchControlLayer>
   // Matches the Windows default double-click time.
   static const Duration _doubleTapWindow = Duration(milliseconds: 500);
   static const double _doubleTapSlop = 32.0;
-  static const double _directTapDoubleClickSlop = 2.0;
 
   // The last left tap in direct touch, kept briefly so the next tap can land
   // on the exact same host pixel.
@@ -198,6 +196,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
 
   // Keep the first click local until we know whether it starts a drag.
   Timer? _pendingPrecisionTap;
+  ({Duration time, Offset position})? _sentPrecisionTap;
   bool _tapDragCandidate = false;
 
   // Single-finger tracking
@@ -241,7 +240,6 @@ class TouchControlLayerState extends State<TouchControlLayer>
   // Long enough for the second finger of a pinch to land before the host
   // sees the first.
   static const Duration _touchDownDelay = Duration(milliseconds: 80);
-  static const Duration _touchTapDelay = Duration(milliseconds: 250);
   // The host cancels contacts it has not heard about for 1.5 s.
   static const Duration _touchHeartbeatInterval = Duration(milliseconds: 250);
 
@@ -348,6 +346,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
       _input.releaseAll();
       _input = _createInputRouter(widget.controller);
     }
+    if (widget.displayMode != oldWidget.displayMode) _forgetTap();
     if (widget.signals != oldWidget.signals) {
       oldWidget.signals.textFocus.removeListener(_updateLift);
       widget.signals.textFocus.addListener(_updateLift);
@@ -888,6 +887,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
     widget.onUserInteraction();
     if (_isPhysicalMouse(e)) {
       if (widget.controller.pointerCaptureActive) return;
+      _forgetTap();
       _discardPrecisionTap();
       _pointAt(e.localPosition, viewport);
       _syncPhysicalMouseButtons(
@@ -981,7 +981,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
         widget.controlMode == ControlMode.precisionMouse &&
         _pendingPrecisionTap != null &&
         !_precisionDragging;
-    _discardPrecisionTap();
+    if (_pendingPrecisionTap != null) _discardPrecisionTap();
 
     _downPos = e.localPosition;
     _lastSinglePos = e.localPosition;
@@ -991,9 +991,10 @@ class TouchControlLayerState extends State<TouchControlLayer>
     _dragging = false;
     _singleConsumed = false;
     _longPressTimer?.cancel();
-    _longPressTimer = _tapDragCandidate
-        ? Timer(_tapDragHoldDelay, _startTapDrag)
-        : Timer(_holdDelay, () => _arm(viewport));
+    _longPressTimer = Timer(
+      _holdDelay,
+      _tapDragCandidate ? _startTapDrag : () => _arm(viewport),
+    );
   }
 
   void _startTapDrag() {
@@ -1067,12 +1068,8 @@ class TouchControlLayerState extends State<TouchControlLayer>
 
     if (!_movedBeyondSlop) {
       final distance = (e.localPosition - _downPos!).distance;
-      if (_tapDragCandidate) {
-        if (distance <= _tapDragSlop) return;
-        _startTapDrag();
-      } else if (!_dragging && distance <= _touchSlop) {
-        return;
-      }
+      if (!_dragging && distance <= _touchSlop) return;
+      if (_tapDragCandidate) _startTapDrag();
       _movedBeyondSlop = true;
       _longPressTimer?.cancel();
       _forgetTap();
@@ -1213,7 +1210,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
         if (widget.controlMode == ControlMode.precisionMouse &&
             !_armed &&
             !_precisionDragging) {
-          _finishPrecisionTap(viewport);
+          _finishPrecisionTap(viewport, e.timeStamp);
         } else {
           final secureDirectTouch =
               widget.controlMode == ControlMode.directTouch &&
@@ -1360,9 +1357,9 @@ class TouchControlLayerState extends State<TouchControlLayer>
     _touchTravelled = false;
     _touchZoomed = widget.pinchZoomEnabled && _zoomed;
     _touchPanning = false;
-    final downDelay = _touchZoomed
+    final downDelay = _touchZoomed || _touchTapSupported
         ? _holdDelay
-        : (_touchTapSupported ? _touchTapDelay : _touchDownDelay);
+        : _touchDownDelay;
     _touchDownTimer = Timer(downDelay, _onTouchHoldTimer);
   }
 
@@ -1441,7 +1438,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
         (at - _touchDownAt).distance <= _touchSlop;
     var tapSent = false;
     if (tap && _touchTapSupported && !_touchDownSent) {
-      final followUp = _followUpNorm(_touchDownAt, slop: _directTapDoubleClickSlop);
+      final followUp = _followUpNorm(_touchDownAt);
       if (followUp != null) {
         _touchTapPos = _lastTapPos!;
         _touchNorm = followUp;
@@ -1515,8 +1512,8 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   /// The last tap's host spot when a tap at [pos] can pair with it.
-  Offset? _followUpNorm(Offset pos, {double slop = _doubleTapSlop}) =>
-      _lastTapPos != null && (pos - _lastTapPos!).distance <= slop
+  Offset? _followUpNorm(Offset pos) =>
+      _lastTapPos != null && (pos - _lastTapPos!).distance <= _doubleTapSlop
       ? _lastTapNorm
       : null;
 
@@ -1531,6 +1528,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
     _doubleTapTimer?.cancel();
     _lastTapPos = null;
     _lastTapNorm = null;
+    _sentPrecisionTap = null;
   }
 
   void _endTwoFinger(Size viewport) {
@@ -1551,23 +1549,32 @@ class TouchControlLayerState extends State<TouchControlLayer>
     _multiStartFocal = _lastMultiFocal;
   }
 
-  void _finishPrecisionTap(Size viewport) {
+  void _finishPrecisionTap(Size viewport, Duration time) {
+    final previous = _sentPrecisionTap;
+    _sentPrecisionTap = null;
     if (_input.isMouseButtonHeld(_leftButton)) return;
     final position = _cursorNorm.value;
     _addRipple(_cursorPosition(viewport));
-    if (_tapDragCandidate) {
-      widget.controller.sendMouseClick(_leftButton, x: position.dx, y: position.dy);
-      widget.controller.sendMouseClick(_leftButton, x: position.dx, y: position.dy);
+    void click() => widget.controller.sendMouseClick(
+      _leftButton,
+      x: position.dx,
+      y: position.dy,
+    );
+    final followsSentTap =
+        previous != null &&
+        previous.position == position &&
+        time >= previous.time &&
+        time - previous.time <= _doubleTapWindow;
+    if (_tapDragCandidate || followsSentTap) {
+      if (_tapDragCandidate) click();
+      click();
       return;
     }
     _pendingPrecisionTap = Timer(kDoubleTapTimeout, () {
       _pendingPrecisionTap = null;
       if (!_input.isMouseButtonHeld(_leftButton)) {
-        widget.controller.sendMouseClick(
-          _leftButton,
-          x: position.dx,
-          y: position.dy,
-        );
+        click();
+        _sentPrecisionTap = (time: time, position: position);
       }
     });
   }
@@ -1575,6 +1582,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   void _discardPrecisionTap() {
     _pendingPrecisionTap?.cancel();
     _pendingPrecisionTap = null;
+    _sentPrecisionTap = null;
   }
 
   void _cancelSingleFingerPending() {
@@ -1655,7 +1663,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
     if (press == null) return;
     final delta = event.position - press.position;
     final movingPointer = _dockMovePointer;
-    if (movingPointer == null && delta.distance < _tapDragSlop) return;
+    if (movingPointer == null && delta.distance < _dockMoveSlop) return;
     final elapsed = event.timeStamp - press.time;
     press.position = event.position;
     press.time = event.timeStamp;
@@ -1706,6 +1714,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
         final viewport = Size(constraints.maxWidth, constraints.maxHeight);
         final viewportChanged = viewport != _lastViewport;
         if (viewportChanged) {
+          _forgetTap();
           _pan = _clampPan(_pan, _zoom, viewport);
           _lastViewport = viewport;
         }

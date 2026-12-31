@@ -12,8 +12,12 @@ internal class FloatingSessionTouch(
     context: Context,
     private val send: (String, Double, Double, Double) -> Unit
 ) : View.OnTouchListener {
+    private data class Tap(val x: Double, val y: Double, val width: Int, val height: Int, val time: Long)
+
     private val main = Handler(Looper.getMainLooper())
     private val threshold = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val doubleTapSlop = 32.0 * context.resources.displayMetrics.density
+    private var lastTap: Tap? = null
     private var pointer = -1
     private var startX = 0f
     private var startY = 0f
@@ -31,12 +35,32 @@ internal class FloatingSessionTouch(
     }
 
     fun cancel() {
+        lastTap = null
+        releasePointer()
+    }
+
+    private fun releasePointer() {
         main.removeCallbacks(hold)
         if (dragging) send("up", x, y, 0.0)
         dragging = false
         scrolling = false
         longPressed = false
         pointer = -1
+    }
+
+    private fun sendTap(view: View, time: Long) {
+        val previous = lastTap
+        if (previous != null && time - previous.time in 0L..500L &&
+            previous.width == view.width && previous.height == view.height) {
+            val dx = (x - previous.x) * view.width
+            val dy = (y - previous.y) * view.height
+            if (dx * dx + dy * dy <= doubleTapSlop * doubleTapSlop) {
+                x = previous.x
+                y = previous.y
+            }
+        }
+        lastTap = Tap(x, y, view.width, view.height, time)
+        send("tap", x, y, 0.0)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -52,7 +76,7 @@ internal class FloatingSessionTouch(
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                cancel()
+                if (pointer != -1) cancel()
                 pointer = event.getPointerId(0)
                 startX = event.x
                 startY = event.y
@@ -87,11 +111,14 @@ internal class FloatingSessionTouch(
                 }
             }
             MotionEvent.ACTION_UP -> {
-                if (!scrolling && !longPressed && event.getPointerId(0) == pointer) {
-                    setPosition(0)
-                    if (!dragging) send("tap", x, y, 0.0)
+                val primary = !scrolling && !longPressed && event.getPointerId(0) == pointer
+                if (primary && !dragging) {
+                    sendTap(view, event.eventTime)
+                    releasePointer()
+                } else {
+                    if (primary) setPosition(0)
+                    cancel()
                 }
-                cancel()
             }
             MotionEvent.ACTION_CANCEL -> cancel()
         }
