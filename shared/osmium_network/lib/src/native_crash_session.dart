@@ -40,6 +40,9 @@ final class NativeCrashSession {
       final priorVersion = same && previous?['release'] is String
           ? previous!['release'] as String
           : '';
+      final priorBuild = same && previous?['build'] is String
+          ? previous!['build'] as String
+          : '';
       final oldPid = same && previous?['pid'] is int
           ? previous!['pid'] as int
           : 0;
@@ -59,6 +62,7 @@ final class NativeCrashSession {
             'start': now,
             'pid': pid,
             'release': clientVersion,
+            'build': CrashEvent.build,
             'seen': seen.take(32).toList(),
           }),
           flush: true,
@@ -112,6 +116,9 @@ final class NativeCrashSession {
           trace: trace,
           timestamp: stamp,
           release: version,
+          originalBuild: stamp >= lastStart && version == priorVersion
+              ? priorBuild
+              : null,
           id: id,
         );
         data['code'] = code;

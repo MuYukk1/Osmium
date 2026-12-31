@@ -41,6 +41,7 @@ public sealed partial class QuickLaunchHostService
         bool Allowed() => SteamAllowed(user) && generation == _account.LoginGeneration;
         var result = await Task.Run(() => SteamClient.StartAsync(id, mode, action, Allowed, ct), ct).ConfigureAwait(false);
         if (result.Error != null) return result.Error;
+        if (result.Run != null) _ = result.Run.WatchLocalAsync(result.GameRunning);
         AppLaunchedOnHost?.Invoke(new QuickLaunchHostStartedEventArgs
         {
             AppName = app.Name, ExePath = app.ExePath, RequesterDeviceId = app.DeviceId, IsLocalLaunch = true
@@ -65,6 +66,7 @@ public sealed partial class QuickLaunchHostService
             })) return;
 
         var result = await SteamClient.StartAsync(id, request.SteamMode!, request.SteamAction, Allowed, token);
+        await using var game = result.Run;
         token.ThrowIfCancellationRequested();
         if (result.Error != null || !Allowed())
         {
@@ -99,7 +101,7 @@ public sealed partial class QuickLaunchHostService
                 if (session == null && Environment.TickCount64 >= guard.AttachDeadline) return;
             }
             if (request.SteamAction == "workshop") continue;
-            if (SteamClient.IsRunning(id))
+            if (game != null && game.Running(out _))
             {
                 running = true;
                 stopped = 0;

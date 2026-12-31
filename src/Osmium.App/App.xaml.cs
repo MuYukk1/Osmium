@@ -189,6 +189,7 @@ public partial class App : Application
             return;
         }
         Helpers.StartupHelper.SyncExecutablePathIfEnabled();
+        CrashReports.TrackView(typeof(MainWindow), CrashUiAction.Creating);
         var window = new MainWindow();
         MainWindowInstance = window;
         InitializeMessageCenter(window);
@@ -227,6 +228,7 @@ public partial class App : Application
                 MainWindowInstance.ShowLaunchSplash();
             }
             MainWindowInstance.Activate();
+            CrashReports.TrackView(typeof(MainWindow), CrashUiAction.Activated);
         }
 
         _ = InputDriverSetup.InstallMissingOnLaunchAsync();

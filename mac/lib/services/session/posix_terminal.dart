@@ -1,5 +1,4 @@
 import 'dart:ffi';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -25,39 +24,14 @@ class PosixTerminal {
     }
   }
 
-  static Future<bool> openSystemTerminal() async {
+  static PosixTerminal? openAdministrator() {
     try {
-      if (Platform.isMacOS) {
-        final result = await Process.run('/usr/bin/osascript', [
-          '-e',
-          'tell application "Terminal" to activate',
-          '-e',
-          'tell application "Terminal" to do script "/usr/bin/sudo -k -i"',
-        ]);
-        return result.exitCode == 0;
-      }
-      if (!Platform.isLinux || !File('/usr/bin/sudo').existsSync()) {
-        return false;
-      }
-      for (final program in [
-        '/usr/bin/x-terminal-emulator',
-        '/usr/bin/gnome-terminal',
-        '/usr/bin/konsole',
-        '/usr/bin/xterm',
-      ]) {
-        if (!File(program).existsSync()) continue;
-        await Process.start(program, [
-          program.endsWith('gnome-terminal') ? '--' : '-e',
-          '/usr/bin/sudo',
-          '-k',
-          '-i',
-        ], mode: ProcessStartMode.detached);
-        return true;
-      }
-    } on ProcessException {
-      return false;
+      final api = _PosixTerminalApi.instance;
+      final handle = api.openAdministrator();
+      return handle == nullptr ? null : PosixTerminal._(handle, api);
+    } on ArgumentError {
+      return null;
     }
-    return false;
   }
 
   static bool get hasGit {
@@ -137,6 +111,10 @@ class _PosixTerminalApi {
   late final open = _lib
       .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
         'OsmiumPosix_OpenTerminal',
+      );
+  late final openAdministrator = _lib
+      .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(
+        'OsmiumPosix_OpenAdminTerminal',
       );
   late final openGit = _lib
       .lookupFunction<Pointer<Void> Function(), Pointer<Void> Function()>(

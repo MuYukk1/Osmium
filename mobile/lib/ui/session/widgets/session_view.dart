@@ -77,6 +77,7 @@ class SessionView extends StatefulWidget {
     required this.onRetry,
     this.portMappingOpen = false,
     this.onOpenPortMapping,
+    this.onPowerAction,
     this.onClosePortMapping,
   });
 
@@ -126,6 +127,7 @@ class SessionView extends StatefulWidget {
   /// Port mapping, a second-level page of the control panel.
   final bool portMappingOpen;
   final VoidCallback? onOpenPortMapping;
+  final ValueChanged<String>? onPowerAction;
   final VoidCallback? onClosePortMapping;
 
   @override
@@ -594,6 +596,7 @@ class _SessionViewState extends State<SessionView> with WidgetsBindingObserver {
             RepaintBoundary(
               child: ControlPanelSheet(
                 controller: widget.controller,
+                onPowerAction: widget.onPowerAction,
                 signals: widget.signals,
                 settings: settings,
                 railInset: railExtent,

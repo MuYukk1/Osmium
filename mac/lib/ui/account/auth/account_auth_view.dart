@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:osmium_network/agreement_webview.dart';
 import 'package:osmium_network/hardware_keys.dart';
 import 'package:osmium_network/login_email.dart';
 
@@ -597,7 +598,9 @@ class _AccountAuthState extends ConsumerState<AccountAuthView> {
         if (mode == null || !_service.agreements.accepted)
           AgreementPanel(
             gate: _service.agreements,
-            open: ref.read(platformBridgeProvider).openExternalUrl,
+            open: (document, title) => Platform.isLinux
+                ? ref.read(platformBridgeProvider).openAgreementWebView(document, title)
+                : openAgreementWebView(context, document, title),
             color: OsmiumMacTheme.brand(context),
             foreground: OsmiumMacTheme.secondaryText(context),
             busy: _busy,

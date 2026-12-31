@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:osmium_network/account_vault.dart';
+
 import '../../core/models/account_models.dart';
 import '../../core/models/device_identity.dart';
 import '../../core/models/osmium_settings.dart';
@@ -346,26 +348,14 @@ class EphemeralSecureStorageService extends SecureStorageService {
     AccountSessionData? initialSession,
     String fixedAccessCode = '',
     String temporaryCode = '',
-  }) : _session = initialSession,
+  }) : sessions = AccountVault.memory(initialSession?.toJson()),
        _fixedCode = fixedAccessCode,
        _tempCode = temporaryCode;
 
-  AccountSessionData? _session;
+  @override
+  final AccountVault sessions;
   String _fixedCode;
   String _tempCode;
-
-  @override
-  Future<AccountSessionData?> loadAccountSession() async => _session;
-
-  @override
-  Future<void> saveAccountSession(AccountSessionData session) async {
-    _session = session;
-  }
-
-  @override
-  Future<void> clearAccountSession() async {
-    _session = null;
-  }
 
   @override
   Future<String> loadTemporaryCode() async => _tempCode;

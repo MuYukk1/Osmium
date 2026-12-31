@@ -63,7 +63,7 @@ jobs:
           if [[ -d mac/test ]]; then
             bash linux/flutter.sh test --no-pub
           fi
-          bash linux/flutter.sh build linux --release --no-pub
+          bash linux/flutter.sh build linux --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --no-pub
 
       - name: Test the Linux host and controller
         run: |
@@ -156,7 +156,7 @@ jobs:
           export PATH="$RUNNER_TEMP/flutter/bin:$PATH"
           flutter precache --linux
           bash linux/flutter.sh pub get --enforce-lockfile
-          bash linux/flutter.sh build linux --release --no-pub
+          bash linux/flutter.sh build linux --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --no-pub
 
       - name: Resolve and verify package dependencies on Ubuntu 22.04
         env:

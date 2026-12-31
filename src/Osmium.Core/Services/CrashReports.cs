@@ -6,7 +6,7 @@ using Osmium.Core.Helpers;
 
 namespace Osmium.Core.Services;
 
-public static class CrashReports
+public static partial class CrashReports
 {
     private static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Osmium", "Diagnostics");
@@ -85,6 +85,7 @@ public static class CrashReports
     private static void Stop()
     {
         _owner = null;
+        Trail.Clear();
         _failures = 0;
         _retryAt = 0;
         _single = false;
@@ -163,9 +164,10 @@ public static class CrashReports
             if (!Enabled || CaptureOwner() is not { } owner) return;
             long minute = DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 60;
             if (_minute != minute) { _minute = minute; _count = 0; }
-            if (stage == "TaskScheduler.UnobservedTaskException" && ++_count > 5) return;
-            Save(owner, CrashEvent.Encode(stage, exception, startup, platformMessage));
-            if (stage != "TaskScheduler.UnobservedTaskException") EndLaunch();
+            bool fatal = stage is not ("TaskScheduler.UnobservedTaskException" or "WinUI.Resource");
+            if (!fatal && ++_count > 5) return;
+            Save(owner, CrashEvent.Encode(stage, exception, startup, platformMessage, fatal, SnapshotTrail()));
+            if (fatal) EndLaunch();
         }
         catch {}
         finally

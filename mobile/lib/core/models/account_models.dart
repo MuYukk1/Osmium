@@ -6,6 +6,8 @@ import 'package:osmium_message_center/osmium_message_center.dart';
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
+export 'package:osmium_network/quick_launch.dart';
+
 /// Decodes a server-returned `data:image/(jpeg|png|webp);base64,...` URI into
 /// raw image bytes. Returns `null` when absent or malformed.
 Uint8List? decodeAvatarDataUri(String? dataUri) {
@@ -71,6 +73,7 @@ class AccountSessionData {
     this.hasPassword = true,
     this.twoFaEnabled = false,
     this.assignedDeviceId,
+    this.serviceUrl = '',
   });
 
   final String userId;
@@ -90,6 +93,7 @@ class AccountSessionData {
   final bool hasPassword;
   final bool twoFaEnabled;
   final String? assignedDeviceId;
+  final String serviceUrl;
 
   bool get isProfileComplete => hasEmail && hasPassword;
 
@@ -133,6 +137,7 @@ class AccountSessionData {
     bool? hasPassword,
     bool? twoFaEnabled,
     String? assignedDeviceId,
+    String? serviceUrl,
   }) {
     return AccountSessionData(
       userId: userId ?? this.userId,
@@ -152,6 +157,7 @@ class AccountSessionData {
       hasPassword: hasPassword ?? this.hasPassword,
       twoFaEnabled: twoFaEnabled ?? this.twoFaEnabled,
       assignedDeviceId: assignedDeviceId ?? this.assignedDeviceId,
+      serviceUrl: serviceUrl ?? this.serviceUrl,
     );
   }
 
@@ -165,6 +171,7 @@ class AccountSessionData {
     'avatar_review': avatarReview.toJson(),
     'stoken': stoken,
     'stoken_expires_at': stokenExpiresAtUnix,
+    if (serviceUrl.isNotEmpty) '_account_service': serviceUrl,
     'ltoken': ltoken,
     'ltoken_expires_at': ltokenExpiresAtUnix,
     'account_status': accountStatus,
@@ -192,6 +199,7 @@ class AccountSessionData {
       avatarReview: AvatarReview.parse(json['avatar_review']),
       stoken: (json['stoken'] ?? '').toString(),
       stokenExpiresAtUnix: (json['stoken_expires_at'] as num?)?.toInt() ?? 0,
+      serviceUrl: json['_account_service'] as String? ?? '',
       ltoken: (json['ltoken'] ?? '').toString(),
       ltokenExpiresAtUnix: (json['ltoken_expires_at'] as num?)?.toInt() ?? 0,
       accountStatus: (json['account_status'] ?? 'active').toString(),
@@ -293,6 +301,7 @@ class OAuthStartData {
     required this.pollSecret,
     required this.authorizeUrl,
     this.appleNonce = '',
+    this.googleNonce = '',
     required this.pollUrl,
     required this.expiresIn,
     required this.pollIntervalMs,
@@ -303,6 +312,7 @@ class OAuthStartData {
   final String pollSecret;
   final String authorizeUrl;
   final String appleNonce;
+  final String googleNonce;
 
   bool get usesNativeApple => provider == 'apple' && appleNonce.isNotEmpty;
   final String pollUrl;
@@ -316,6 +326,7 @@ class OAuthStartData {
       pollSecret: (json['poll_secret'] ?? '').toString(),
       authorizeUrl: (json['authorize_url'] ?? '').toString(),
       appleNonce: (json['apple_nonce'] ?? '').toString(),
+      googleNonce: (json['google_nonce'] ?? '').toString(),
       pollUrl: (json['poll_url'] ?? '').toString(),
       expiresIn: (json['expires_in'] as num?)?.toInt() ?? 300,
       pollIntervalMs: (json['poll_interval_ms'] as num?)?.toInt() ?? 1200,
@@ -468,6 +479,22 @@ class AccountDeviceDto {
       return rawDeviceName!.trim();
     }
     return deviceId;
+  }
+
+  static List<AccountDeviceDto>? tryParseList(Object? raw, {int? limit}) {
+    if (raw is! List) return null;
+    final devices = <AccountDeviceDto>[];
+    for (final item in limit == null ? raw : raw.take(limit)) {
+      if (item is! Map<String, dynamic>) return null;
+      final id = item['device_id'] ?? item['deviceId'];
+      if (id is! int && (id is! String || id.trim().isEmpty)) return null;
+      try {
+        devices.add(AccountDeviceDto.fromJson(item));
+      } on TypeError {
+        return null;
+      }
+    }
+    return devices;
   }
 
   factory AccountDeviceDto.fromJson(Map<String, dynamic> json) {

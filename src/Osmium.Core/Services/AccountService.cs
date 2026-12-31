@@ -548,6 +548,8 @@ public sealed partial class AccountService : IDisposable
         {
             _loginGeneration++;
             if (_userId != loginData.UserId) _sameAccountDevices = [];
+            var origin = GetServiceBaseUri().AbsoluteUri;
+            _savedAccounts.RemoveAll(row => row.Origin == origin && row.UserId == loginData.UserId);
             ApplyLoginState(loginData, normAssigned);
         }
 
@@ -563,7 +565,7 @@ public sealed partial class AccountService : IDisposable
         _ = RefreshDevicesAsync();
     }
 
-    private void ApplyLoginState(AccountLoginSessionData loginData, string normAssigned)
+    private void ApplyLoginState(AccountLoginSessionData loginData, string normAssigned, bool save = true)
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         _userId = loginData.UserId;
@@ -573,7 +575,7 @@ public sealed partial class AccountService : IDisposable
         _twoFaEnabled = loginData.TwoFaEnabled;
         _email = _hasEmail ? (loginData.Email ?? string.Empty) : string.Empty;
         _recoveryEmail = _hasRecoveryEmail ? (loginData.RecoveryEmail ?? string.Empty) : string.Empty;
-        _username = !string.IsNullOrWhiteSpace(loginData.Username) ? loginData.Username : _username;
+        _username = loginData.Username ?? string.Empty;
         _avatarData = loginData.AvatarData;
         AvatarReview = loginData.AvatarReview;
         _stoken = loginData.Stoken;
@@ -587,7 +589,7 @@ public sealed partial class AccountService : IDisposable
         _isLocked = loginData.Locked || string.Equals(_accountStatus, "locked", StringComparison.OrdinalIgnoreCase);
         _lockedAt = loginData.LockedAt;
 
-        SavePersistedSession();
+        if (save) SavePersistedSession();
     }
 
     public Task<AccountApiResult<AccountLtokenIssueData>> RotateLtokenAsync()
@@ -654,9 +656,10 @@ public sealed partial class AccountService : IDisposable
                 return UnauthorizedResult<AccountLtokenIssueData>();
             }
 
+            var target = ResolveServiceUri("/api/auth/ltoken");
             var raw = await SendWithTransientRetryAsync(() =>
             {
-                var req = new HttpRequestMessage(HttpMethod.Post, ResolveServiceUri("/api/auth/ltoken"));
+                var req = new HttpRequestMessage(HttpMethod.Post, target);
                 req.Headers.Add("X-SToken", usedStoken);
                 req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
                 return req;
@@ -740,7 +743,7 @@ public sealed partial class AccountService : IDisposable
         return result;
     }
 
-    public async Task<AccountApiResult<object>> LogoutAsync(bool revokeAll = false)
+    public async Task<AccountApiResult<object>> LogoutAsync(bool revokeAll = false, bool forgetProfile = false)
     {
         long generation = LoginGeneration;
         AccountApiResult<object> result;
@@ -757,7 +760,7 @@ public sealed partial class AccountService : IDisposable
             result = new AccountApiResult<object> { Ok = true, HttpStatusCode = 200, Code = OsmiumErrorCode.Ok };
         }
 
-        ClearSessionState(clearEmail: false, generation);
+        ClearSessionState(clearEmail: forgetProfile, generation);
         return result;
     }
 

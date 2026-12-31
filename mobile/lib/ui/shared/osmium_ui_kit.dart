@@ -16,6 +16,7 @@ class MobilePullToRefresh extends StatefulWidget {
     required this.onRefresh,
     required this.child,
     this.topInset = 0,
+    this.refreshFailed = false,
   });
 
   static const physics = AlwaysScrollableScrollPhysics(
@@ -25,6 +26,7 @@ class MobilePullToRefresh extends StatefulWidget {
   final Future<void> Function() onRefresh;
   final Widget child;
   final double topInset;
+  final bool refreshFailed;
 
   @override
   State<MobilePullToRefresh> createState() => _MobilePullToRefreshState();
@@ -65,7 +67,7 @@ class _MobilePullToRefreshState extends State<MobilePullToRefresh> {
         l10n.pullToRefresh,
         l10n.releaseToRefresh,
         l10n.refreshing,
-        _failed ? '' : l10n.refreshed,
+        _failed || widget.refreshFailed ? '' : l10n.refreshed,
       ],
       child: ScrollConfiguration(
         behavior: ScrollConfiguration.of(context).copyWith(overscroll: false),

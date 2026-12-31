@@ -5,7 +5,7 @@ using Microsoft.Win32;
 
 namespace Osmium.Core.Services;
 
-internal sealed record SteamStart(int Pid = 0, string? Error = null, bool GameRunning = false);
+internal sealed record SteamStart(int Pid = 0, string? Error = null, bool GameRunning = false, SteamGameRun? Run = null);
 
 internal static class SteamClient
 {
@@ -205,11 +205,27 @@ internal static class SteamClient
         return false;
     }
 
+    internal static async Task ReleaseAsync(string client, (int Pid, long Birth) expected)
+    {
+        if (!await LaunchGate.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false)) return;
+        try
+        {
+            bool StillOwned() => RunningClient(client) == expected;
+            if (!StillOwned() || !IsValveClient(client)) return;
+            for (int i = 0; i < 16 && StillOwned() && Busy(); i++)
+                await Task.Delay(300).ConfigureAwait(false);
+            if (StillOwned() && !Busy())
+                await ShutdownAsync(client, StillOwned, CancellationToken.None).ConfigureAwait(false);
+        }
+        finally { LaunchGate.Release(); }
+    }
+
     internal static async Task<SteamStart> StartAsync(string id, string mode, string action, Func<bool> allowed, CancellationToken ct)
     {
         if (!SteamShortcut.IsId(id) || !SteamShortcut.IsChoice(mode) || action is not ("play" or "workshop" or "chooser") ||
             (action != "play" && mode != "online")) return new(Error: "STEAM_MODE_REQUIRED");
         if (!await LaunchGate.WaitAsync(0, ct).ConfigureAwait(false)) return new(Error: "STEAM_BUSY");
+        SteamGameRun? run = null;
         try
         {
             if (!allowed()) return new(Error: "STEAM_DISABLED");
@@ -217,33 +233,92 @@ internal static class SteamClient
             if (entry == null) return new(Error: "STEAM_GAME_MISSING");
             var client = entry.Client;
             if (!IsValveClient(client)) return new(Error: "STEAM_CLIENT_INVALID");
+            var watch = Stopwatch.StartNew();
             var running = RunningClient(client);
             if (running.Pid < 0) return new(Error: "STEAM_CLIENT_INVALID");
-            if (running.Pid > 0 && (action == "chooser" || _session.Pid != running.Pid || _session.Birth != running.Birth || _session.Mode != mode))
+            bool offline = mode == "offline";
+            bool owned = running.Pid == 0;
+            bool reuse = running.Pid > 0 && action == "play" && IsRunning(id);
+            if (running.Pid > 0 && action != "workshop")
             {
-                if (Busy()) return new(Error: "STEAM_BUSY");
-                if (!await ShutdownAsync(client, allowed, ct).ConfigureAwait(false)) return new(Error: "STEAM_RESTART_REQUIRED");
-                if (!IsValveClient(client)) return new(Error: "STEAM_CLIENT_INVALID");
+                bool known = _session.Pid == running.Pid && _session.Birth == running.Birth;
+                bool wantsOffline = SteamLaunchMode.WantsOffline(client);
+                bool restart = action == "chooser" || offline != wantsOffline ||
+                    (known ? _session.Mode != mode : offline);
+                if (restart)
+                {
+                    if (Busy()) return new(Error: "STEAM_BUSY");
+                    if (!await ShutdownAsync(client, allowed, ct).ConfigureAwait(false)) return new(Error: "STEAM_RESTART_REQUIRED");
+                    if (!IsValveClient(client)) return new(Error: "STEAM_CLIENT_INVALID");
+                    running = default;
+                }
             }
             if (!allowed()) return new(Error: "STEAM_DISABLED");
             ct.ThrowIfCancellationRequested();
-            using var launch = Process.Start(Command(client, id, mode, action));
-            if (launch == null) return new(Error: "PROCESS_START_FAILED");
-            var watch = Stopwatch.StartNew();
-            while (watch.Elapsed < TimeSpan.FromSeconds(16))
+            run = new SteamGameRun(entry, owned);
+            if (running.Pid == 0 && action == "play")
             {
-                await Task.Delay(300, ct).ConfigureAwait(false);
+                var login = new SteamLaunchMode(client);
+                if (!login.Prepare(offline)) return new(Error: "STEAM_RESTART_REQUIRED");
+                if (offline)
+                {
+                    var bootstrap = NewCommand(client);
+                    bootstrap.ArgumentList.Add("-offlinemode");
+                    bootstrap.ArgumentList.Add("-silent");
+                    using var started = Process.Start(bootstrap);
+                    if (started == null) return new(Error: "PROCESS_START_FAILED");
+                    bool confirmed = false;
+                    int stable = 0;
+                    while (watch.Elapsed.TotalSeconds < 24)
+                    {
+                        await Task.Delay(400, ct).ConfigureAwait(false);
+                        if (!allowed()) return new(Error: "STEAM_DISABLED");
+                        running = RunningClient(client);
+                        if (running.Pid < 0) return new(Error: "STEAM_CLIENT_INVALID");
+                        if (running.Pid == 0) continue;
+                        run.AttachClient(running);
+                        bool? state = login.Offline(running.Pid);
+                        if (state == false) break;
+                        stable = state == true ? stable + 1 : 0;
+                        if (stable >= 3) { confirmed = true; break; }
+                    }
+                    if (!confirmed) return new(Error: "STEAM_OFFLINE_UNAVAILABLE");
+                }
+            }
+            if (!allowed()) return new(Error: "STEAM_DISABLED");
+            ct.ThrowIfCancellationRequested();
+            if (action != "workshop") run.ExpectGame(reuse);
+            if (!reuse)
+            {
+                using var launch = Process.Start(Command(client, id, mode, action));
+                if (launch == null) return new(Error: "PROCESS_START_FAILED");
+            }
+            long sentAt = watch.ElapsedMilliseconds;
+            int steady = 0;
+            while (watch.Elapsed < TimeSpan.FromSeconds(36))
+            {
+                await Task.Delay(360, ct).ConfigureAwait(false);
+                if (!allowed()) return new(Error: "STEAM_DISABLED");
                 running = RunningClient(client);
                 if (running.Pid <= 0) continue;
-                bool started = action != "workshop" && IsRunning(id);
-                if (!started && watch.ElapsedMilliseconds < 3200) continue;
-                _session = (running.Pid, running.Birth, mode);
-                return new(running.Pid, GameRunning: started);
+                run.AttachClient(running);
+                bool started = run.Running(out int gamePid);
+                steady = started ? steady + 1 : 0;
+                if (action == "play" && steady < 3) continue;
+                if (action != "play" && watch.ElapsedMilliseconds - sentAt < 1000) continue;
+                if (action != "workshop") _session = (running.Pid, running.Birth, mode);
+                var result = new SteamStart(gamePid > 0 ? gamePid : running.Pid, GameRunning: started, Run: run);
+                run = null;
+                return result;
             }
             return new(Error: "STEAM_UNAVAILABLE");
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception) { return new(Error: "PROCESS_START_FAILED"); }
-        finally { LaunchGate.Release(); }
+        finally
+        {
+            LaunchGate.Release();
+            if (run != null) await run.DisposeAsync().ConfigureAwait(false);
+        }
     }
 }

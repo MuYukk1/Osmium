@@ -12,9 +12,10 @@ namespace Osmium.Core.Services;
 
 internal static partial class NativeCrashHistory
 {
-    internal sealed record Launch(int Pid, long Started, long Bound, string Release, string? Architecture = null);
+    internal sealed record Launch(int Pid, long Started, long Bound, string Release, string? Architecture = null,
+        string? Build = null, string? Runtime = null);
     internal sealed record Fault(long At, uint Code, string Module, string Offset, string Release,
-        string Message, string? Architecture);
+        string Message, string? Architecture, string? Build, string? Runtime, long UptimeMs);
 
     private const string Name = "Osmium.exe";
     private const uint ChannelReverse = 0x201;
@@ -66,7 +67,8 @@ internal static partial class NativeCrashHistory
         var previous = Read(path, owner);
         using var process = Process.GetCurrentProcess();
         var current = new Launch(process.Id, process.StartTime.ToFileTimeUtc(),
-            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AppVersionInfo.Current, CrashEvent.ProcessArchitecture);
+            DateTimeOffset.UtcNow.ToUnixTimeSeconds(), AppVersionInfo.Current, CrashEvent.ProcessArchitecture,
+            CrashEvent.Build, Environment.Version.ToString());
         var encrypted = DpapiStorageHelper.ProtectBytes(JsonSerializer.SerializeToUtf8Bytes(current), Scope(owner),
             "Osmium", false);
         if (encrypted == null) return null;
@@ -209,6 +211,8 @@ internal static partial class NativeCrashHistory
                 $"\nFaultingOffset={Data("FaultingOffset", 7)}\nModuleVersion={Data("ModuleVersion", 4)}";
         if (!token.IsCancellationRequested && ReadRuntimeError(previous, date, token) is { } detail)
             message = detail + "\n\n" + message;
-        return new Fault(at, exception, module, offset, previous.Release, message, previous.Architecture);
+        long uptime = (date.UtcDateTime.ToFileTimeUtc() - previous.Started) / TimeSpan.TicksPerMillisecond;
+        return new Fault(at, exception, module, offset, previous.Release, message, previous.Architecture,
+            previous.Build, previous.Runtime, Math.Clamp(uptime, 0, 315360000000L));
     }
 }

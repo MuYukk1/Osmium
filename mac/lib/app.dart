@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:macos_glass/macos_glass.dart';
 import 'package:macos_ui/macos_ui.dart';
+import 'package:osmium_network/crash_reports.dart';
 
 import 'core/models/osmium_settings.dart';
 import 'core/strings.dart';
@@ -32,16 +33,19 @@ class OsmiumMacApp extends ConsumerStatefulWidget {
 class _OsmiumMacAppState extends ConsumerState<OsmiumMacApp>
     with WidgetsBindingObserver {
   bool? _nativeEnglish;
+  final _crashObserver = CrashNavigationObserver();
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addObserver(_crashObserver);
     windowLanguage.addListener(_refresh);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    WidgetsBinding.instance.removeObserver(_crashObserver);
     windowLanguage.removeListener(_refresh);
     super.dispose();
   }
@@ -83,6 +87,7 @@ class _OsmiumMacAppState extends ConsumerState<OsmiumMacApp>
           )
         : null;
     return MacosApp(
+      navigatorObservers: [_crashObserver],
       title: 'Osmium',
       debugShowCheckedModeBanner: false,
       theme: OsmiumMacTheme.light(accentSeed: accentSeed),

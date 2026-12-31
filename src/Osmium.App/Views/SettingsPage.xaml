@@ -3,7 +3,27 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:controls="using:Osmium.App.Controls"
+    xmlns:views="using:Osmium.App.Views"
     NavigationCacheMode="Required">
+
+    <Page.Resources>
+        <DataTemplate x:Key="ErrorCodeRowTemplate" x:DataType="views:ErrorCodeRow">
+            <Grid Padding="0,10" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="94" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="3">
+                    <TextBlock Text="{x:Bind Code}" FontWeight="SemiBold" FontFamily="{StaticResource AppGlobalFont}"
+                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                    <TextBlock Text="{x:Bind Category}" TextWrapping="Wrap" FontSize="12" FontFamily="{StaticResource AppGlobalFont}"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="{x:Bind Description}" TextWrapping="Wrap" FontFamily="{StaticResource AppGlobalFont}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
 
     <Grid HorizontalAlignment="Stretch">
         <Grid.RowDefinitions>
@@ -1520,6 +1540,12 @@
                                                 CornerRadius="6"
                                                 Click="BtnAboutCheckUpdate_Click" />
                                     </StackPanel>
+                                </controls:SettingsRowCard>
+                                <Border Style="{StaticResource OsmiumHorizontalDividerStyle}" />
+                                <controls:SettingsRowCard x:Name="RowAboutErrorCodes" IsGrouped="True"
+                                                          Glyph="&#xE9CE;">
+                                    <Button x:Name="BtnAboutErrorCodes" CornerRadius="6"
+                                            Click="BtnAboutErrorCodes_Click" />
                                 </controls:SettingsRowCard>
                             </StackPanel>
                         </Border>

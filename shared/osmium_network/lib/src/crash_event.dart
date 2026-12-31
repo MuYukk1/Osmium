@@ -23,6 +23,37 @@ final class CrashEvent {
   static final _cause = RegExp(r'^Caused by: ([a-zA-Z0-9_.$]+)');
   static final _os = RegExp(r'\d{1,6}(?:\.\d{1,6}){0,2}');
 
+  static final _source = RegExp(
+    r'\((?:(?:package|dart):[a-zA-Z0-9_./-]+/([a-zA-Z_][a-zA-Z0-9._-]{0,94}\.dart)|([a-zA-Z_][a-zA-Z0-9._-]{0,94}\.(?:kt|java|swift|cc|cpp))):\d{1,7}(?::\d{1,6})?\)$',
+  );
+  static final _runtime = RegExp(r'^\d{1,6}(?:\.\d{1,6}){1,3}');
+  static final _commit = RegExp(r'^[a-fA-F0-9]{7,64}$');
+  static String _build = const String.fromEnvironment('OSMIUM_GIT_HASH');
+  static String? _androidRelease;
+
+  static String buildId(String value) => _commit.hasMatch(value)
+      ? value.substring(0, min(12, value.length)).toLowerCase()
+      : '';
+
+  static String get build => buildId(_build);
+
+  static void setAndroidInfo(String release, String commit) {
+    if (_commit.hasMatch(commit)) _build = commit;
+    _androidRelease = _os.matchAsPrefix(release)?.group(0);
+  }
+
+  static String get systemVersion {
+    final version = Platform.operatingSystemVersion;
+    if (Platform.isAndroid) {
+      return _androidRelease ??
+          RegExp(r'\bAndroid\s+(\d{1,3}(?:\.\d{1,5}){0,2})\b')
+              .firstMatch(version)
+              ?.group(1) ??
+          '';
+    }
+    return _os.firstMatch(version)?.group(0) ?? '';
+  }
+
   static int _memory() {
     try {
       return (ProcessInfo.currentRss ~/ 1048576).clamp(0, 1048576);
@@ -72,24 +103,21 @@ final class CrashEvent {
 
   static int get now => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
-  static Map<String, Object> encode({
-    required String stage,
-    required String type,
-    required String message,
-    required String trace,
-    int? timestamp,
-    String? release,
-    String? id,
-  }) {
+  static ({List<String> frames, List<String> files, List<String> causes})
+  _parse(String trace) {
     final frames = <String>[];
+    final files = <String>[];
     final causes = <String>[];
     final lines = const LineSplitter().convert(
       trace.substring(0, min(trace.length, 32768)),
     );
     for (final raw in lines.take(200)) {
-      final line = raw.trim();
+      final line = raw.trim().replaceAll(
+        '<anonymous closure>',
+        '<anonymous-closure>',
+      );
       final name = _frame.firstMatch(line)?.group(1);
-      if (name != null && frames.length < 24) {
+      if (name != null && name != 'abs' && frames.length < 24) {
         final location = _location.firstMatch(line);
         final number = location?.group(1);
         final col = location?.group(2);
@@ -97,11 +125,44 @@ final class CrashEvent {
             _symbol(name, frame: true) +
             (number == null ? '' : ':' + number) +
             (col == null ? '' : ':' + col);
-        if (!_privateSymbol.hasMatch(frame)) frames.add(frame);
+        if (!_privateSymbol.hasMatch(frame)) {
+          frames.add(frame);
+          final match = _source.firstMatch(line);
+          final file = match?.group(1) ?? match?.group(2) ?? '';
+          files.add(_privateSymbol.hasMatch(file) ? '' : file);
+        }
       }
       final cause = _cause.firstMatch(line)?.group(1);
       if (cause != null && causes.length < 4) causes.add(_symbol(cause));
     }
+    return (frames: frames, files: files, causes: causes);
+  }
+
+  static Map<String, Object> encode({
+    required String stage,
+    required String type,
+    required String message,
+    required String trace,
+    String errorTrace = '',
+    int? uptimeMs,
+    List<Map<String, Object>> trail = const [],
+    int? timestamp,
+    String? release,
+    String? originalBuild,
+    String? id,
+  }) {
+    var parsed = _parse(trace);
+    var stackSource = 'runtime';
+    if (parsed.frames.isEmpty && errorTrace.isNotEmpty && errorTrace != trace) {
+      parsed = _parse(errorTrace);
+      stackSource = 'error';
+    }
+    if (parsed.frames.isEmpty) {
+      stackSource = trace.trim().isEmpty && errorTrace.trim().isEmpty
+          ? 'none'
+          : 'unparsed';
+    }
+    final current = stage != 'jvm' && stage != 'native';
     return {
       'id': id ?? identifier(),
       'at': timestamp ?? now,
@@ -110,11 +171,20 @@ final class CrashEvent {
       'level': stage == 'flutter' ? 'error' : 'fatal',
       'type': _symbol(type),
       'message': _clean(message),
-      'frames': frames,
-      'causes': causes,
-      'os': _os.firstMatch(Platform.operatingSystemVersion)?.group(0) ?? '',
+      'frames': parsed.frames,
+      'causes': parsed.causes,
+      'os': systemVersion,
       'arch': _arch(),
-      if (stage != 'jvm' && stage != 'native') 'memory': _memory(),
+      if (current) 'memory': _memory(),
+      'diagnostics': {
+        'build': current ? build : buildId(originalBuild ?? ''),
+        'stackSource': stackSource,
+        'files': parsed.files,
+        if (current)
+          'runtime': _runtime.firstMatch(Platform.version)?.group(0) ?? '',
+        if (uptimeMs != null) 'uptimeMs': uptimeMs.clamp(0, 315360000000),
+        if (current && trail.isNotEmpty) 'trail': trail,
+      },
     };
   }
 }

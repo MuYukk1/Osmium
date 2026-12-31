@@ -168,7 +168,46 @@ internal sealed class HostTerminal(ShellOwner owner, uint id, WindowsPseudoConso
     private long _detached = Environment.TickCount64;
     private bool _closed;
     private Lease? _current;
-    private readonly Channel<(Lease Source, byte[] Packet)> _input = Channel.CreateBounded<(Lease,byte[])>(32);
+    private WindowsPseudoConsole? _administrator;
+    private ushort _columns = 80, _rows = 24;
+    private readonly Channel<(Lease Source, WindowsPseudoConsole Destination, byte[] Packet)> _input =
+        Channel.CreateBounded<(Lease, WindowsPseudoConsole, byte[])>(32);
+
+    private bool QueueInput(Lease lease, byte[] packet)
+    {
+        lock (_gate)
+            return !_closed && _current == lease && _input.Writer.TryWrite((lease, _administrator ?? process, packet));
+    }
+
+    private bool RequestAdministrator(Lease lease, CancellationToken cancellation)
+    {
+        lock (_gate)
+        {
+            if (_closed || _current != lease || cancellation.IsCancellationRequested) return false;
+            if (_administrator != null) return true;
+            var child = WindowsPseudoConsole.OpenAdministrator(Kind);
+            if (cancellation.IsCancellationRequested)
+            {
+                _ = Task.Run(child.Dispose);
+                return false;
+            }
+            child.Resize(_columns, _rows);
+            _administrator = child;
+            Publish("\u001b[?1049h\u001b[H\u001b[2J"u8.ToArray());
+            _ = Task.Factory.StartNew(() => Read(child), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            return true;
+        }
+    }
+
+    private void Publish(byte[] bytes)
+    {
+        _history.Enqueue(bytes);
+        _size += bytes.Length;
+        _prompt.TrySetResult();
+        while (_size > HistoryLimit || _history.Count > 1024) _size -= _history.Dequeue().Length;
+        if (_current is { } lease && !lease.Output.Writer.TryWrite(bytes)) Detach(lease);
+    }
     internal ShellOwner Owner => owner;
     internal uint Id => id;
     internal TerminalKind Kind => process.Kind;
@@ -195,7 +234,9 @@ internal sealed class HostTerminal(ShellOwner owner, uint id, WindowsPseudoConso
         internal uint Id => parent.Id;
         internal TerminalKind Kind => parent.Kind;
         internal readonly Channel<byte[]> Output = Channel.CreateBounded<byte[]>(48);
-        internal bool Send(byte[] packet) => parent._input.Writer.TryWrite((this, packet));
+        internal bool Send(byte[] packet) => parent.QueueInput(this, packet);
+        internal bool RequestAdministrator(CancellationToken cancellation) => parent.RequestAdministrator(this, cancellation);
+        internal bool HasAdminRequest { get { lock (parent._gate) return parent._administrator != null; } }
         public void Dispose() => parent.Detach(this);
     }
 
@@ -234,46 +275,70 @@ internal sealed class HostTerminal(ShellOwner owner, uint id, WindowsPseudoConso
 
     internal void Start()
     {
-        _ = Task.Factory.StartNew(Read, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        _ = Task.Factory.StartNew(() => Read(process), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         _ = Task.Run(WriteAsync);
     }
 
-    private void Read()
+    private void Read(WindowsPseudoConsole source)
     {
         try
         {
             var buffer = new byte[8192];
             while (true)
             {
-                int length = process.Output.Read(buffer);
+                int length = source.Output.Read(buffer);
                 if (length == 0) break;
                 var bytes = buffer[..length];
                 lock (_gate)
                 {
                     if (_closed) break;
-                    _history.Enqueue(bytes);
-                    _size += length;
-                    if (Kind != TerminalKind.Git || _size > 16) _prompt.TrySetResult();
-                    while (_size > HistoryLimit || _history.Count > 1024) _size -= _history.Dequeue().Length;
-                    if (_current is { } lease && !lease.Output.Writer.TryWrite(bytes)) Detach(lease);
+                    if (source == (_administrator ?? process)) Publish(bytes);
                 }
             }
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
-        finally { remove(this); }
+        finally
+        {
+            if (source == process) remove(this);
+            else
+            {
+                lock (_gate)
+                {
+                    if (_administrator == source)
+                    {
+                        _administrator = null;
+                        if (!_closed)
+                        {
+                            process.Resize(_columns, _rows);
+                            Publish("\u001b[?1049l"u8.ToArray());
+                        }
+                    }
+                }
+                source.Dispose();
+            }
+        }
     }
 
     private async Task WriteAsync()
     {
         try
         {
-            await foreach (var (source, packet) in _input.Reader.ReadAllAsync().ConfigureAwait(false))
+            await foreach (var (source, destination, packet) in _input.Reader.ReadAllAsync().ConfigureAwait(false))
             {
-                lock (_gate) { if (_closed || source != _current) continue; }
+                lock (_gate)
+                {
+                    if (_closed || source != _current || destination != (_administrator ?? process)) continue;
+                }
                 if (packet[0] == (byte)PortMappingWire.Command.TerminalResize)
-                    process.Resize(BinaryPrimitives.ReadUInt16LittleEndian(packet.AsSpan(5)),
-                        BinaryPrimitives.ReadUInt16LittleEndian(packet.AsSpan(7)));
+                {
+                    lock (_gate)
+                    {
+                        _columns = BinaryPrimitives.ReadUInt16LittleEndian(packet.AsSpan(5));
+                        _rows = BinaryPrimitives.ReadUInt16LittleEndian(packet.AsSpan(7));
+                        destination.Resize(_columns, _rows);
+                    }
+                }
                 else
                 {
                     if (!_prompt.Task.IsCompleted)
@@ -281,10 +346,17 @@ internal sealed class HostTerminal(ShellOwner owner, uint id, WindowsPseudoConso
                         try { await _prompt.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); }
                         catch (TimeoutException) { _prompt.TrySetResult(); }
                         await Task.Delay(100).ConfigureAwait(false);
-                        lock (_gate) { if (_closed || source != _current) continue; }
                     }
-                    await process.Input.WriteAsync(packet.AsMemory(5)).ConfigureAwait(false);
-                    await process.Input.FlushAsync().ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (_closed || source != _current || destination != (_administrator ?? process)) continue;
+                    }
+                    try
+                    {
+                        await destination.Input.WriteAsync(packet.AsMemory(5)).ConfigureAwait(false);
+                        await destination.Input.FlushAsync().ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (destination != process && ex is IOException or ObjectDisposedException) { }
                 }
             }
         }
@@ -300,6 +372,11 @@ internal sealed class HostTerminal(ShellOwner owner, uint id, WindowsPseudoConso
             if (_closed) return;
             _closed = true;
             if (_current != null) Detach(_current);
+            if (_administrator is { } child)
+            {
+                _administrator = null;
+                _ = Task.Run(child.Dispose);
+            }
             _prompt.TrySetResult();
             _input.Writer.TryComplete();
             _history.Clear();

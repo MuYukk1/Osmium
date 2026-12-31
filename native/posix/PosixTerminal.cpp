@@ -53,19 +53,21 @@ extern "C" __attribute__((visibility("default"))) void OsmiumPosix_LocalConsent(
     else osmium::LocalConsent::Leave();
 }
 
-static void* OpenTerminal(bool git) {
+static void* OpenTerminal(bool git, bool administrator = false) {
     if (getuid() == 0 || getuid() != geteuid() || getgid() != getegid()) return nullptr;
     auto* terminal = new (std::nothrow) Terminal();
     if (!terminal) return nullptr;
 
-    const char* shell = git ? "/bin/bash" : std::getenv("SHELL");
+    const char* shell = administrator ? "/usr/bin/sudo" : git ? "/bin/bash" : std::getenv("SHELL");
     if (!shell || shell[0] != '/') shell = "/bin/sh";
     const char* directory = std::getenv("HOME");
     char interactive[] = "-i";
     char fallback[] = "/bin/sh";
     char term[] = "TERM=xterm-256color";
     char gitPath[] = "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin";
+    char requirePassword[] = "-k";
     char* args[]{const_cast<char*>(shell), interactive, nullptr};
+    char* adminArgs[]{const_cast<char*>(shell), requirePassword, interactive, nullptr};
     char* fallbackArgs[]{fallback, interactive, nullptr};
     std::vector<char*> environment;
     try {
@@ -97,6 +99,10 @@ static void* OpenTerminal(bool git) {
             for (int fd = 3; fd < limit; ++fd) close(fd);
         }
         if ((!directory || !*directory || chdir(directory) != 0) && chdir("/") != 0) _exit(126);
+        if (administrator) {
+            execve(shell, adminArgs, environment.data());
+            _exit(127);
+        }
         execve(shell, args, environment.data());
         execve(fallback, fallbackArgs, environment.data());
         _exit(127);
@@ -115,6 +121,10 @@ static void* OpenTerminal(bool git) {
 
 extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenTerminal() {
     return OpenTerminal(false);
+}
+
+extern "C" __attribute__((visibility("default"))) void* OsmiumPosix_OpenAdminTerminal() {
+    return access("/usr/bin/sudo", X_OK) == 0 ? OpenTerminal(false, true) : nullptr;
 }
 
 extern "C" __attribute__((visibility("default"))) int32_t OsmiumPosix_GitAvailable() {

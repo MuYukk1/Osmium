@@ -5,7 +5,6 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Microsoft.UI.Xaml.Media.Animation;
 using Osmium.App.Controls;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
@@ -263,7 +262,7 @@ public sealed partial class MainWindow : Window
                 using var registration = cancellation.Register(() => DispatcherQueue.TryEnqueue(() => dialog.Hide()));
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
                     cancellation.IsCancellationRequested || !App.Engine.Coordinator.IsHostStreaming) return;
-                response.TrySetResult(ShellAssistanceWindow.OpenSystemTerminal());
+                response.TrySetResult(true);
             }
             catch { }
             finally
@@ -496,9 +495,13 @@ public sealed partial class MainWindow : Window
         var frame = new Frame();
         window.Content = frame;
         WindowManagerHelper.ResizeWithDpi(window.AppWindow, window, 1100, 720);
-        frame.Navigate(typeof(FileTransferPage), new FileTransferLaunch(window, deviceId),
-            new SuppressNavigationTransitionInfo());
-        _fileTransferWindows.Add(deviceId, (window, (FileTransferPage)frame.Content));
+        if (!TryOpenPage(frame, typeof(FileTransferPage), new FileTransferLaunch(window, deviceId)) ||
+            frame.Content is not FileTransferPage page)
+        {
+            window.Close();
+            return;
+        }
+        _fileTransferWindows.Add(deviceId, (window, page));
         void CheckOwner()
         {
             if (account.CurrentUserId != owner)

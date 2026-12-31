@@ -130,6 +130,7 @@ class OsmiumErrorCode {
   static const int smtpSendFailed = 5005;
   static const int smtpTimeout = 5006;
   static const int oauthNotConfigured = 5007;
+  static const int smtpRecipientRejected = 5008;
 }
 
 String get reverseSessionMessage => appStrings.reverseControlPrompt;

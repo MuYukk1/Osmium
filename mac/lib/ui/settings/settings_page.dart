@@ -10,10 +10,10 @@ import 'package:macos_glass/macos_glass.dart';
 import 'package:osmium_network/crash_reports.dart';
 import 'package:macos_ui/macos_ui.dart';
 import 'package:osmium_network/cloud_providers.dart';
+import 'package:osmium_network/error_reference.dart';
 import 'package:osmium_network/terminal_manager.dart';
 import 'package:osmium_network/terminal_wire.dart';
 import '../../services/session/host_terminals.dart';
-import '../../services/session/posix_terminal.dart';
 import '../session/terminal_labels.dart';
 
 import '../quick_launch/steam_controls.dart';
@@ -40,6 +40,7 @@ import '../widgets/osmium_card.dart';
 import '../widgets/osmium_dialogs.dart';
 import '../widgets/osmium_page.dart';
 import 'mac_permission_help.dart';
+import 'error_reference_sheet.dart';
 
 /// Mirrors the Windows SettingsPage: same tabs, section headers, grouped
 /// cards and row order. Rows without an icon indent their title to the icon
@@ -68,7 +69,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       (command, id, [data = const []]) async =>
           connection.receive(TerminalWire.packet(command, id, data)) == true,
       () async => local(),
-    )..requestAdmin = (_, current) async => current() && await PosixTerminal.openSystemTerminal();
+    )..requestAdmin = (_, current) async => current();
     try {
       await openTerminals(context, () => local() ? connection : null, terminalLabels(context), local: true);
     } finally {
@@ -2607,6 +2608,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  Future<void> _openErrorCodes() async {
+    final strings = context.l10n;
+    try {
+      final reference = await ErrorReference.load(
+        Localizations.localeOf(context).languageCode,
+        rootBundle.loadString,
+      );
+      if (!mounted) return;
+      await showMacosSheet<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (_) => ErrorReferenceSheet(reference),
+      );
+    } catch (_) {
+      if (mounted) OsmiumToast.show(context, strings.errorCodeReferenceUnavailable);
+    }
+  }
+
   List<Widget> _about() {
     final theme = MacosTheme.of(context);
     void open(String url) => _platform.openExternalUrl(url);
@@ -2667,6 +2686,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               secondary: true,
               onPressed: _checkingUpdate ? null : _checkForUpdate,
               child: OsmiumText(_checkingUpdate ? context.l10n.checking : context.l10n.checkForUpdates),
+            ),
+          ),
+          _Row(
+            icon: CupertinoIcons.doc_text_search,
+            title: context.l10n.errorCodeReference,
+            trailing: OsmiumButton(
+              secondary: true,
+              onPressed: _openErrorCodes,
+              child: OsmiumText(context.l10n.errorCodeReferenceOpen),
             ),
           ),
         ],

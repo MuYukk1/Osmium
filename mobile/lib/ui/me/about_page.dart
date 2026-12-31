@@ -2,6 +2,8 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:osmium_network/cloud_providers.dart';
+import 'package:osmium_network/error_reference.dart';
+import 'package:osmium_mobile/ui/me/error_reference_page.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
@@ -69,6 +71,22 @@ class _AboutPageState extends State<AboutPage> {
     if (mounted) showMiuixToast(context, context.l10n.copied);
   }
 
+  Future<void> _openErrorCodes() async {
+    final strings = context.l10n;
+    try {
+      final reference = await ErrorReference.load(
+        Localizations.localeOf(context).languageCode,
+        rootBundle.loadString,
+      );
+      if (!mounted) return;
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => ErrorReferencePage(reference)),
+      );
+    } catch (_) {
+      if (mounted) showMiuixToast(context, strings.errorCodeReferenceUnavailable);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -110,6 +128,12 @@ class _AboutPageState extends State<AboutPage> {
                     MobileCard(
                       child: Column(
                         children: [
+                          MobileListTile(
+                            title: l10n.errorCodeReference,
+                            icon: Icons.manage_search_rounded,
+                            onTap: _openErrorCodes,
+                          ),
+                          const MobileDivider(),
                           MobileListTile(
                             title: l10n.aboutGithubRepository,
                             subtitle: 'github.com/$_repoPath',

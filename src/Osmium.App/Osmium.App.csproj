@@ -28,6 +28,8 @@
         <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
         <StartupObject>Osmium.App.Program</StartupObject>
         <PublishTrimmed>false</PublishTrimmed>
+        <DebugType Condition="'$(Configuration)' == 'Release'">embedded</DebugType>
+        <PathMap Condition="'$(Configuration)' == 'Release' and '$(PathMap)' == ''">$(MSBuildProjectDirectory)=/_/Osmium.App</PathMap>
         <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
         <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
         <PublishProfile Condition="'$(Platform)' == 'ARM64' or '$(RuntimeIdentifier)' == 'win-arm64'">Properties\PublishProfiles\win-arm64.pubxml</PublishProfile>
@@ -39,6 +41,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="gsudo" Version="[2.6.1]" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
         <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.371">
           <PrivateAssets>all</PrivateAssets>
           <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
@@ -57,9 +60,15 @@
         <ProjectReference Include="..\Osmium.Update\Osmium.Update.csproj" />
         <EmbeddedResource Include="Strings\zh-CN\Resources.resw" LogicalName="Osmium.Strings.zh-CN" />
         <EmbeddedResource Include="Strings\en-US\Resources.resw" LogicalName="Osmium.Strings.en-US" />
+        <EmbeddedResource Include="RuntimeAssets.txt" LogicalName="Osmium.RuntimeAssets" />
+        <EmbeddedResource Include="..\..\shared\osmium_network\assets\error_codes.json" LogicalName="Osmium.ErrorCodes" />
     </ItemGroup>
 
     <ItemGroup>
+        <Content Include="$(Pkggsudo)\runtimes\$(RuntimeIdentifier)\native\gsudo.exe" Link="tools\terminal\gsudo.exe"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+        <Content Include="..\..\assets\licenses\gsudo-LICENSE.txt" Link="licenses\gsudo-LICENSE.txt"
+                 CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="Assets\Shell\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
         <Content Include="..\..\LICENSE;..\..\NOTICE"
                  Link="licenses\Osmium\%(Filename).txt"

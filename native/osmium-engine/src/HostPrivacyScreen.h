@@ -6,9 +6,12 @@
 
 namespace osmium
 {
+    class HostInputInjector;
+
     class HostPrivacyScreen
     {
     public:
+        explicit HostPrivacyScreen(HostInputInjector& injector) : m_Injector(injector) {}
         ~HostPrivacyScreen();
 
         static bool IsSupported();
@@ -18,6 +21,7 @@ namespace osmium
         const std::atomic<bool>& ActiveFlag() const { return m_Active; }
 
     private:
+        HostInputInjector& m_Injector;
         std::thread m_Thread;
         unsigned long m_ThreadId = 0;
         std::atomic<bool> m_Active{false};

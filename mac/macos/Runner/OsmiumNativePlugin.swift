@@ -761,6 +761,8 @@ final class OsmiumNativePlugin: NSObject, FlutterPlugin {
       }
     case "requestPowerAuthorization":
       result(runSystemEvents("get name"))
+    case "requestSystemSignOut":
+      result(runSystemEvents("log out"))
     case "performPowerAction":
       switch args["action"] as? String {
       case "restart": _ = runSystemEvents("restart")

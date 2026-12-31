@@ -237,6 +237,9 @@ public sealed class RemoteSessionProfile
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? PrivacyScreen { get; set; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SignOutAfterSession { get; set; }
+
     public RemoteSessionProfile Clone() => new()
     {
         IsSparse = true,
@@ -259,7 +262,8 @@ public sealed class RemoteSessionProfile
         FileTransfer = FileTransfer,
         DisplayKey = DisplayKey,
         DisplayIndex = DisplayIndex,
-        PrivacyScreen = PrivacyScreen
+        PrivacyScreen = PrivacyScreen,
+        SignOutAfterSession = SignOutAfterSession
     };
 
     public bool HasAnyOverride() =>
@@ -270,7 +274,7 @@ public sealed class RemoteSessionProfile
         VirtualSpeaker.HasValue || VirtualMic.HasValue || LocalMicDeviceId != null ||
         SharedClipboard.HasValue || FileTransfer.HasValue ||
         !string.IsNullOrEmpty(DisplayKey) || (DisplayIndex.HasValue && DisplayIndex.Value >= 0) ||
-        PrivacyScreen.HasValue;
+        PrivacyScreen.HasValue || SignOutAfterSession.HasValue;
 }
 
 public readonly record struct RemoteOsdPosition(double X, double Y);

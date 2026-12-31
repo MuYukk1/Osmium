@@ -49,6 +49,15 @@ class NativeRemoteDisconnectRequestedEvent extends NativeInputEvent {
   final String sessionId;
 }
 
+class NativeFloatingInputEvent extends NativeInputEvent {
+  const NativeFloatingInputEvent(this.textureId, this.action, this.x, this.y, this.wheel);
+  final int textureId;
+  final String action;
+  final double x;
+  final double y;
+  final double wheel;
+}
+
 class NativeSurfaceChangedEvent extends NativeInputEvent {
   const NativeSurfaceChangedEvent(this.surfaceHandleId);
   final int surfaceHandleId;
@@ -135,6 +144,17 @@ class NativeGamepadEvent extends NativeInputEvent {
 
 class PlatformBridge {
   static const _methodChannel = MethodChannel('com.osmium.mobile/native');
+
+  static Future<void> setFeedbackVisible(bool visible) async {
+    if (!Platform.isAndroid || isHarmonyOS) return;
+    try {
+      await _methodChannel.invokeMethod<void>('setFeedbackVisible', {'visible': visible});
+    } on MissingPluginException {
+      return;
+    } on PlatformException {
+      return;
+    }
+  }
 
   Future<void> dismissMessageNotification(int id) =>
       _methodChannel.invokeMethod<void>('dismissMessageNotification', {'id': id});
@@ -415,6 +435,20 @@ class PlatformBridge {
     if (raw is! Map) return null;
     final kind = raw['kind']?.toString() ?? '';
     switch (kind) {
+      case 'floating_input':
+        final texture = raw['texture'];
+        final action = raw['action'];
+        final x = raw['x'];
+        final y = raw['y'];
+        final wheel = raw['wheel'];
+        if (texture is! int || action is! String ||
+            x is! num || y is! num || wheel is! num ||
+            !x.isFinite || !y.isFinite || !wheel.isFinite) {
+          return null;
+        }
+        return NativeFloatingInputEvent(
+          texture, action, x.toDouble(), y.toDouble(), wheel.toDouble(),
+        );
       case 'remote_disconnect_requested':
         final sessionId = raw['sessionId'];
         return sessionId is String && sessionId.isNotEmpty
@@ -489,6 +523,34 @@ class PlatformBridge {
         );
       default:
         return null;
+    }
+  }
+
+  Future<bool> floatingPermission({bool request = false}) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>(
+        request ? 'requestFloatingPermission' : 'hasFloatingPermission',
+      ) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> showFloatingSession(int textureId, int width, int height) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      return await _methodChannel.invokeMethod<bool>('showFloatingSession', {
+        'textureId': textureId,
+        'width': width,
+        'height': height,
+      }) ?? false;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
     }
   }
 

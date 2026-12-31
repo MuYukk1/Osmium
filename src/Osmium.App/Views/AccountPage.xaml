@@ -13,9 +13,18 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0">
-            <TextBlock x:Name="AccountTitleText"
-                       Style="{StaticResource OsmiumPageTitleStyle}"
-                       Margin="0,0,0,8" />
+            <Grid Margin="0,0,4,8" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="AccountTitleText"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis"
+                           Style="{StaticResource OsmiumPageTitleStyle}" />
+                <Button Grid.Column="1" x:Name="BtnSwitchAccount" CornerRadius="8"
+                        VerticalAlignment="Center" Click="BtnSwitchAccount_Click" />
+            </Grid>
             <InfoBar x:Name="AuthApiUnavailableBar"
                      IsOpen="False"
                      IsClosable="False"

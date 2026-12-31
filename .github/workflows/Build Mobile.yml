@@ -229,15 +229,15 @@ jobs:
           TEST_SIGNING: ${{ inputs.test_signing }}
         run: |
           if [ "$TEST_SIGNING" = true ]; then
-            flutter build apk --release --split-per-abi --target-platform=android-arm64,android-x64
+            flutter build apk --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --split-per-abi --target-platform=android-arm64,android-x64
           else
-            flutter build apk --release --target-platform=android-arm64,android-x64
+            flutter build apk --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --target-platform=android-arm64,android-x64
           fi
 
       - name: Build Android App Bundle (Release)
         if: ${{ inputs.build_aab == true && inputs.test_signing != true }}
         working-directory: mobile
-        run: flutter build appbundle --release --target-platform=android-arm64,android-x64
+        run: flutter build appbundle --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --target-platform=android-arm64,android-x64
 
       - name: Verify and stage Android artifacts
         id: stage
@@ -258,9 +258,20 @@ jobs:
           apksigner="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools/${ANDROID_BUILD_TOOLS}/apksigner"
           verify_apk() {
             "$apksigner" verify --print-certs "$1" >/dev/null
-            unzip -Z1 "$1" | awk -v expected="lib/$2/libosmium_mobile_engine.so" '
-              $0 == expected { found = 1 }
-              END { exit !found }
+            unzip -lv "$1" | awk -v dir="lib/$2/" '
+              BEGIN {
+                required[dir "libapp.so"] = 1
+                required[dir "libflutter.so"] = 1
+                required[dir "libosmium_mobile_engine.so"] = 1
+              }
+              $2 ~ /^Defl/ { delete required[$NF] }
+              END {
+                for (lib in required) {
+                  print "::error::Missing or uncompressed APK library " lib
+                  failed = 1
+                }
+                exit failed
+              }
             '
           }
           if [ "$TEST_SIGNING" = true ]; then

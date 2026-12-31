@@ -25,9 +25,11 @@ internal sealed class UpdateAnnouncementWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
-        if (release.InstallerOffer != null)
+        if (release.InstallerOffer != null || release.GitHubInstaller != null)
         {
             var install = new Button { Content = LocalizationService.GetString("FastUpdate_InstallNow") };
+            if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var styleObj) && styleObj is Style accentStyle)
+                install.Style = accentStyle;
             install.Click += (_, _) =>
             {
                 Close();
@@ -35,7 +37,7 @@ internal sealed class UpdateAnnouncementWindow : Window
             };
             actions.Children.Add(install);
         }
-        else AddDownload(actions, release.GetDownloadUri("installer"), "Update_DownloadInstaller");
+        AddDownload(actions, release.GetDownloadUri("installer"), "Update_DownloadInstaller");
         AddDownload(actions, release.GetDownloadUri("portable"), "Update_DownloadPortable");
         var close = new Button { Content = LocalizationService.GetString("Update_Close") };
         close.Click += (_, _) => Close();
@@ -61,17 +63,7 @@ internal sealed class UpdateAnnouncementWindow : Window
         body.Children.Add(actions);
         Content = body;
 
-        try
-        {
-            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "osmium.ico");
-            if (File.Exists(iconPath))
-            {
-                AppWindow.SetIcon(iconPath);
-            }
-        }
-        catch
-        {
-        }
+        WindowManagerHelper.TrySetAppIcon(this);
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {

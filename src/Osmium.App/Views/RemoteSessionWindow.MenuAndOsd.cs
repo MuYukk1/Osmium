@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -18,6 +20,7 @@ using Osmium.App.Services;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
+using Osmium.Core.Services;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Foundation;
 using Windows.Graphics;
@@ -1085,11 +1088,7 @@ public sealed partial class RemoteSessionWindow : Window
             ? Visibility.Visible
             : Visibility.Collapsed;
         int route = s.TransportRoute > 0 ? s.TransportRoute : _launchArgs.TransportRoute;
-        string routeLabel = FormatTransportRouteLabel(route);
-        if (route == 4 && _launchArgs.GetVideoRelayInfo?.Invoke() is { Location.Length: > 0 } relay)
-        {
-            routeLabel = $"{routeLabel} {relay.Location}";
-        }
+        string routeLabel = FormatSessionRouteLabel(route, in s);
         TitleNetworkPanel.Visibility = _remoteSessionEnded ? Visibility.Collapsed : Visibility.Visible;
         if (!_remoteSessionEnded)
         {
@@ -1175,14 +1174,161 @@ public sealed partial class RemoteSessionWindow : Window
         SyncOsdShadow();
     }
 
-    private static string FormatTransportRouteLabel(int route) => route switch
+    private const long RouteAdapterCacheTtlMs = 15_000;
+    private string? _cachedRoutePeerIp;
+    private string? _cachedRouteLocalIp;
+    private long _cachedRouteTimestampMs;
+    private LanNetworkRouteInfo? _cachedRouteInfo;
+
+    private void InvalidateRouteAdapterCache()
     {
-        1 => LocalizationService.GetString("Session_RouteLan"),
-        2 => LocalizationService.GetString("Session_RouteIpv6"),
-        3 => LocalizationService.GetString("Session_RouteDirect"),
-        4 => LocalizationService.GetString("Session_RouteRelay"),
-        _ => LocalizationService.GetString("Session_RouteDirect")
-    };
+        _cachedRoutePeerIp = null;
+        _cachedRouteLocalIp = null;
+        _cachedRouteTimestampMs = 0;
+        _cachedRouteInfo = null;
+    }
+
+    private LanNetworkRouteInfo? GetCachedEndpointNetwork(string? peerIp, string? localIp)
+    {
+        long now = Environment.TickCount64;
+        if (_cachedRouteTimestampMs > 0 &&
+            now - _cachedRouteTimestampMs < RouteAdapterCacheTtlMs &&
+            string.Equals(_cachedRoutePeerIp, peerIp, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(_cachedRouteLocalIp, localIp, StringComparison.OrdinalIgnoreCase))
+        {
+            return _cachedRouteInfo;
+        }
+
+        var resolved = LanNetwork.DescribeEndpointNetwork(peerIp, localIp);
+        _cachedRoutePeerIp = peerIp;
+        _cachedRouteLocalIp = localIp;
+        _cachedRouteTimestampMs = now;
+        _cachedRouteInfo = resolved;
+        return resolved;
+    }
+
+    private static bool TryExtractEndpointAddress(string? endpoint, out IPAddress address)
+    {
+        address = IPAddress.None;
+        if (string.IsNullOrWhiteSpace(endpoint)) return false;
+        string trimmed = endpoint.Trim();
+        IPAddress? parsed = null;
+        if (IPEndPoint.TryParse(trimmed, out var ep))
+            parsed = ep.Address;
+        else if (IPAddress.TryParse(trimmed.Trim('[', ']'), out var ip))
+            parsed = ip;
+
+        if (parsed == null) return false;
+        if (parsed.IsIPv4MappedToIPv6) parsed = parsed.MapToIPv4();
+        if (parsed.Equals(IPAddress.Any) || parsed.Equals(IPAddress.None) || parsed.Equals(IPAddress.IPv6Any))
+            return false;
+
+        address = parsed;
+        return true;
+    }
+
+    private static bool IsOfficialSignalingServer(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return true;
+        string trimmed = url.Trim();
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var actual) &&
+            Uri.TryCreate(OsmiumSettings.FixedSignalingServerUrl, UriKind.Absolute, out var official))
+        {
+            return string.Equals(actual.Scheme, official.Scheme, StringComparison.OrdinalIgnoreCase) &&
+                   string.Equals(actual.Host, official.Host, StringComparison.OrdinalIgnoreCase) &&
+                   actual.Port == official.Port;
+        }
+
+        return string.Equals(trimmed.TrimEnd('/'), OsmiumSettings.FixedSignalingServerUrl.TrimEnd('/'),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string StripCidr(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return string.Empty;
+        string trimmed = value.Trim();
+        int slash = trimmed.IndexOf('/');
+        return slash >= 0 ? trimmed[..slash].Trim() : trimmed;
+    }
+
+    private string FormatSessionRouteLabel(int route, in OsmiumClientStats stats)
+    {
+        if (route == 4)
+        {
+            string baseLabel = LocalizationService.GetString(
+                IsOfficialSignalingServer(_launchArgs.SignalingServerUrl)
+                    ? "Session_RouteOfficialRelay"
+                    : "Session_RouteCustomRelay");
+            if (_launchArgs.GetVideoRelayInfo?.Invoke() is { } relay)
+            {
+                string detail = !string.IsNullOrWhiteSpace(relay.Location)
+                    ? relay.Location.Trim()
+                    : relay.NodeLabel?.Trim() ?? string.Empty;
+                if (detail.Length > 0)
+                    return $"{baseLabel} · {detail}";
+            }
+            return baseLabel;
+        }
+
+        string peerEp = !string.IsNullOrWhiteSpace(stats.PeerEndpoint) ? stats.PeerEndpoint : _launchArgs.ActiveEndpoint;
+        bool hasPeerIp = TryExtractEndpointAddress(peerEp, out var peerIp);
+        bool hasLocalIp = TryExtractEndpointAddress(stats.LocalEndpoint, out var localIp);
+
+        if (route == 2 || (hasPeerIp && peerIp.AddressFamily == AddressFamily.InterNetworkV6))
+            return LocalizationService.GetString("Session_RouteIpv6");
+
+        string? peerIpStr = null;
+        if (hasPeerIp && peerIp.AddressFamily == AddressFamily.InterNetwork)
+        {
+            peerIpStr = peerIp.ToString();
+            var snap = App.Engine.EasyTier.GetSnapshot();
+            if (snap.State == EasyTierRoomState.Running)
+            {
+                foreach (var peer in snap.Peers)
+                {
+                    if (!peer.IsLocal && string.Equals(StripCidr(peer.Ipv4), peerIpStr, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return LocalizationService.GetString(peer.IsDirectP2p
+                            ? "Session_RouteEasyTierDirect"
+                            : "Session_RouteEasyTierRelay");
+                    }
+                }
+            }
+        }
+
+        string? localIpStr = hasLocalIp && localIp.AddressFamily == AddressFamily.InterNetwork ? localIp.ToString() : null;
+        var net = GetCachedEndpointNetwork(peerIpStr, localIpStr);
+        if (net != null)
+        {
+            if (net.IsBuiltInVirtualLan)
+                return LocalizationService.GetString("Session_RouteEasyTier");
+            if (net.IsEasyTier)
+                return LocalizationService.Format("Session_RouteEasyTierAdapterFmt", net.AdapterName);
+            if (net.IsVirtual)
+            {
+                return string.IsNullOrWhiteSpace(net.AdapterName) ||
+                       string.Equals(net.AdapterName, "CGNAT", StringComparison.OrdinalIgnoreCase)
+                    ? LocalizationService.GetString("Session_RouteVirtualLan")
+                    : LocalizationService.Format("Session_RouteVirtualLanFmt", net.AdapterName);
+            }
+            return LocalizationService.GetString("Session_RouteLan");
+        }
+
+        if (route == 1)
+            return LocalizationService.GetString("Session_RouteLan");
+
+        if (hasPeerIp && peerIp.AddressFamily == AddressFamily.InterNetwork)
+        {
+            if (!LanNetwork.IsPrivate(peerIp) && !LanNetwork.IsCgnat(peerIp) && !IPAddress.IsLoopback(peerIp))
+                return LocalizationService.GetString("Session_RoutePublicP2p");
+            if (LanNetwork.IsCgnat(peerIp))
+                return LocalizationService.GetString("Session_RouteVirtualLan");
+            if (LanNetwork.IsPrivate(peerIp))
+                return LocalizationService.GetString(_launchArgs.IsLan ? "Session_RouteLan" : "Session_RouteDirect");
+        }
+
+        return LocalizationService.GetString("Session_RouteDirect");
+    }
 
     private string BuildDebugSnapshotText()
     {
@@ -1190,7 +1336,7 @@ public sealed partial class RemoteSessionWindow : Window
         var elapsed = _sessionClock.Elapsed;
         string elapsedStr = $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
         int route = s.TransportRoute > 0 ? s.TransportRoute : _launchArgs.TransportRoute;
-        string routeLabel = FormatTransportRouteLabel(route);
+        string routeLabel = FormatSessionRouteLabel(route, in s);
 
         int natW = s.NativeWidth > 0 ? s.NativeWidth : _hostStatus.NativeWidth;
         int natH = s.NativeHeight > 0 ? s.NativeHeight : _hostStatus.NativeHeight;
@@ -1921,6 +2067,7 @@ public sealed partial class RemoteSessionWindow : Window
         RefreshNetworkAdapterMenu();
         ShellAssistanceMenuItem.IsEnabled = ShellMapping != null;
         CtrlAltDelMenuItem.Text = LocalizationService.GetString("Session_CtrlAltDel");
+        SyncSignOutMenu();
         ShellAssistanceMenuItem.Text = LocalizationService.GetString("Shell_MenuAction");
         SettingsFlyout_Opened(sender, e);
         RefreshLocalMicList();

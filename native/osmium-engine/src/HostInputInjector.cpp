@@ -55,6 +55,18 @@ namespace osmium
         m_AgentRectDirty.store(true);
     }
 
+    void HostInputInjector::SetSuppressTouchFeedback(bool suppress)
+    {
+        std::lock_guard agentLock(m_AgentMutex);
+        {
+            std::lock_guard rectLock(m_RectMutex);
+            if (m_SuppressTouchFeedback == suppress) return;
+            m_SuppressTouchFeedback = suppress;
+            if (m_Touch) m_Touch->SetSuppressFeedback(suppress);
+        }
+        if (m_AgentPipe != INVALID_HANDLE_VALUE) SyncAgentTouchFeedbackLocked();
+    }
+
     RECT HostInputInjector::GetTargetDisplayRect()
     {
         std::lock_guard<std::mutex> lock(m_RectMutex);
@@ -117,6 +129,7 @@ namespace osmium
             m_AgentPipe = INVALID_HANDLE_VALUE;
         }
         m_AgentProtocol = AgentInputProtocol::Unavailable;
+        m_LegacyTouchCancel.count = 0;
     }
 
     bool HostInputInjector::EnsureAgentConnectedLocked()
@@ -209,6 +222,7 @@ namespace osmium
 
         m_AgentPipe = h;
         m_AgentProtocol = protocol;
+        if (m_SuppressTouchFeedback && !SyncAgentTouchFeedbackLocked()) return false;
         m_AgentRectDirty.store(true);
         m_LoggedAgentErr = false;
         OSM_LOG_INFO("HostInputInjector connected to SYSTEM input agent (session=%lu)", mySid);
@@ -260,6 +274,42 @@ namespace osmium
         return true;
     }
 
+    bool HostInputInjector::SyncAgentTouchFeedbackLocked()
+    {
+        if (m_AgentProtocol == AgentInputProtocol::AtomicClicksWithTouchFeedback)
+        {
+            const uint8_t suppress = m_SuppressTouchFeedback ? 1 : 0;
+            return SendAgentMessageLocked(AgentInputOp::SetTouchFeedback, &suppress, sizeof(suppress));
+        }
+        if (!m_SuppressTouchFeedback || !m_LegacyTouchCancel.count) return true;
+        const size_t length = proto::kInputTouchHeaderSize +
+            m_LegacyTouchCancel.count * sizeof(proto::InputTouchContact);
+        const bool sent = SendAgentMessageLocked(AgentInputOp::InjectPacket, &m_LegacyTouchCancel, length);
+        m_LegacyTouchCancel.count = 0;
+        return sent;
+    }
+
+    void HostInputInjector::RememberLegacyTouchesLocked(const uint8_t* data, size_t len)
+    {
+        if (len < proto::kInputTouchHeaderSize) return;
+        const auto* touch = reinterpret_cast<const proto::InputTouchPayload*>(data);
+        if (touch->count > proto::kMaxTouchContacts ||
+            len < proto::kInputTouchHeaderSize + touch->count * sizeof(proto::InputTouchContact)) return;
+
+        m_LegacyTouchCancel.hdr.type = static_cast<uint8_t>(proto::AppPacketType::InputTouch);
+        m_LegacyTouchCancel.seq = static_cast<uint16_t>(touch->seq + 1);
+        m_LegacyTouchCancel.count = 0;
+        for (uint8_t i = 0; i < touch->count; ++i)
+        {
+            const auto& contact = touch->contacts[i];
+            const auto phase = static_cast<proto::TouchPhase>(contact.phase);
+            if (phase != proto::TouchPhase::Down && phase != proto::TouchPhase::Move) continue;
+            auto& cancel = m_LegacyTouchCancel.contacts[m_LegacyTouchCancel.count++];
+            cancel.id = contact.id;
+            cancel.phase = static_cast<uint8_t>(proto::TouchPhase::Cancel);
+        }
+    }
+
     bool HostInputInjector::TryForwardPacketToAgent(const uint8_t* data, size_t len)
     {
         std::lock_guard<std::mutex> lock(m_AgentMutex);
@@ -267,7 +317,11 @@ namespace osmium
         {
             return false;
         }
-        if (m_AgentProtocol != AgentInputProtocol::AtomicClicks && RequiresAtomicClickSupport(data, len))
+        const auto type = static_cast<proto::AppPacketType>(data[0]);
+        const bool legacyTouch = type == proto::AppPacketType::InputTouch &&
+            m_AgentProtocol != AgentInputProtocol::AtomicClicksWithTouchFeedback;
+        if ((legacyTouch && m_SuppressTouchFeedback) ||
+            (m_AgentProtocol == AgentInputProtocol::Legacy && RequiresAtomicClickSupport(data, len)))
         {
             return false;
         }
@@ -288,7 +342,7 @@ namespace osmium
 
         if (!SendAgentMessageLocked(AgentInputOp::InjectPacket, data, len)) return false;
 
-        const auto type = static_cast<proto::AppPacketType>(data[0]);
+        if (legacyTouch) RememberLegacyTouchesLocked(data, len);
         if (type == proto::AppPacketType::InputMouseButton &&
             len >= sizeof(proto::InputMouseButtonPayload))
         {
@@ -312,6 +366,7 @@ namespace osmium
     bool HostInputInjector::TryForwardReleaseAllToAgent()
     {
         std::lock_guard<std::mutex> lock(m_AgentMutex);
+        m_LegacyTouchCancel.count = 0;
         m_SecureMouseButtonsForwarded = 0;
         m_LoggedSecureTouch = false;
         if (!EnsureAgentConnectedLocked())
@@ -1128,6 +1183,7 @@ namespace osmium
                 if (!HostTouchInjector::IsSupported()) return;
                 m_Touch = std::make_unique<HostTouchInjector>();
                 m_Touch->SetTargetDisplayRect(m_DisplayRect);
+                m_Touch->SetSuppressFeedback(m_SuppressTouchFeedback);
             }
             touch = m_Touch.get();
         }

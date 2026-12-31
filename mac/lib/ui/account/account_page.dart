@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:osmium_network/account_vault.dart';
 import 'package:osmium_network/apple_authorization.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
@@ -61,6 +62,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   int _deviceMaximum = 1000;
   bool _loadingDevicePage = false;
   String? _visibleAccountId;
+  Future<List<SavedAccount>>? _savedAccounts;
   bool _busy = false;
   final _name = TextEditingController();
 
@@ -757,6 +759,118 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     }
   });
 
+  void _openAccountPicker(AppController app) {
+    setState(() => _savedAccounts = app.accountService.accounts.list());
+  }
+
+  Future<void> _changeAccount(AppController app, [SavedAccount? account]) =>
+      _run(() async {
+        final result = await app.changeAccount(
+          userId: account?.expired == true ? null : account?.userId,
+          allowed: () => mounted && !ShellScope.of(context).sessionOpen,
+        );
+        if (!mounted) return;
+        if (result == AccountChange.done) {
+          setState(() => _savedAccounts = null);
+          return;
+        }
+        _openAccountPicker(app);
+        OsmiumToast.show(context, switch (result) {
+          AccountChange.expired => appStrings.accountPickerExpired,
+          AccountChange.busy => appStrings.accountPickerBusy,
+          _ => appStrings.accountPickerFailed,
+        });
+      });
+
+  Future<void> _removeAccount(AppController app, SavedAccount row) =>
+      _run(() async {
+        if (!await showOsmiumConfirm(
+          context,
+          title: appStrings.accountPickerRemove,
+          message: '${row.displayName}\n${appStrings.accountPickerForget}',
+          confirmLabel: appStrings.accountPickerRemove,
+          destructive: true,
+        ) || !mounted) {
+          return;
+        }
+        if (row.current) {
+          if (!app.canChangeAccount || ShellScope.of(context).sessionOpen ||
+              app.accountService.session?.userId != row.userId) {
+            OsmiumToast.show(context, appStrings.accountPickerBusy);
+            return;
+          }
+          await app.logout();
+        } else {
+          await app.accountService.accounts.forget(row.userId);
+        }
+        if (mounted) _openAccountPicker(app);
+      });
+
+  Widget _savedAccountRow(AppController app, SavedAccount row) {
+    final bytes = decodeAvatarDataUri(row.avatar);
+    final fallback = MacosIcon(
+      CupertinoIcons.person_crop_circle,
+      size: 24,
+      color: OsmiumMacTheme.secondaryText(context),
+    );
+    final email = row.emailHint.isEmpty ? appStrings.accountPickerNoEmail : row.emailHint;
+    return AccountRow(
+      leading: bytes == null
+          ? fallback
+          : ClipOval(
+              child: Image.memory(
+                bytes,
+                width: 24,
+                height: 24,
+                fit: BoxFit.cover,
+                cacheWidth: 96,
+                errorBuilder: (_, _, _) => fallback,
+              ),
+            ),
+      title: row.displayName,
+      caption: row.expired ? '$email - ${appStrings.accountPickerExpired}' : email,
+      trailing: AccountTrailing([
+        if (row.current)
+          OsmiumText(appStrings.accountPickerCurrent)
+        else
+          _button(appStrings.accountPickerSwitch, () => _changeAccount(app, row)),
+        _button(
+          appStrings.accountPickerRemove,
+          () => _removeAccount(app, row),
+          danger: true,
+        ),
+      ]),
+    );
+  }
+
+  Widget _accountPicker(AppController app) => OsmiumPage(
+    title: appStrings.accountPickerTitle,
+    actions: [
+      _button(appStrings.back, () => setState(() => _savedAccounts = null)),
+      _button(appStrings.accountPickerAdd, () => _changeAccount(app), primary: true),
+    ],
+    children: [
+      FutureBuilder<List<SavedAccount>>(
+        future: _savedAccounts,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CupertinoActivityIndicator());
+          }
+          if (snapshot.hasError || snapshot.data!.isEmpty) {
+            return OsmiumCard(
+              child: OsmiumText(snapshot.hasError
+                  ? appStrings.accountPickerFailed
+                  : appStrings.accountPickerEmpty),
+            );
+          }
+          return SettingsGroup(children: [
+            for (final row in snapshot.data!) _savedAccountRow(app, row),
+          ]);
+        },
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final app = ref.watch(appControllerProvider);
@@ -764,6 +878,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     final userId = app.isLoggedIn ? account?.userId : null;
     if (_visibleAccountId != userId) {
       _visibleAccountId = userId;
+      _name.text = account?.username ?? '';
       _tab = 0;
       _loginHistory = null;
       _remoteHistory = null;
@@ -777,8 +892,17 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       _deviceNextOffset = null;
       _deviceTotal = null;
     }
+    if (_savedAccounts != null) return _accountPicker(app);
+    final accounts = _button(
+      context.l10n.accountPickerTitle,
+      () => _openAccountPicker(app),
+    );
     if (!app.isLoggedIn || account == null) {
-      return OsmiumPage(title: _pageTitle, children: [AccountAuthView()]);
+      return OsmiumPage(
+        title: _pageTitle,
+        actions: [accounts],
+        children: [AccountAuthView()],
+      );
     }
     ref.listen(
       appControllerProvider.select((a) => a.account?.username),
@@ -786,6 +910,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     );
     return OsmiumPage(
       title: _pageTitle,
+      actions: [accounts],
       spacing: 14,
       tabs: OsmiumTabs(labels: _tabs, selected: _tab, onChanged: _select),
       children: [

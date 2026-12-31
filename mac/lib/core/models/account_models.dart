@@ -6,6 +6,8 @@ import 'package:osmium_message_center/osmium_message_center.dart';
 import '../strings.dart';
 import '../constants/osmium_constants.dart';
 
+export 'package:osmium_network/quick_launch.dart';
+
 /// Decodes a server-returned `data:image/(jpeg|png|webp);base64,...` URI into
 /// raw image bytes. Returns `null` when absent or malformed.
 Uint8List? decodeAvatarDataUri(String? dataUri) {
@@ -71,6 +73,7 @@ class AccountSessionData {
     this.hasPassword = true,
     this.twoFaEnabled = false,
     this.assignedDeviceId,
+    this.serviceUrl = '',
   });
 
   final String userId;
@@ -90,6 +93,7 @@ class AccountSessionData {
   final bool hasPassword;
   final bool twoFaEnabled;
   final String? assignedDeviceId;
+  final String serviceUrl;
 
   bool get isProfileComplete => hasEmail && hasPassword;
 
@@ -133,6 +137,7 @@ class AccountSessionData {
     bool? hasPassword,
     bool? twoFaEnabled,
     String? assignedDeviceId,
+    String? serviceUrl,
   }) {
     return AccountSessionData(
       userId: userId ?? this.userId,
@@ -152,6 +157,7 @@ class AccountSessionData {
       hasPassword: hasPassword ?? this.hasPassword,
       twoFaEnabled: twoFaEnabled ?? this.twoFaEnabled,
       assignedDeviceId: assignedDeviceId ?? this.assignedDeviceId,
+      serviceUrl: serviceUrl ?? this.serviceUrl,
     );
   }
 
@@ -165,6 +171,7 @@ class AccountSessionData {
     'avatar_review': avatarReview.toJson(),
     'stoken': stoken,
     'stoken_expires_at': stokenExpiresAtUnix,
+    if (serviceUrl.isNotEmpty) '_account_service': serviceUrl,
     'ltoken': ltoken,
     'ltoken_expires_at': ltokenExpiresAtUnix,
     'account_status': accountStatus,
@@ -192,6 +199,7 @@ class AccountSessionData {
       avatarReview: AvatarReview.parse(json['avatar_review']),
       stoken: (json['stoken'] ?? '').toString(),
       stokenExpiresAtUnix: (json['stoken_expires_at'] as num?)?.toInt() ?? 0,
+      serviceUrl: json['_account_service'] as String? ?? '',
       ltoken: (json['ltoken'] ?? '').toString(),
       ltokenExpiresAtUnix: (json['ltoken_expires_at'] as num?)?.toInt() ?? 0,
       accountStatus: (json['account_status'] ?? 'active').toString(),
@@ -1089,113 +1097,6 @@ class RecoveryLookupData {
       recoveryToken: (json['recovery_token'] ?? '').toString(),
       expiresIn: (json['expires_in'] as num?)?.toInt() ?? 600,
       channels: items,
-    );
-  }
-}
-
-/// One directory or executable in a `quick_launch_browse_res` /
-/// `quick_launch_validate_res` (Windows `QuickLaunchBrowseEntry`).
-class QuickLaunchBrowseEntry {
-  const QuickLaunchBrowseEntry({required this.name, required this.path});
-
-  final String name;
-  final String path;
-
-  static List<QuickLaunchBrowseEntry> listFromJson(dynamic raw) {
-    if (raw is! List) return const [];
-    return raw
-        .whereType<Map<String, dynamic>>()
-        .map(
-          (m) => QuickLaunchBrowseEntry(
-            name: (m['name'] ?? '').toString(),
-            path: (m['path'] ?? '').toString(),
-          ),
-        )
-        .toList(growable: false);
-  }
-}
-
-/// Host directory listing (Windows `QuickLaunchBrowseResult`).
-class QuickLaunchBrowseResult {
-  const QuickLaunchBrowseResult({
-    this.requestId = '',
-    this.hostDeviceId = '',
-    this.ok = false,
-    this.code = 0,
-    this.reason = '',
-    this.currentPath = '',
-    this.parentPath = '',
-    this.directories = const [],
-    this.executables = const [],
-  });
-
-  final String requestId;
-  final String hostDeviceId;
-  final bool ok;
-  final int code;
-  final String reason;
-  final String currentPath;
-  final String parentPath;
-  final List<QuickLaunchBrowseEntry> directories;
-  final List<QuickLaunchBrowseEntry> executables;
-
-  factory QuickLaunchBrowseResult.fromJson(Map<String, dynamic> json) {
-    return QuickLaunchBrowseResult(
-      requestId: (json['requestId'] ?? '').toString(),
-      hostDeviceId: (json['hostDeviceId'] ?? '').toString(),
-      ok: json['ok'] == true,
-      code: (json['code'] as num?)?.toInt() ?? 0,
-      reason: (json['reason'] ?? '').toString(),
-      currentPath: (json['currentPath'] ?? '').toString(),
-      parentPath: (json['parentPath'] ?? '').toString(),
-      directories: QuickLaunchBrowseEntry.listFromJson(json['directories']),
-      executables: QuickLaunchBrowseEntry.listFromJson(json['executables']),
-    );
-  }
-}
-
-/// Host-side check of a directory / .exe path (Windows
-/// `QuickLaunchValidateResult`).
-class QuickLaunchValidateResult {
-  const QuickLaunchValidateResult({
-    this.requestId = '',
-    this.hostDeviceId = '',
-    this.ok = false,
-    this.code = 0,
-    this.reason = '',
-    this.needsExeSelection = false,
-    this.directoryPath = '',
-    this.resolvedExePath = '',
-    this.suggestedName = '',
-    this.iconData,
-    this.candidates = const [],
-  });
-
-  final String requestId;
-  final String hostDeviceId;
-  final bool ok;
-  final int code;
-  final String reason;
-  final bool needsExeSelection;
-  final String directoryPath;
-  final String resolvedExePath;
-  final String suggestedName;
-  final String? iconData;
-  final List<QuickLaunchBrowseEntry> candidates;
-
-  factory QuickLaunchValidateResult.fromJson(Map<String, dynamic> json) {
-    return QuickLaunchValidateResult(
-      requestId: (json['requestId'] ?? '').toString(),
-      hostDeviceId: (json['hostDeviceId'] ?? '').toString(),
-      ok: json['ok'] == true,
-      code: (json['code'] as num?)?.toInt() ?? 0,
-      reason: (json['reason'] ?? '').toString(),
-      needsExeSelection: json['needsExeSelection'] == true,
-      directoryPath: (json['directoryPath'] ?? '').toString(),
-      resolvedExePath: (json['resolvedExePath'] ?? '').toString(),
-      suggestedName: (json['suggestedName'] ?? '').toString(),
-      iconData: json['iconData'] as String?,
-      candidates: QuickLaunchBrowseEntry.listFromJson(json['candidates']),
     );
   }
 }

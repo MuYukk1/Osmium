@@ -1,11 +1,10 @@
-import 'dart:convert';
-
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:osmium_network/account_vault.dart';
+import 'package:osmium_network/device_secrets.dart';
 
 import '../../core/models/account_models.dart';
 
 class SecureStorageService {
-  static const _kAccountSessionKey = 'osmium_account_session_v1';
   static const _kFixedAccessCodeKey = 'osmium_fixed_access_code_v1';
   static const _kTemporaryCodeKey = 'osmium_temporary_code_v1';
 
@@ -16,26 +15,16 @@ class SecureStorageService {
     mOptions: MacOsOptions(useDataProtectionKeyChain: false),
   );
 
+  late final AccountVault _vault = AccountVault(DeviceSecrets(_storage));
+  AccountVault get sessions => _vault;
+
   Future<AccountSessionData?> loadAccountSession() async {
     try {
-      final raw = await _storage.read(key: _kAccountSessionKey);
-      if (raw == null || raw.isEmpty) return null;
-      final map = jsonDecode(raw) as Map<String, dynamic>;
-      return AccountSessionData.fromStoredJson(map);
+      final data = await sessions.loadActive();
+      return data == null ? null : AccountSessionData.fromStoredJson(data);
     } catch (_) {
       return null;
     }
-  }
-
-  Future<void> saveAccountSession(AccountSessionData session) async {
-    await _storage.write(
-      key: _kAccountSessionKey,
-      value: jsonEncode(session.toJson()),
-    );
-  }
-
-  Future<void> clearAccountSession() async {
-    await _storage.delete(key: _kAccountSessionKey);
   }
 
   Future<String> loadTemporaryCode() async {

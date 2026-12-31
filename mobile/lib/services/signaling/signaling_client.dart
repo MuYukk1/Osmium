@@ -284,6 +284,8 @@ class SignalingClient {
   String? _firstRegisterReply;
   int? _firstRegisterReplyMs;
   int _rejections = 0;
+  String? _connectionError;
+  String? get connectionError => _connectionError;
   int? _registrationError;
   int? get registrationError => _registrationError;
   bool get registrationStopped => _registrationError == OsmiumErrorCode.versionUnsupported ||
@@ -489,6 +491,7 @@ class SignalingClient {
     _deviceName = deviceName;
     _ltoken = ltoken ?? '';
     _running = true;
+    _connectionError = null;
     _reconnectAttempt = 0;
     _failures = 0;
     _connect();
@@ -674,12 +677,12 @@ class SignalingClient {
     } catch (_) {}
   }
 
-  void _handleSocketLost(SignalingSocket ws) {
+  void _handleSocketLost(SignalingSocket ws, {Object? error}) {
     if (!identical(_ws, ws)) return;
     final protocol = ws.protocol;
     if (!_registered) _notifyChecks('register_disconnected');
     _detachAndCloseSocket(ws);
-    _scheduleReconnect(failedProtocol: protocol);
+    _scheduleReconnect(failedProtocol: protocol, error: error);
   }
 
   void _forceReconnectSocket(SignalingSocket ws) {
@@ -722,15 +725,17 @@ class SignalingClient {
       return;
     }
     final changed = _ltoken != next;
+    if (next.isEmpty || (_authenticatedUserId != null &&
+        _authenticatedUserId != deviceListOwner?.call()?.userId)) {
+      _accountAuthenticated = false;
+      _authenticatedUserId = null;
+    }
     _ltoken = next;
     if (changed && _registrationError == OsmiumErrorCode.forbidden) {
       _clearRejections();
       retryNow();
     }
     if (_registered) {
-      if (next.isEmpty) {
-        _accountAuthenticated = false;
-      }
       _registeredLtoken = next;
       sendJson({'type': 'auth_update', 'ltoken': next});
     }
@@ -858,9 +863,9 @@ class SignalingClient {
           if (!identical(_ws, ws) || epoch != _socketEpoch) return;
           _onMessage(raw);
         },
-        onError: (_) {
+        onError: (Object error) {
           if (!identical(_ws, ws) || epoch != _socketEpoch) return;
-          _handleSocketLost(ws);
+          _handleSocketLost(ws, error: error);
         },
         onDone: () {
           if (!identical(_ws, ws) || epoch != _socketEpoch) return;
@@ -879,7 +884,10 @@ class SignalingClient {
           unawaited(_connect(poll: true));
           return;
         }
-        _scheduleReconnect(failedProtocol: _opening?.polling == true ? 'HTTP/1.1' : null);
+        _scheduleReconnect(
+          failedProtocol: _opening?.polling == true ? 'HTTP/1.1' : null,
+          error: error,
+        );
       }
     } finally {
       if (epoch == _socketEpoch) {
@@ -888,7 +896,11 @@ class SignalingClient {
     }
   }
 
-  void _scheduleReconnect({bool immediate = false, String? failedProtocol}) {
+  void _scheduleReconnect({
+    bool immediate = false,
+    String? failedProtocol,
+    Object? error,
+  }) {
     _opening = null;
     _stageTimer?.cancel();
     _heartbeatTimer?.cancel();
@@ -922,6 +934,9 @@ class SignalingClient {
       return;
     }
     _failures++;
+    if (_failures >= offlineFailureThreshold) {
+      _connectionError = error?.toString() ?? OsmiumI18n.current.serverUnreachableTitle;
+    }
     if (_failures == offlineFailureThreshold) _unreachableCtrl.add(null);
     _reconnectAttempt++;
     final delayMs = (1500 * _reconnectAttempt).clamp(1500, 12000);
@@ -985,6 +1000,7 @@ class SignalingClient {
   }
 
   void _clearRejections() {
+    _connectionError = null;
     _registrationError = null;
     _rejections = 0;
     _lastRejection = const {};
@@ -996,6 +1012,13 @@ class SignalingClient {
     final code = int.tryParse(message['code'].toString());
     final error = code != null && code > 0 && code < 10000 ? code : -1;
     _registrationError = error;
+    final reason = message['message'] ?? message['reason'];
+    _connectionError = [
+      if (reason is String && reason.trim().isNotEmpty) reason,
+      if (error > 0) OsmiumI18n.current.connectionDeclinedWithCode(error),
+      if (error < 0 && (reason is! String || reason.trim().isEmpty))
+        OsmiumI18n.current.signalingIsnTAvailableTryAgainShortly,
+    ].join('\n');
     _rejections++;
     final terminal = registrationStopped;
     var retryMs = min(30000, 2000 << min(_rejections - 1, 4));
@@ -1095,6 +1118,7 @@ class SignalingClient {
           _deviceIdReassignedCtrl.add((_deviceId, rotatedSecret));
         }
         _registered = true;
+        _connectionError = null;
         _rejections = 0;
         _reconnectAttempt = 0;
         _stageTimer?.cancel();
@@ -1108,8 +1132,11 @@ class SignalingClient {
             sendJson({'type': 'session_confirm', 'sessionId': sid});
           }
         }
-        _accountAuthenticated = root['accountAuthenticated'] == true;
         _authenticatedUserId = root['userId']?.toString();
+        _accountAuthenticated = _ltoken.isNotEmpty &&
+            root['accountAuthenticated'] == true &&
+            (_authenticatedUserId == null || deviceListOwner == null ||
+                _authenticatedUserId == deviceListOwner!()?.userId);
         _failures = 0;
         _registerTimer?.cancel();
         if (root['stunHost'] is String &&
@@ -1133,8 +1160,11 @@ class SignalingClient {
         break;
 
       case 'auth_updated':
-        _accountAuthenticated = root['accountAuthenticated'] == true;
         _authenticatedUserId = root['userId']?.toString();
+        _accountAuthenticated = _ltoken.isNotEmpty &&
+            root['accountAuthenticated'] == true &&
+            (_authenticatedUserId == null || deviceListOwner == null ||
+                _authenticatedUserId == deviceListOwner!()?.userId);
         _accountAuthCtrl.add(_accountAuthenticated);
         break;
 
@@ -1151,12 +1181,8 @@ class SignalingClient {
         if (_ltoken.isEmpty || owner == null || root['userId'] != owner.userId) {
           break;
         }
-        final rawDevices = root['devices'];
-        if (rawDevices is List) {
-          final list = rawDevices
-              .whereType<Map<String, dynamic>>()
-              .map(AccountDeviceDto.fromJson)
-              .toList();
+        final list = AccountDeviceDto.tryParseList(root['devices']);
+        if (list != null) {
           _accountAuthenticated = true;
           _devicesCtrl.add((owner, list));
         }
@@ -1408,6 +1434,16 @@ class SignalingClient {
 
       case 'quick_launch_apps_sync':
         _quickLaunchSyncCtrl.add(null);
+        break;
+
+      case 'quick_launch_browse_res':
+        _quickLaunchBrowseResCtrl.add(QuickLaunchBrowseResult.fromJson(root));
+        break;
+
+      case 'quick_launch_validate_res':
+        _quickLaunchValidateResCtrl.add(
+          QuickLaunchValidateResult.fromJson(root),
+        );
         break;
 
       case 'quick_launch_start_res':
@@ -1875,6 +1911,44 @@ class SignalingClient {
     });
   }
 
+  final _quickLaunchBrowseResCtrl =
+      StreamController<QuickLaunchBrowseResult>.broadcast();
+  final _quickLaunchValidateResCtrl =
+      StreamController<QuickLaunchValidateResult>.broadcast();
+
+  Stream<QuickLaunchBrowseResult> get quickLaunchBrowseResponseStream =>
+      _quickLaunchBrowseResCtrl.stream;
+  Stream<QuickLaunchValidateResult> get quickLaunchValidateResponseStream =>
+      _quickLaunchValidateResCtrl.stream;
+
+  bool sendQuickLaunchBrowseRequest({
+    required String requestId,
+    required String targetDeviceId,
+    required String path,
+  }) {
+    if (!isAccountAuthenticated) return false;
+    return sendJson({
+      'type': 'quick_launch_browse_req',
+      'requestId': requestId,
+      'targetDeviceId': DeviceIdentity.normalizeDeviceId(targetDeviceId),
+      'path': path,
+    });
+  }
+
+  bool sendQuickLaunchValidateRequest({
+    required String requestId,
+    required String targetDeviceId,
+    required String path,
+  }) {
+    if (!isAccountAuthenticated) return false;
+    return sendJson({
+      'type': 'quick_launch_validate_req',
+      'requestId': requestId,
+      'targetDeviceId': DeviceIdentity.normalizeDeviceId(targetDeviceId),
+      'path': path,
+    });
+  }
+
   void dispose() {
     stop();
     for (final commit in _relaySwitchCommits.values) {
@@ -1898,6 +1972,8 @@ class SignalingClient {
     _unreachableCtrl.close();
     _quickLaunchSyncCtrl.close();
     _quickLaunchStartResCtrl.close();
+    _quickLaunchBrowseResCtrl.close();
+    _quickLaunchValidateResCtrl.close();
     _extendedDisplayInviteCtrl.close();
     _deviceIdReassignedCtrl.close();
     _accountAuthCtrl.close();

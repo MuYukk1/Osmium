@@ -128,6 +128,7 @@ jobs:
     with:
       arch: ${{ needs.prepare-release.outputs.windows_arch }}
       osmiumx_version: ${{ needs.prepare-release.outputs.version }}
+      include_portable: false
     secrets: inherit
 
   build-android:
@@ -170,16 +171,6 @@ jobs:
             fi
           done < <(find raw-artifacts -type f -name '*.exe' -print0)
 
-          # Stage Windows portable ZIPs
-          while IFS= read -r -d '' file; do
-            base="$(basename "$file")"
-            if [[ "$base" == *arm64* ]]; then
-              cp "$file" "release-assets/OsmiumX-Portable-win-arm64-v${VER}.zip"
-            else
-              cp "$file" "release-assets/OsmiumX-Portable-win-x64-v${VER}.zip"
-            fi
-          done < <(find raw-artifacts -type f -name '*.zip' -print0)
-
           # Stage Android APKs
           while IFS= read -r -d '' file; do
             base="$(basename "$file")"
@@ -220,8 +211,7 @@ jobs:
               - **Bundled EasyTier Runtime**: [EasyTier/EasyTier](https://github.com/EasyTier/EasyTier/releases/tag/v2.7.2) `v2.7.2` (LGPL-3.0, standalone replaceable binaries under `easytier/`)
 
               ### 发行包说明 / Downloads
-              - **Windows 安装包 (`OsmiumX-Setup-win-*.exe`)**：正式版推荐，支持原地覆盖升级，用户数据存于 `%LocalAppData%\\Osmium`。
-              - **Windows 便携包 (`OsmiumX-Portable-win-*.zip`)**：解压即用；在 `Osmium.exe` 同目录放一个空文件 `portable.dat` 可隔离配置到 `OsmiumData\\`。
+              - **Windows 安装包 (`OsmiumX-Setup-win-*.exe`)**：支持原地覆盖升级，用户数据存于 `%LocalAppData%\\Osmium`；自 `v0.1.3` 起支持在软件内「设置 → 关于 → 检查更新 → 立即更新」自动下载、校验 SHA-256、静默升级并重启。
               - **Android 客户端 (`OsmiumX-Android-*.apk`)**：常规手机选 `arm64-v8a`，模拟器或 x86 平板选 `x86_64`。
               - **完整性校验**：下载后请核对 `SHA256SUMS.txt`。
 

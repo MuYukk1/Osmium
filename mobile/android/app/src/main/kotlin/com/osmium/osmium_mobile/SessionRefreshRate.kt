@@ -28,7 +28,10 @@ internal class SessionRefreshRate(
     private var output: SurfaceView? = null
     private var surface: Surface? = null
     private var foreground = false
-    private var frameRate = 0f
+    private var streamRate = 0f
+    private var feedbackVisible = false
+    private val frameRate: Float
+        get() = if (streamRate > 0f) streamRate else if (feedbackVisible) 120f else 0f
     private var target: Target? = null
     private var originalWindow: WindowPreference? = null
     private val originalViewRates = mutableMapOf<View, Float>()
@@ -60,9 +63,19 @@ internal class SessionRefreshRate(
     }
 
     fun setFrameRate(fps: Float) {
-        if (frameRate == fps) return
+        if (streamRate == fps) return
+        streamRate = fps
+        updateTarget()
+    }
+
+    fun setFeedbackVisible(visible: Boolean) {
+        if (feedbackVisible == visible) return
+        feedbackVisible = visible
+        if (streamRate <= 0f) updateTarget()
+    }
+
+    private fun updateTarget() {
         stopProbe()
-        frameRate = fps
         preferMode = false
         refresh()
     }
@@ -268,7 +281,7 @@ internal class SessionRefreshRate(
         probing = false
         val display = output?.display ?: return
         val vsyncHz = 1_000_000_000.0 * probeFrames / elapsed
-        report(
+        if (streamRate > 0f) report(
             mapOf(
                 "streamFps" to frameRate,
                 "requestedHz" to if (request.rate > 60f) request.rate else frameRate,

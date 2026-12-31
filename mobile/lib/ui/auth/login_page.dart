@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:osmium_network/apple_authorization.dart';
+import 'package:osmium_network/agreement_webview.dart';
 import 'package:osmium_network/hardware_keys.dart';
 import 'package:osmium_network/login_email.dart';
 import 'package:osmium_mobile/services/account/account_service.dart';
+import 'package:osmium_mobile/ui/auth/account_picker.dart';
 import 'package:osmium_mobile/ui/auth/factor_dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_miuix/miuix.dart';
@@ -15,6 +16,7 @@ import 'package:osmium_mobile/core/mobile_platform.dart';
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/services/engine/harmony_platform.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
@@ -32,6 +34,8 @@ class LoginPage extends ConsumerStatefulWidget {
 }
 
 class _LoginPageState extends ConsumerState<LoginPage> {
+  late final _hasSavedAccounts = ref.read(appControllerProvider)
+      .accountService.accounts.list().then((rows) => rows.any((row) => !row.current));
   bool _isRegister = false;
   bool _registrationVerifyEmail = true;
   bool _submitting = false;
@@ -211,6 +215,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final sess = _oauthSession;
     _oauthSession = null;
     if (cancelRemote && sess != null) {
+      unawaited(ref.read(accountServiceProvider).cancelNativeGoogle(sess));
       unawaited(
         ref
             .read(accountServiceProvider)
@@ -263,17 +268,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     _stopOAuthPolling(cancelRemote: false);
     _oauthSession = session;
 
-    if (session.usesNativeApple) {
-      final outcome = await accountSvc.authorizeNativeApple(
-        session,
-        stillActive: () => mounted && _oauthSession == session,
-      );
-      if (!mounted || _oauthSession != session) return;
-      if (outcome != AppleAuthorizationResult.submitted) {
+    final outcome = await accountSvc.authorizeNative(
+      session,
+      stillActive: () => mounted && _oauthSession == session,
+    );
+    if (!mounted || _oauthSession != session) return;
+    if (outcome != NativeOAuthResult.browser) {
+      if (outcome != NativeOAuthResult.submitted) {
         _stopOAuthPolling(cancelRemote: true);
         setState(() {
           _oauthBusy = false;
-          if (outcome == AppleAuthorizationResult.failed) {
+          if (outcome == NativeOAuthResult.failed) {
             _error = context.l10n.signInAuthorizationWasnTCompletedPleaseTryAgain;
           }
         });
@@ -1344,7 +1349,9 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   const SizedBox(height: 12),
                                   AgreementPanel(
                                     gate: _agreements,
-                                    open: ref.read(platformBridgeProvider).openExternalUrl,
+                                    open: (document, title) => isHarmonyOS
+                                        ? HarmonyPlatform.openAgreementWebView(document, title)
+                                        : openAgreementWebView(context, document, title),
                                     color: brandColor,
                                     foreground: OsmiumColors.textPrimary(isDark),
                                     busy: _submitting || _oauthBusy || _sendingCode,
@@ -1540,6 +1547,36 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                     ),
                   );
                 },
+              ),
+              Positioned(
+                top: pad.top + 6,
+                right: 12,
+                child: FutureBuilder<bool>(
+                  future: _hasSavedAccounts,
+                  builder: (context, saved) {
+                    if (saved.data != true || _oauthBusy || _submitting ||
+                        _sendingCode || _twoFaVisible || _loginKeyVisible) {
+                      return const SizedBox.shrink();
+                    }
+                    return MiuixIconButton(
+                      minWidth: 44,
+                      minHeight: 40,
+                      onPressed: () async {
+                        final app = ref.read(appControllerProvider);
+                        final signedIn = await showAccountPicker(context, app);
+                        if (signedIn && context.mounted && Navigator.canPop(context)) {
+                          Navigator.pop(context, true);
+                        }
+                      },
+                      child: Icon(
+                        Icons.switch_account_outlined,
+                        size: 22,
+                        semanticLabel: context.l10n.accountPickerTitle,
+                        color: colors.onSurface,
+                      ),
+                    );
+                  },
+                ),
               ),
               if (Navigator.of(context).canPop())
                 Positioned(

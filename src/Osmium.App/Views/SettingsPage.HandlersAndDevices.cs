@@ -365,9 +365,16 @@ public sealed partial class SettingsPage : Page
             s.TargetHeight = h & ~1;
             s.ClientScalePercent = 100;
 
+            bool prev = _loading;
             _loading = true;
-            PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
-            _loading = false;
+            try
+            {
+                PopulateResolutionCombo(s.TargetWidth, s.TargetHeight);
+            }
+            finally
+            {
+                _loading = prev;
+            }
             MaybeAutoAdjustBitrate();
             App.Engine.SettingsService.SaveSettings();
         }
@@ -402,9 +409,16 @@ public sealed partial class SettingsPage : Page
                 : Math.Clamp((int)fpsBox.Value,
                     OsmiumSettings.MinStreamFps, OsmiumSettings.MaxStreamFps);
             s.Fps = fps;
+            bool prev = _loading;
             _loading = true;
-            PopulateFpsCombo(fps);
-            _loading = false;
+            try
+            {
+                PopulateFpsCombo(fps);
+            }
+            finally
+            {
+                _loading = prev;
+            }
             MaybeAutoAdjustBitrate();
             App.Engine.SettingsService.SaveSettings();
         }
@@ -415,23 +429,37 @@ public sealed partial class SettingsPage : Page
         var s = App.Engine.SettingsService.Settings;
         s.AutoAdjustBitrate = true;
         s.BitrateKbps = GetRecommendedClientBitrate(s);
+        bool prev = _loading;
         _loading = true;
-        AutoAdjustBitrateSwitch.IsOn = true;
-        UpdateBitrateSliderBoundsAndValue();
-        _loading = false;
+        try
+        {
+            AutoAdjustBitrateSwitch.IsOn = true;
+            UpdateBitrateSliderBoundsAndValue();
+        }
+        finally
+        {
+            _loading = prev;
+        }
         App.Engine.SettingsService.SaveSettings();
     }
 
     private void ClientBitrateSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
-        if (ClientBitrateLabel == null || _loading) return;
+        if (_loading || ClientBitrateLabel == null || AutoAdjustBitrateSwitch == null || ResetBitrateButton == null) return;
         var s = App.Engine.SettingsService.Settings;
         s.BitrateKbps = (int)e.NewValue;
         s.AutoAdjustBitrate = false;
+        bool prev = _loading;
         _loading = true;
-        AutoAdjustBitrateSwitch.IsOn = false;
-        UpdateBitrateSliderBoundsAndValue();
-        _loading = false;
+        try
+        {
+            AutoAdjustBitrateSwitch.IsOn = false;
+            UpdateBitrateSliderBoundsAndValue();
+        }
+        finally
+        {
+            _loading = prev;
+        }
         App.Engine.SettingsService.SaveSettings();
     }
 
@@ -440,9 +468,16 @@ public sealed partial class SettingsPage : Page
         if (_loading) return;
         var s = App.Engine.SettingsService.Settings;
         s.UnlockBitrate = UnlockBitrateSwitch.IsOn;
+        bool prev = _loading;
         _loading = true;
-        UpdateBitrateSliderBoundsAndValue();
-        _loading = false;
+        try
+        {
+            UpdateBitrateSliderBoundsAndValue();
+        }
+        finally
+        {
+            _loading = prev;
+        }
         App.Engine.SettingsService.SaveSettings();
     }
 
@@ -490,9 +525,15 @@ public sealed partial class SettingsPage : Page
             {
                 bool prev = _loading;
                 _loading = true;
-                PopulateSingleGpuCombo(EncodeGpuCombo, forEncode: true, s.PreferredEncoderGpuId,
-                    s.PreferredEncoderGpuName);
-                _loading = prev;
+                try
+                {
+                    PopulateSingleGpuCombo(EncodeGpuCombo, forEncode: true, s.PreferredEncoderGpuId,
+                        s.PreferredEncoderGpuName);
+                }
+                finally
+                {
+                    _loading = prev;
+                }
                 return;
             }
 
@@ -628,6 +669,12 @@ public sealed partial class SettingsPage : Page
         bool changed = !string.Equals(service.Settings.SignalingServerOverride, normalized, StringComparison.Ordinal);
         SignalingServerBox.Text = normalized;
         if (!changed) return;
+        var accounts = App.Engine.AccountService;
+        if (App.Engine.Coordinator.IsAnyRemoteSessionActive || !accounts.SuspendAccount())
+        {
+            SignalingServerBox.Text = service.Settings.SignalingServerOverride ?? string.Empty;
+            return;
+        }
         service.Settings.SignalingServerOverride = normalized;
         service.SaveSettings();
         App.Engine.ConnectSignaling();

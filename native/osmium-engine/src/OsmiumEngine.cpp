@@ -435,7 +435,8 @@ namespace
         OsmiumHostCallbacks callbacks{};
 
         HostCapture capture;
-        HostPrivacyScreen privacyScreen;
+        HostInputInjector injector;
+        HostPrivacyScreen privacyScreen{injector};
         ink::HostInk annotation;
         HostEncodeWorker primaryWorker;
         std::array<std::unique_ptr<HostEncodeWorker>, 2> recoveryWorkers;
@@ -445,7 +446,6 @@ namespace
         HostVideoProgress videoSendProgress;
         std::atomic<bool> sharedNvencDevice{false};
         HostAudioCapture audio;
-        HostInputInjector injector;
         HostTextFocus textFocus;
         UsbIpVirtualDevices virtualUsb;
         HostSystemAgent systemAgent;
@@ -8249,26 +8249,14 @@ OSMIUM_API int32_t Osmium_GetConnectedGamepads(OsmiumGamepadInfo* outGamepads, i
     return written;
 }
 
-OSMIUM_API int32_t Osmium_PollGamepadState(int32_t joystickIndex, OsmiumGamepadLiveState* outState)
+static int32_t PollJoystickForId(SDL_JoystickID id, OsmiumGamepadLiveState* outState, OsmiumGamepadLiveState* mapped)
 {
     if (!outState) return 0;
     memset(outState, 0, sizeof(*outState));
+    if (mapped) memset(mapped, 0, sizeof(*mapped));
     outState->lastPressedButton = -1;
     outState->lastMovedAxis = -1;
-
-    SDL_PumpEvents();
-    int count = 0;
-    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
-    if (!ids) return 0;
-
-    if (joystickIndex < 0 || joystickIndex >= count)
-    {
-        SDL_free(ids);
-        return 0;
-    }
-
-    SDL_Joystick* joy = SDL_OpenJoystick(ids[joystickIndex]);
-    SDL_free(ids);
+    SDL_Joystick* joy = SDL_OpenJoystick(id);
     if (!joy) return 0;
 
     outState->connected = 1;
@@ -8300,8 +8288,50 @@ OSMIUM_API int32_t Osmium_PollGamepadState(int32_t joystickIndex, OsmiumGamepadL
         outState->hats[h] = SDL_GetJoystickHat(joy, h);
     }
 
+    if (mapped && SDL_IsGamepad(id))
+    {
+        if (SDL_Gamepad* pad = SDL_OpenGamepad(id))
+        {
+            mapped->connected = 1;
+            for (int axis = 0; axis < SDL_GAMEPAD_AXIS_COUNT && axis < 8; ++axis)
+                mapped->axes[axis] = SDL_GetGamepadAxis(pad, static_cast<SDL_GamepadAxis>(axis));
+            for (int button = 0; button < SDL_GAMEPAD_BUTTON_COUNT && button < 32; ++button)
+                if (SDL_GetGamepadButton(pad, static_cast<SDL_GamepadButton>(button)))
+                    mapped->buttonsMask |= (1u << button);
+            SDL_CloseGamepad(pad);
+        }
+    }
     SDL_CloseJoystick(joy);
     return 1;
+}
+
+OSMIUM_API int32_t Osmium_PollGamepadState(int32_t joystickIndex, OsmiumGamepadLiveState* outState)
+{
+    SDL_PumpEvents();
+    int count = 0;
+    SDL_JoystickID* ids = SDL_GetJoysticks(&count);
+    const SDL_JoystickID id = ids && joystickIndex >= 0 && joystickIndex < count ? ids[joystickIndex] : 0;
+    SDL_free(ids);
+    return PollJoystickForId(id, outState, nullptr);
+}
+
+OSMIUM_API int32_t Osmium_PollGamepadForId(int32_t instanceId, OsmiumGamepadLiveState* raw, OsmiumGamepadLiveState* mapped)
+{
+    SDL_PumpEvents();
+    return PollJoystickForId(static_cast<SDL_JoystickID>(instanceId), raw, mapped);
+}
+
+OSMIUM_API int32_t Osmium_GetGamepadMappingForId(int32_t instanceId, char* output, int32_t capacity)
+{
+    if (!output || capacity < 2) return 0;
+    output[0] = 0;
+    char* mapping = SDL_GetGamepadMappingForID(static_cast<SDL_JoystickID>(instanceId));
+    if (!mapping) return 0;
+    const size_t length = SDL_strlen(mapping);
+    const bool fits = length < static_cast<size_t>(capacity);
+    if (fits) SDL_memcpy(output, mapping, length + 1);
+    SDL_free(mapping);
+    return fits ? static_cast<int32_t>(length) : 0;
 }
 
 OSMIUM_API int32_t Osmium_AddGamepadMapping(const char* mappingString)

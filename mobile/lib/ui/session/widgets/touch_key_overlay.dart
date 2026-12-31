@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:osmium_network/crash_reports.dart';
 
 import 'package:osmium_mobile/core/constants/osmium_constants.dart';
 import 'package:osmium_mobile/core/constants/osmium_strings.dart';
@@ -137,6 +138,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
   TouchButtonSpec? _resizingButton;
 
   bool get _canPlay =>
+      mounted &&
       widget.controller != null &&
       widget.enabled &&
       widget.inputEnabled &&
@@ -148,6 +150,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
   @override
   void initState() {
     super.initState();
+    CrashReports.track(CrashActivity.touchOverlayMounted);
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -168,6 +171,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
         controllerChanged ||
         oldWidget.input != widget.input ||
         layoutChanged) {
+      CrashReports.track(CrashActivity.touchOverlayReconfigured);
       _releaseInputs(oldWidget.input, oldWidget.controller);
     } else if (oldWidget.tapAsTouch != widget.tapAsTouch) {
       _endAim(oldWidget.input, oldWidget.controller);
@@ -176,7 +180,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) {
+    if (mounted && state != AppLifecycleState.resumed) {
       setState(() => _releaseInputs(widget.input, widget.controller));
     }
   }
@@ -184,12 +188,14 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
   @override
   void didChangeMetrics() {
     if (!mounted) return;
+    CrashReports.track(CrashActivity.touchOverlayResized);
     setState(() => _releaseInputs(widget.input, widget.controller));
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    CrashReports.track(CrashActivity.touchOverlayDisposed);
     _releaseInputs(widget.input, widget.controller);
     super.dispose();
   }
@@ -198,6 +204,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
     TouchInputRouter? input,
     RemoteSessionController? controller,
   ) {
+    _inputEpoch++;
     _endAim(input, controller);
     for (final id in {
       ..._buttonPresses.keys,
@@ -212,7 +219,6 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
     _wheelMotions.clear();
     _wheelTimer?.cancel();
     _wheelTimer = null;
-    _inputEpoch++;
   }
 
   void _activateCommand(TouchButtonAction action) {
@@ -262,7 +268,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
     int pointer, {
     bool canceled = false,
   }) {
-    if (_buttonPresses[button.id]?.pointer != pointer) return;
+    if (!mounted || _buttonPresses[button.id]?.pointer != pointer) return;
     setState(() {
       _buttonPresses.remove(button.id);
       if (canceled) _latchedButtons.remove(button.id);
@@ -392,7 +398,7 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
   }
 
   void _onAimUp(PointerUpEvent event) {
-    if (event.pointer != _aimPointer) return;
+    if (!mounted || event.pointer != _aimPointer) return;
     if (_canPlay) {
       if (_aimMoving || _aimDragging) {
         _moveAim(event.localPosition);
@@ -404,7 +410,8 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
   }
 
   void _onAimCancel(PointerCancelEvent event) {
-    if (event.pointer == _aimPointer) _endAim(widget.input, widget.controller);
+    if (!mounted || event.pointer != _aimPointer) return;
+    _endAim(widget.input, widget.controller);
   }
 
   void _endAim(
@@ -656,13 +663,14 @@ class _TouchKeyOverlayState extends State<TouchKeyOverlay>
 
     Widget face;
     if (button.action == TouchButtonAction.joystick) {
+      final epoch = _inputEpoch;
       face = _StickPad(
-        key: ValueKey((button.id, _inputEpoch)),
+        key: ValueKey((button.id, epoch)),
         button: button,
         diameter: diameter,
         opacity: button.opacity,
         editing: widget.editing,
-        playing: _canPlay,
+        canPlay: () => epoch == _inputEpoch && _canPlay,
         onDirection: (delta, radius) =>
             _onStickDirection(button, delta, radius),
         onAim: button.aimDrag ? _turn : null,
@@ -862,7 +870,7 @@ class _StickPad extends StatefulWidget {
     required this.diameter,
     required this.opacity,
     required this.editing,
-    required this.playing,
+    required this.canPlay,
     required this.onDirection,
     this.onAim,
     required this.onRelease,
@@ -880,7 +888,7 @@ class _StickPad extends StatefulWidget {
   /// never becomes invisible (it would still swallow touches).
   final double opacity;
   final bool editing;
-  final bool playing;
+  final ValueGetter<bool> canPlay;
   final void Function(Offset delta, double radius) onDirection;
   final ValueChanged<Offset>? onAim;
   final VoidCallback onRelease;
@@ -901,7 +909,19 @@ class _StickPadState extends State<_StickPad> {
   Offset? _previousPosition;
   bool _aiming = false;
 
-  void _reset() {
+  bool get _canPlay => mounted && widget.canPlay();
+
+  @override
+  void dispose() {
+    if (_pointer != null && widget.canPlay()) {
+      _pointer = null;
+      widget.onRelease();
+    }
+    super.dispose();
+  }
+
+  void _reset(PointerEvent event) {
+    if (!_canPlay || _pointer != event.pointer) return;
     _pointer = null;
     _previousPosition = null;
     _aiming = false;
@@ -909,7 +929,15 @@ class _StickPadState extends State<_StickPad> {
     widget.onRelease();
   }
 
-  void _update(Offset local) {
+  void _update(PointerEvent event) {
+    if (!_canPlay) return;
+    if (event is PointerDownEvent) {
+      if (_pointer != null) return;
+      _pointer = event.pointer;
+    } else if (_pointer != event.pointer) {
+      return;
+    }
+    final local = event.localPosition;
     final radius = widget.diameter / 2;
     var delta = local - Offset(radius, radius);
     final max = radius * 0.62;
@@ -1015,23 +1043,13 @@ class _StickPadState extends State<_StickPad> {
         ),
       ),
     );
-    if (widget.playing) {
+    if (_canPlay) {
       return Listener(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (event) {
-          if (_pointer != null) return;
-          _pointer = event.pointer;
-          _update(event.localPosition);
-        },
-        onPointerMove: (event) {
-          if (_pointer == event.pointer) _update(event.localPosition);
-        },
-        onPointerUp: (event) {
-          if (_pointer == event.pointer) _reset();
-        },
-        onPointerCancel: (event) {
-          if (_pointer == event.pointer) _reset();
-        },
+        onPointerDown: _update,
+        onPointerMove: _update,
+        onPointerUp: _reset,
+        onPointerCancel: _reset,
         child: face,
       );
     }

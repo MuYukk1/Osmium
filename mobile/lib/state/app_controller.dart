@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:osmium_network/account_vault.dart';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -102,13 +104,17 @@ class AppController extends ChangeNotifier {
   bool _oauthBindingsFailed = false;
   bool get oauthBindingsFailed => _oauthBindingsFailed;
 
-  List<AccountDeviceDto> _accountDevices = const [];
-  List<AccountDeviceDto> get accountDevices => _accountDevices;
+  List<AccountDeviceDto>? _accountDevices;
+  List<AccountDeviceDto> get accountDevices => _accountDevices ?? const [];
+  bool get hasDeviceList => _accountDevices != null;
+  String? _deviceListError;
+  String? get deviceListError => _deviceListError ?? signaling.connectionError;
 
   List<QuickLaunchAppDto> _quickLaunchApps = const [];
   List<QuickLaunchAppDto> get quickLaunchApps => _quickLaunchApps;
 
   int _accountGeneration = 0;
+  int get accountGeneration => _accountGeneration;
 
   DeviceListOwner? get _deviceListOwner {
     final userId = accountService.session?.userId;
@@ -128,7 +134,7 @@ class AppController extends ChangeNotifier {
 
   bool _refreshingDevices;
   bool get refreshingDevices => _refreshingDevices;
-  bool _devicesFetchInFlight = false;
+  DeviceListOwner? _devicesFetchOwner;
   bool _pendingDevicesRefresh = false;
   bool _appInForeground = true;
   bool _remoteSessionActive = false;
@@ -229,9 +235,7 @@ class AppController extends ChangeNotifier {
 
     signaling.deviceListOwner = () => _deviceListOwner;
     _sigDevicesSub = signaling.accountDevicesStream.listen((devices) {
-      _accountDevices = devices
-          .where((d) => d.deviceId != _identity.deviceId)
-          .toList();
+      _acceptDeviceList(devices);
       notifyListeners();
     });
 
@@ -417,12 +421,15 @@ class AppController extends ChangeNotifier {
   /// Signed in from the saved session: rotate the ltoken, then refresh the
   /// profile and device list, keeping the placeholders up the whole time.
   Future<void> _restoreAccount() async {
+    final owner = _deviceListOwner;
     _refreshingDevices = true;
     notifyListeners();
-    try {
-      await accountService.rotateLtoken();
-    } finally {
-      _refreshingDevices = false;
+    final result = await accountService.rotateLtoken();
+    if (owner != _deviceListOwner) return;
+    _refreshingDevices = false;
+    if (!result.ok && !hasDeviceList && _deviceListError == null) {
+      _deviceListError = _formatDeviceListError(result);
+      notifyListeners();
     }
     if (accountService.isLoggedIn) {
       await Future.wait([
@@ -649,6 +656,14 @@ class AppController extends ChangeNotifier {
         : next.copyWith(signalingServerOverride: normalizedOverride);
     final serverChanged =
         effective.signalingServerUrl != _settings.signalingServerUrl;
+    if (serverChanged && accountService.session != null) {
+      final detached = await accountService.accounts.change(
+        deviceId: _identity.deviceId,
+        allowed: () => true,
+      );
+      if (detached != AccountChange.done) return;
+      signaling.updateAuthToken('');
+    }
     _settings = effective;
     LanSocket.setBypassLocalProxy(effective.bypassLocalProxy);
     if (serverChanged) {
@@ -676,43 +691,88 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  bool get canChangeAccount => !_remoteSessionActive;
+
+  Future<AccountChange> changeAccount({String? userId, bool Function()? allowed}) {
+    final deviceId = _identity.deviceId;
+    return accountService.accounts.change(
+      userId: userId,
+      deviceId: deviceId,
+      allowed: () => deviceId == _identity.deviceId &&
+          canChangeAccount &&
+          (allowed?.call() ?? true),
+    );
+  }
+
   void _resetAccountLists() {
     _accountGeneration++;
     _refreshingQuickLaunch = false;
-    _accountDevices = const [];
+    _accountDevices = null;
+    _deviceListError = null;
+    _devicesFetchOwner = null;
+    _pendingDevicesRefresh = false;
+    _refreshingDevices = false;
     _quickLaunchApps = const [];
     _oauthBindings = null;
     _oauthBindingsLoading = false;
     _oauthBindingsFailed = false;
   }
 
+  void _acceptDeviceList(Iterable<AccountDeviceDto> devices) {
+    _accountDevices = devices
+        .where((d) => d.deviceId != _identity.deviceId)
+        .toList();
+    _deviceListError = null;
+  }
+
+  String _formatDeviceListError(AccountApiResult<Object?> result) {
+    final status = result.httpStatusCode;
+    final codes = [
+      if (status > 0) 'HTTP $status',
+      if (result.code != 0 && result.code != status) result.code.toString(),
+    ];
+    return [
+      if (result.message.trim().isNotEmpty) result.message,
+      if (codes.isNotEmpty) codes.join(' - '),
+      if (codes.isEmpty && result.message.trim().isEmpty)
+        OsmiumI18n.current.serverUnreachableTitle,
+    ].join('\n');
+  }
+
   Future<void> refreshAccountDevices({bool silent = false}) async {
     final owner = _deviceListOwner;
     if (owner == null) return;
-    if (_devicesFetchInFlight) {
+    if (_devicesFetchOwner == owner) {
       _pendingDevicesRefresh = true;
       return;
     }
-    _devicesFetchInFlight = true;
-    final showLoader = !silent || _accountDevices.isEmpty;
+    _devicesFetchOwner = owner;
+    final previous = _accountDevices;
+    final showLoader = !silent || !hasDeviceList;
     if (showLoader && !_refreshingDevices) {
       _refreshingDevices = true;
       notifyListeners();
     }
     try {
       final res = await accountService.fetchDevices();
-      if (owner == _deviceListOwner && res.ok && res.data != null) {
-        _accountDevices = res.data!
-            .where((d) => d.deviceId != _identity.deviceId)
-            .toList();
+      if (owner != _deviceListOwner || !identical(previous, _accountDevices)) {
+        return;
+      }
+      if (res.ok && res.data != null) {
+        _acceptDeviceList(res.data!);
+      } else {
+        _deviceListError = _formatDeviceListError(res);
       }
     } finally {
-      _devicesFetchInFlight = false;
-      _refreshingDevices = false;
-      notifyListeners();
-      if (_pendingDevicesRefresh) {
+      if (_devicesFetchOwner == owner) {
+        _devicesFetchOwner = null;
+        _refreshingDevices = false;
+        final pending = _pendingDevicesRefresh;
         _pendingDevicesRefresh = false;
-        unawaited(refreshAccountDevices(silent: true));
+        notifyListeners();
+        if (pending && owner == _deviceListOwner) {
+          unawaited(refreshAccountDevices(silent: true));
+        }
       }
     }
   }
@@ -737,7 +797,7 @@ class AppController extends ChangeNotifier {
 
   AccountDeviceDto? findAccountDevice(String deviceId) {
     final norm = DeviceIdentity.normalizeDeviceId(deviceId);
-    for (final d in _accountDevices) {
+    for (final d in accountDevices) {
       if (DeviceIdentity.normalizeDeviceId(d.deviceId) == norm) return d;
     }
     return null;
@@ -761,6 +821,8 @@ class AppController extends ChangeNotifier {
         return OsmiumI18n.current.steamInvalidClient;
       case 'STEAM_RESTART_REQUIRED':
         return OsmiumI18n.current.steamRestart;
+      case 'STEAM_OFFLINE_UNAVAILABLE':
+        return OsmiumI18n.current.steamOfflineUnavailable;
       case 'STEAM_MODE_REQUIRED':
         return OsmiumI18n.current.steamChoose;
       case 'DIRECTORY_NOT_FOUND':
@@ -1002,9 +1064,7 @@ class AppController extends ChangeNotifier {
     if (owner != _deviceListOwner) return false;
     if (res.ok) {
       if (res.data != null) {
-        _accountDevices = res.data!
-            .where((d) => d.deviceId != _identity.deviceId)
-            .toList();
+        _acceptDeviceList(res.data!);
         notifyListeners();
       } else {
         await refreshAccountDevices();
@@ -1021,11 +1081,9 @@ class AppController extends ChangeNotifier {
     if (res.ok) {
       final normalized = DeviceIdentity.normalizeDeviceId(deviceId);
       if (res.data != null) {
-        _accountDevices = res.data!
-            .where((d) => d.deviceId != _identity.deviceId)
-            .toList();
-      } else {
-        _accountDevices = _accountDevices
+        _acceptDeviceList(res.data!);
+      } else if (hasDeviceList) {
+        _accountDevices = accountDevices
             .where((d) => DeviceIdentity.normalizeDeviceId(d.deviceId) != normalized)
             .toList();
       }

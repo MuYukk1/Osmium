@@ -233,8 +233,20 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     final devices = app.settings.showControllerOnlyDevices
         ? app.accountDevices
         : app.accountDevices.where((device) => device.supportsRemoteHost);
+    final error = app.deviceListError;
+    final failure = error == null
+        ? null
+        : _DeviceListErrorCard(
+            message: error,
+            refreshing: app.refreshingDevices,
+            onRetry: () {
+              app.signaling.ensureAlive();
+              app.refreshAccountDevices();
+            },
+          );
     if (devices.isEmpty) {
-      if (app.refreshingDevices) {
+      if (failure != null) return failure;
+      if (!app.hasDeviceList || app.refreshingDevices) {
         return _DeviceListSkeleton(gridMode: _gridMode);
       }
       return _EmptyDevicesCard(onOpenConnect: widget.onOpenConnect);
@@ -247,6 +259,15 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _FilterSection(
+          key: const ValueKey('device-list-error'),
+          child: failure == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: failure,
+                ),
+        ),
         _FilterSection(
           key: const ValueKey('empty-filter'),
           child: visibleDevices.isEmpty
@@ -351,8 +372,10 @@ class _DevicesTabState extends ConsumerState<DevicesTab> {
         padding: EdgeInsets.only(bottom: keyboardInset),
         child: MobilePullToRefresh(
           topInset: topPad,
+          refreshFailed: app.deviceListError != null || !app.hasDeviceList,
           onRefresh: () async {
             if (app.isLoggedIn) {
+              app.signaling.ensureAlive();
               await Future.wait([
                 app.refreshAccountProfile(),
                 app.refreshAccountDevices(),
@@ -1490,6 +1513,59 @@ class _UnloggedDevicesCard extends StatelessWidget {
                 ),
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DeviceListErrorCard extends StatelessWidget {
+  const _DeviceListErrorCard({
+    required this.message,
+    required this.refreshing,
+    required this.onRetry,
+  });
+
+  final String message;
+  final bool refreshing;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return MobileCard(
+      radius: 16,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.cloud_off_rounded,
+                size: 22,
+                color: OsmiumColors.dangerFg(isDark),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SelectableText(
+                  message,
+                  style: TextStyle(
+                    fontFamily: OsmiumTheme.fontFamily,
+                    fontSize: 14.5,
+                    height: 1.5,
+                    color: OsmiumColors.textPrimary(isDark),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          MiuixTextButton(
+            refreshing ? context.l10n.refreshing : context.l10n.actionRetry,
+            onPressed: refreshing ? null : onRetry,
           ),
         ],
       ),

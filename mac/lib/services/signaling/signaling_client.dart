@@ -846,11 +846,13 @@ class SignalingClient {
             : (_accountAuthenticated && next == _registeredLtoken))) {
       return;
     }
+    if (next.isEmpty || (_authenticatedUserId != null &&
+        _authenticatedUserId != deviceListOwner?.call()?.userId)) {
+      _accountAuthenticated = false;
+      _authenticatedUserId = null;
+    }
     _ltoken = next;
     if (_registered) {
-      if (next.isEmpty) {
-        _accountAuthenticated = false;
-      }
       _registeredLtoken = next;
       sendJson({'type': 'auth_update', 'ltoken': next});
     }
@@ -1191,8 +1193,11 @@ class SignalingClient {
         if (sessionIds.isNotEmpty) {
           sendJson({'type': 'ping', 'sessionIds': sessionIds});
         }
-        _accountAuthenticated = root['accountAuthenticated'] == true;
         _authenticatedUserId = root['userId']?.toString();
+        _accountAuthenticated = _ltoken.isNotEmpty &&
+            root['accountAuthenticated'] == true &&
+            (_authenticatedUserId == null || deviceListOwner == null ||
+                _authenticatedUserId == deviceListOwner!()?.userId);
         _failures = 0;
         _registerTimer?.cancel();
         if (root['stunHost'] is String &&
@@ -1216,8 +1221,11 @@ class SignalingClient {
         break;
 
       case 'auth_updated':
-        _accountAuthenticated = root['accountAuthenticated'] == true;
         _authenticatedUserId = root['userId']?.toString();
+        _accountAuthenticated = _ltoken.isNotEmpty &&
+            root['accountAuthenticated'] == true &&
+            (_authenticatedUserId == null || deviceListOwner == null ||
+                _authenticatedUserId == deviceListOwner!()?.userId);
         _accountAuthCtrl.add(_accountAuthenticated);
         break;
 

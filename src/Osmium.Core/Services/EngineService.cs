@@ -522,6 +522,32 @@ public sealed class EngineService : IDisposable
         return NativeMethods.Osmium_PollGamepadState(joystickIndex, out state) != 0;
     }
 
+    private bool _legacyGamepadApi;
+
+    public unsafe string? GetGamepadMapping(int instanceId)
+    {
+        if (!_initialized || _legacyGamepadApi) return null;
+        try
+        {
+            const int size = 8192;
+            byte* bytes = stackalloc byte[size];
+            int count = NativeMethods.Osmium_GetGamepadMappingForId(instanceId, bytes, size);
+            return count is > 0 and < size ? System.Text.Encoding.UTF8.GetString(bytes, count) : null;
+        }
+        catch (EntryPointNotFoundException) { _legacyGamepadApi = true; return null; }
+    }
+
+    public bool PollGamepad(OsmiumGamepadInfo info, out OsmiumGamepadLiveState raw, out OsmiumGamepadLiveState mapped)
+    {
+        if (_initialized && !_legacyGamepadApi)
+        {
+            try { return NativeMethods.Osmium_PollGamepadForId(info.InstanceId, out raw, out mapped) != 0; }
+            catch (EntryPointNotFoundException) { _legacyGamepadApi = true; }
+        }
+        mapped = default;
+        return PollGamepadState(info.JoystickIndex, out raw);
+    }
+
     public bool AddGamepadMapping(string mapping)
     {
         if (!_initialized || string.IsNullOrWhiteSpace(mapping)) return false;

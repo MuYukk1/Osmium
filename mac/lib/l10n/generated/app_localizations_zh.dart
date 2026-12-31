@@ -10,6 +10,21 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get sessionSignOut => "结束后注销系统账户";
+
+  @override
+  String get sessionSignOutConfirm => "本次和以后每次远控这台电脑结束时，将请求退出被控电脑的系统账户，打开的程序会关闭。请先保存工作。你可以随时关闭此开关。";
+
+  @override
+  String get sessionSignOutUnavailable => "当前连接不支持结束后注销";
+
+  @override
+  String get sessionSignOutPending => "正在等待被控电脑确认，请稍后再断开。";
+
+  @override
+  String get sessionSignOutFailed => "未能注销系统账户，请检查本机的系统权限。";
+
+  @override
   String get allowSessionClipboard => '允许远控共享剪贴板';
 
   @override
@@ -94,19 +109,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get termAdmin => '申请管理员权限';
 
   @override
-  String get termAdminHost => '在本机打开管理员终端';
+  String get termAdminHost => "在当前终端申请管理员权限";
 
   @override
-  String get termAdminPrompt => '主控端请求在这台电脑上打开独立的系统管理员终端。请只在信任对方时允许。系统可能要求你在本机确认或输入密码。关闭管理员终端可结束这次授权。';
+  String get termAdminPrompt => "主控端请求在当前终端使用管理员权限。只在信任对方时允许。仍须通过系统授权，输入exit可返回普通终端。";
 
   @override
-  String get termAdminInfo => '请在被控电脑的系统窗口完成授权。Osmium不会保存或代填系统密码。重新连接时，仅能继续使用仍然打开且授权有效的系统窗口。';
+  String get termAdminInfo => "授权后将继续使用当前终端。Windows需在被控电脑上确认系统授权，macOS及Linux按终端提示操作。输入exit可返回普通终端。";
 
   @override
   String get termAdminDenied => '未获得系统授权或对方设备不支持此操作。';
 
   @override
-  String get termAdminRequested => '已请求系统授权，请在系统终端中继续。';
+  String get termAdminRequested => "已发起授权，请按系统提示操作。";
 
   @override
   String get termLeftKey => '←';
@@ -283,7 +298,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get termQuick => '常用按键';
 
   @override
-  String get termAuth => '仅允许在本次加密远控中创建、重新连接和终止终端。断开后进程将保留至闲置超时，重新接入时需再次确认。';
+  String get termAuth => "允许在本次加密远控中管理终端。断开后进程保留至闲置超时，只有身份已核实的同账号连接可免重复确认。";
 
   @override
   String get termLocalInfo => '管理当前电脑保留的终端。主动终止会结束其中运行的任务。';
@@ -449,6 +464,42 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get steamRestart => '无法安全切换Steam模式，请在目标电脑上正常退出Steam后重试。';
+
+  @override
+  String get accountPickerTitle => "切换账号";
+
+  @override
+  String get accountPickerAdd => "添加账号";
+
+  @override
+  String get accountPickerCurrent => "当前账号";
+
+  @override
+  String get accountPickerSwitch => "切换";
+
+  @override
+  String get accountPickerRemove => "从本机移除";
+
+  @override
+  String get accountPickerForget => "移除后需重新登录此账号，不会注销账号或删除云端数据。";
+
+  @override
+  String get accountPickerFailed => "无法验证账号或保存登录信息，请稍后重试。";
+
+  @override
+  String get accountPickerBusy => "请先结束远控或正在进行的账号操作。";
+
+  @override
+  String get accountPickerExpired => "登录已失效，请重新登录。";
+
+  @override
+  String get accountPickerNoEmail => "未绑定邮箱";
+
+  @override
+  String get accountPickerEmpty => "本机没有保存其他账号。";
+
+  @override
+  String get steamOfflineUnavailable => "未确认Steam已进入离线模式。请先在目标电脑上登录并完成游戏更新。";
 
   @override
   String get steamInvalidClient => '未能验证Steam客户端的Valve签名，已取消启动。';
@@ -4175,6 +4226,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String verificationCodeSentTo(Object email) {
     return '验证码已发送至$email';
   }
+
+  @override
+  String get mailRejected => '邮件被收件服务器拒收，请核对邮箱地址或更换验证方式。';
+
+  @override
+  String get errorCodeReference => '错误码对照表';
+
+  @override
+  String get errorCodeReferenceOpen => '查看对照表';
+
+  @override
+  String get errorCodeReferenceUnavailable => '无法读取本地错误码对照表。';
 
   @override
   String get verificationEmailFailed => '验证码邮件发送失败，请稍后重试';

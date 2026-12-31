@@ -33,7 +33,6 @@ internal sealed partial class ShellAssistanceWindow : Window
 
     private uint _resumeId;
     internal uint ActiveTerminal => _shell?.TerminalId ?? _resumeId;
-    internal event Action? SystemTerminalOpened;
 
     internal ShellAssistanceWindow(ITerminalControl mapping, string deviceId, uint resume = 0)
     {
@@ -213,22 +212,6 @@ internal sealed partial class ShellAssistanceWindow : Window
         }
     }
 
-    internal static bool OpenSystemTerminal()
-    {
-        string path = System.IO.Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        bool powershell = System.IO.File.Exists(path);
-        if (!powershell) path = System.IO.Path.Combine(Environment.SystemDirectory, "cmd.exe");
-        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-        {
-            FileName = path,
-            UseShellExecute = true,
-            Verb = "runas",
-            Arguments = powershell ? "-NoLogo -NoProfile" : "/D",
-            WorkingDirectory = Environment.SystemDirectory,
-            WindowStyle = System.Diagnostics.ProcessWindowStyle.Normal
-        });
-        return process != null;
-    }
 
     private async Task RequestAdminAsync(RemoteShellSession current)
     {
@@ -238,15 +221,8 @@ internal sealed partial class ShellAssistanceWindow : Window
         {
             if (!await ConfirmAsync(Local ? "AdminHost" : "Admin", "AdminInfo") || current != _shell) return;
             _status.Text = Label("Wait");
-            bool accepted = _mapping is PortMappingClient remote
-                ? await remote.RequestAdminAsync(current.TerminalId, _stop.Token)
-                : !App.Engine.Coordinator.IsHostSettingsLocked && OpenSystemTerminal();
+            bool accepted = await _mapping.RequestAdminAsync(current.TerminalId, _stop.Token);
             if (_stop.IsCancellationRequested || current != _shell) return;
-            if (accepted && !Local)
-            {
-                SystemTerminalOpened?.Invoke();
-                return;
-            }
             _status.Text = Label(accepted ? "AdminRequested" : "AdminDenied");
         }
         catch { if (!_stop.IsCancellationRequested) _status.Text = Label("AdminDenied"); }

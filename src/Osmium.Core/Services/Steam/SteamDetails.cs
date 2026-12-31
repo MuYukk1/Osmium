@@ -47,8 +47,10 @@ internal static class SteamDetails
             var metadata = StoreInfoAsync(game.Id, language, ct);
             var root = Path.GetDirectoryName(install.Client)!;
             var cache = Path.Combine(root, "appcache", "librarycache");
-            string? version = FileVersion(install.Directory);
+            string[] executables = GameExecutables(install.Directory);
+            string? version = FileVersion(executables);
             var art = await LocalArtworkAsync(cache, game.Id, language, ct).ConfigureAwait(false);
+            var icon = art.LargeIcon ? art.Icon : await ExecutableIconAsync(executables, ct).ConfigureAwait(false) ?? art.Icon;
             var info = await metadata.ConfigureAwait(false);
             string? hero = art.Hero;
             if (hero == null && info.Header is { } link)
@@ -60,7 +62,7 @@ internal static class SteamDetails
                 }
                 catch (Exception) {}
             }
-            return game with { Icon = art.Icon, Hero = hero, Description = info.Description, Publisher = info.Publisher,
+            return game with { Icon = icon, Hero = hero, Description = info.Description, Publisher = info.Publisher,
                 Version = version, Workshop = info.Workshop };
         }
         finally { Slots.Release(); }
@@ -97,17 +99,26 @@ internal static class SteamDetails
         catch (Exception) { return new(); }
     }
 
-    private static string? FileVersion(string directory)
+    private static string[] GameExecutables(string directory)
     {
         try
         {
-            var candidates = Directory.EnumerateFiles(directory, "*.exe", SearchOption.TopDirectoryOnly)
+            return Directory.EnumerateFiles(directory, "*.exe", SearchOption.TopDirectoryOnly)
                 .Take(64).Where(p => (File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0)
                 .Where(p => !new[] { "unins", "setup", "install", "crash", "redist" }.Any(name =>
                     Path.GetFileName(p).StartsWith(name, StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(p => string.Equals(Path.GetFileNameWithoutExtension(p), Path.GetFileName(directory), StringComparison.OrdinalIgnoreCase))
-                .ThenByDescending(p => new FileInfo(p).Length);
-            foreach (var file in candidates.Take(3))
+                .ThenByDescending(p => new FileInfo(p).Length)
+                .Take(3).ToArray();
+        }
+        catch (Exception) { return []; }
+    }
+
+    private static string? FileVersion(string[] candidates)
+    {
+        try
+        {
+            foreach (var file in candidates)
             {
                 var version = FileVersionInfo.GetVersionInfo(file).FileVersion;
                 if (version is { Length: > 0 and <= 64 } && version.Any(char.IsAsciiDigit))
@@ -118,12 +129,36 @@ internal static class SteamDetails
         return null;
     }
 
-    private static async Task<(string? Icon, string? Hero)> LocalArtworkAsync(string cache, string id, string language, CancellationToken ct)
+    private static async Task<string?> ExecutableIconAsync(string[] executables, CancellationToken ct)
+    {
+        foreach (var executable in executables)
+        {
+            if (ct.IsCancellationRequested) break;
+            foreach (int size in new[] { 128, 96, 72 })
+            {
+                var pixels = QuickLaunchHostService.ReadExecutableIcon(executable, size, false);
+                if (pixels == null) break;
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    int background = (255 - pixels[i + 3]) * 38 / 255;
+                    for (int channel = 0; channel < 3; channel++)
+                        pixels[i + channel] = (byte)Math.Min(255, pixels[i + channel] + background);
+                    pixels[i + 3] = 255;
+                }
+                var encoded = await EncodeAsync(pixels, (uint)size, (uint)size, true, ct).ConfigureAwait(false);
+                if (encoded != null) return encoded;
+            }
+        }
+        return null;
+    }
+
+    private static async Task<(string? Icon, string? Hero, bool LargeIcon)> LocalArtworkAsync(string cache, string id, string language, CancellationToken ct)
     {
         string? icon = null, hero = null;
+        bool large = false;
         try
         {
-            if (!SteamLibrary.IsInstalled(cache)) return (null, null);
+            if (!SteamLibrary.IsInstalled(cache)) return (null, null, false);
             var dir = Path.Combine(cache, id);
             var names = new List<string>();
             if (SteamLibrary.IsInstalled(dir))
@@ -152,22 +187,27 @@ internal static class SteamDetails
                 bool square = Path.GetFileNameWithoutExtension(path).Length == 40;
                 if ((square && icon != null) || (!square && hero != null)) continue;
                 var bytes = await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false);
-                if (square) icon = await ThumbnailAsync(bytes, true, ct).ConfigureAwait(false);
+                if (square)
+                {
+                    icon = await ThumbnailAsync(bytes, true, ct, width => large = width >= 80).ConfigureAwait(false);
+                    large &= icon != null;
+                }
                 else hero = await ThumbnailAsync(bytes, false, ct).ConfigureAwait(false);
             }
         }
         catch (Exception) {}
-        return (icon, hero);
+        return (icon, hero, large);
     }
 
-    private static async Task<string?> ThumbnailAsync(byte[] bytes, bool icon, CancellationToken ct)
+    private static async Task<string?> ThumbnailAsync(byte[] bytes, bool icon, CancellationToken ct, Action<uint>? onWidth = null)
     {
         if (bytes.Length < 3 || bytes[0] != 255 || bytes[1] != 216 || bytes[2] != 255) return null;
         using var stream = new MemoryStream(bytes);
         using var source = stream.AsRandomAccessStream();
         var decoder = await BitmapDecoder.CreateAsync(BitmapDecoder.JpegDecoderId, source).AsTask(ct).ConfigureAwait(false);
         if (decoder.PixelWidth is < 1 or > 4096 || decoder.PixelHeight is < 1 or > 4096) return null;
-        foreach (uint max in icon ? new uint[] { 96, 56 } : new uint[] { 840, 560, 384, 280 })
+        if (icon && decoder.PixelWidth != decoder.PixelHeight) return null;
+        foreach (uint max in icon ? new uint[] { 128, 96, 72, 56 } : new uint[] { 840, 560, 384, 280 })
         {
             double scale = Math.Min(1.0, max / (double)Math.Max(decoder.PixelWidth, decoder.PixelHeight));
             uint width = Math.Max(1u, (uint)(decoder.PixelWidth * scale));
@@ -175,18 +215,26 @@ internal static class SteamDetails
             var transform = new BitmapTransform { ScaledWidth = width, ScaledHeight = height, InterpolationMode = BitmapInterpolationMode.Fant };
             var pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, transform,
                 ExifOrientationMode.IgnoreExifOrientation, ColorManagementMode.DoNotColorManage).AsTask(ct).ConfigureAwait(false);
-            using var output = new InMemoryRandomAccessStream();
-            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output).AsTask(ct).ConfigureAwait(false);
-            encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, width, height, 96, 96, pixels.DetachPixelData());
-            await encoder.FlushAsync().AsTask(ct).ConfigureAwait(false);
-            if (output.Size > (icon ? 11800u : 59800u)) continue;
-            output.Seek(0);
-            using var reader = new DataReader(output);
-            await reader.LoadAsync((uint)output.Size).AsTask(ct).ConfigureAwait(false);
-            byte[] data = new byte[(int)output.Size];
-            reader.ReadBytes(data);
-            return "data:image/jpeg;base64," + Convert.ToBase64String(data);
+            var result = await EncodeAsync(pixels.DetachPixelData(), width, height, icon, ct).ConfigureAwait(false);
+            if (result == null) continue;
+            onWidth?.Invoke(width);
+            return result;
         }
         return null;
+    }
+
+    private static async Task<string?> EncodeAsync(byte[] pixels, uint width, uint height, bool icon, CancellationToken ct)
+    {
+        using var output = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, output).AsTask(ct).ConfigureAwait(false);
+        encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore, width, height, 96, 96, pixels);
+        await encoder.FlushAsync().AsTask(ct).ConfigureAwait(false);
+        if (output.Size > (icon ? 11800u : 59800u)) return null;
+        output.Seek(0);
+        using var reader = new DataReader(output);
+        await reader.LoadAsync((uint)output.Size).AsTask(ct).ConfigureAwait(false);
+        byte[] data = new byte[(int)output.Size];
+        reader.ReadBytes(data);
+        return "data:image/jpeg;base64," + Convert.ToBase64String(data);
     }
 }

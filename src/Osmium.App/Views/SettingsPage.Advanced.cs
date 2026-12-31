@@ -67,37 +67,42 @@ public sealed partial class SettingsPage : Page
         if (AllowCaptureSettingsSwitch == null) return;
         bool prev = _loading;
         _loading = true;
+        try
+        {
+            var s = App.Engine.SettingsService.Settings;
+            AllowCaptureSettingsSwitch.IsOn = s.AllowCaptureSettingsWhileControlled;
+            EnableAdvancedSettingsSwitch.IsOn = s.AdvancedSettingsUnlocked;
 
-        var s = App.Engine.SettingsService.Settings;
-        AllowCaptureSettingsSwitch.IsOn = s.AllowCaptureSettingsWhileControlled;
-        EnableAdvancedSettingsSwitch.IsOn = s.AdvancedSettingsUnlocked;
+            AdvStunProbeTimeoutBox.Value = Math.Clamp(s.AdvStunProbeTimeoutMs, 1000, 10000);
+            AdvP2pPunchTimeoutBox.Value = Math.Clamp(s.AdvP2pPunchTimeoutMs, 600, 6000);
+            AdvP2pMaxAttemptsBox.Value = Math.Clamp(s.AdvP2pMaxAttempts, 1, 5);
+            SelectByTag(AdvKcpModeCombo, Math.Clamp(s.AdvKcpMode, 0, 1).ToString());
+            AdvKcpIntervalBox.Value = Math.Clamp(s.AdvKcpIntervalMs, 5, 40);
+            AdvKcpMinRtoBox.Value = Math.Clamp(s.AdvKcpMinRtoMs, 10, 100);
+            AdvKcpWndSizeBox.Value = Math.Clamp(s.AdvKcpWndSize, 32, 512);
 
-        AdvStunProbeTimeoutBox.Value = Math.Clamp(s.AdvStunProbeTimeoutMs, 1000, 10000);
-        AdvP2pPunchTimeoutBox.Value = Math.Clamp(s.AdvP2pPunchTimeoutMs, 600, 6000);
-        AdvP2pMaxAttemptsBox.Value = Math.Clamp(s.AdvP2pMaxAttempts, 1, 5);
-        SelectByTag(AdvKcpModeCombo, Math.Clamp(s.AdvKcpMode, 0, 1).ToString());
-        AdvKcpIntervalBox.Value = Math.Clamp(s.AdvKcpIntervalMs, 5, 40);
-        AdvKcpMinRtoBox.Value = Math.Clamp(s.AdvKcpMinRtoMs, 10, 100);
-        AdvKcpWndSizeBox.Value = Math.Clamp(s.AdvKcpWndSize, 32, 512);
+            AdvRelayAutoUpgradeSwitch.IsOn = s.AdvRelayAutoUpgradeP2p;
+            AdvRelayUpgradeDelayBox.Value = Math.Clamp(s.AdvRelayUpgradeInitialDelaySec, 1, 120);
+            AdvRelayUpgradeIntervalBox.Value = Math.Clamp(s.AdvRelayUpgradeIntervalSec, 10, 180);
+            AdvRelayMaxVideoQueueBox.Value = Math.Clamp(s.AdvRelayMaxVideoQueueKb, 128, 2048);
+            AdvRelaySendWindowBox.Value = Math.Clamp(s.AdvRelaySendWindowMaxKb, 256, 4096);
+            AdvRelayConnectTimeoutBox.Value = Math.Clamp(s.AdvRelayConnectTimeoutMs, 4000, 30000);
+            AdvRelaySilenceTimeoutBox.Value = Math.Clamp(s.AdvRelaySilenceTimeoutMs, 2000, 15000);
+            AdvRelayMaxBitrateBox.Value = Math.Clamp(s.AdvRelayMaxBitrateKbps, 2000, 60000);
 
-        AdvRelayAutoUpgradeSwitch.IsOn = s.AdvRelayAutoUpgradeP2p;
-        AdvRelayUpgradeDelayBox.Value = Math.Clamp(s.AdvRelayUpgradeInitialDelaySec, 1, 120);
-        AdvRelayUpgradeIntervalBox.Value = Math.Clamp(s.AdvRelayUpgradeIntervalSec, 10, 180);
-        AdvRelayMaxVideoQueueBox.Value = Math.Clamp(s.AdvRelayMaxVideoQueueKb, 128, 2048);
-        AdvRelaySendWindowBox.Value = Math.Clamp(s.AdvRelaySendWindowMaxKb, 256, 4096);
-        AdvRelayConnectTimeoutBox.Value = Math.Clamp(s.AdvRelayConnectTimeoutMs, 4000, 30000);
-        AdvRelaySilenceTimeoutBox.Value = Math.Clamp(s.AdvRelaySilenceTimeoutMs, 2000, 15000);
-        AdvRelayMaxBitrateBox.Value = Math.Clamp(s.AdvRelayMaxBitrateKbps, 2000, 60000);
+            SelectByTag(AdvSwapChainBuffersCombo, Math.Clamp(s.AdvSwapChainBufferCount, 2, 3).ToString());
+            SelectByTag(AdvPresentSyncModeCombo, Math.Clamp(s.AdvPresentSyncMode, 0, 2).ToString());
+            AdvSwDecodeThreadsBox.Value = Math.Clamp(s.AdvSwDecodeThreads, 0, 16);
+            AdvHostGpuZeroCopySwitch.IsOn = s.AdvHostGpuZeroCopyEncode;
+            SelectByTag(AdvHostFecModeCombo, Math.Clamp(s.AdvHostFecMode, 0, 1).ToString());
+            SelectByTag(AdvHostCaptureModeCombo, Math.Clamp(s.AdvHostCaptureMode, 0, 1).ToString());
 
-        SelectByTag(AdvSwapChainBuffersCombo, Math.Clamp(s.AdvSwapChainBufferCount, 2, 3).ToString());
-        SelectByTag(AdvPresentSyncModeCombo, Math.Clamp(s.AdvPresentSyncMode, 0, 2).ToString());
-        AdvSwDecodeThreadsBox.Value = Math.Clamp(s.AdvSwDecodeThreads, 0, 16);
-        AdvHostGpuZeroCopySwitch.IsOn = s.AdvHostGpuZeroCopyEncode;
-        SelectByTag(AdvHostFecModeCombo, Math.Clamp(s.AdvHostFecMode, 0, 1).ToString());
-        SelectByTag(AdvHostCaptureModeCombo, Math.Clamp(s.AdvHostCaptureMode, 0, 1).ToString());
-
-        UpdateAdvancedControlsEnabled();
-        _loading = prev;
+            UpdateAdvancedControlsEnabled();
+        }
+        finally
+        {
+            _loading = prev;
+        }
     }
 
     private void UpdateAdvancedControlsEnabled()
@@ -180,8 +185,14 @@ public sealed partial class SettingsPage : Page
             {
                 bool prev = _loading;
                 _loading = true;
-                EnableAdvancedSettingsSwitch.IsOn = false;
-                _loading = prev;
+                try
+                {
+                    EnableAdvancedSettingsSwitch.IsOn = false;
+                }
+                finally
+                {
+                    _loading = prev;
+                }
                 UpdateAdvancedControlsEnabled();
             }
         }

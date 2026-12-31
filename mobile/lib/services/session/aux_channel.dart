@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
+import 'package:osmium_network/session_sign_out.dart';
 
 import 'package:osmium_clipboard/clipboard_control.dart';
 import 'package:osmium_clipboard/clipboard_source.dart';
@@ -251,6 +252,8 @@ class AuxTransferChannel {
   Timer? _pumpTimer;
   int _nextId = 1;
   int _configSeq = 0;
+  bool? acknowledgedSignOut;
+  void Function()? onSignOutAcknowledged;
   Uint8List? _featureConfigPacket;
   bool _featureConfigAcked = false;
   bool? _hostAllowsFiles;
@@ -343,6 +346,7 @@ class AuxTransferChannel {
     required bool sharedClipboard,
     required bool fileTransfer,
     bool requestDesktopWallpaper = false,
+    bool signOutAfterSession = false,
     int maxFileMb = 512,
     int maxClipMb = 16,
     int clipboardInlineMb = 5,
@@ -358,7 +362,7 @@ class AuxTransferChannel {
     if (wasShared && !sharedClipboard) {
       _disableClipboardSharing();
     }
-    final packet = _clipboardConfigPacket(12);
+    final packet = SessionSignOut.append(_clipboardConfigPacket(12), 12, signOutAfterSession);
     if (requestDesktopWallpaper) packet[12] |= desktopWallpaperCapability;
     final bd = ByteData.sublistView(packet);
     bd.setUint8(0, _kindFeatureConfig);
@@ -699,6 +703,11 @@ class AuxTransferChannel {
           final seq = ByteData.sublistView(data).getUint32(1, Endian.little);
           if (seq == _configSeq) {
             _featureConfigAcked = true;
+            final signOut = SessionSignOut.read(data, 6);
+            if (acknowledgedSignOut != signOut) {
+              acknowledgedSignOut = signOut;
+              onSignOutAcknowledged?.call();
+            }
             _hostAllowsFiles = data[5] != 0;
             if (_lastRemoteConfigSeq == -1) {
               _updatePeerClipboardCapabilities(data, 6);

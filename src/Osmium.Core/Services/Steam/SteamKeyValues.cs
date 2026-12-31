@@ -6,6 +6,8 @@ internal sealed class SteamKeyValues
 {
     private readonly Dictionary<string, string> _values = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, SteamKeyValues> _children = new(StringComparer.OrdinalIgnoreCase);
+    private (int Start, int End)? _offlineValue;
+    private int _end;
 
     internal string? this[string key] => _values.GetValueOrDefault(key);
     internal SteamKeyValues? Child(string key) => _children.GetValueOrDefault(key);
@@ -25,6 +27,25 @@ internal sealed class SteamKeyValues
         var bytes = new byte[(int)source.Length];
         source.ReadExactly(bytes);
         return new Parser(new UTF8Encoding(false, true).GetString(bytes).TrimStart('\uFEFF')).Block(0);
+    }
+
+    internal static string? SetOfflinePreference(string text, string? selected, bool offline)
+    {
+        var accounts = new Parser(text).Block(0).Child("users")?._children.Values
+            .Where(x => !string.IsNullOrEmpty(x["AccountName"])).ToArray();
+        if (accounts is not { Length: > 0 }) return null;
+        var matches = accounts.Where(x => !string.IsNullOrEmpty(selected)
+            ? string.Equals(x["AccountName"], selected, StringComparison.OrdinalIgnoreCase)
+            : x["MostRecent"] == "1" || x["AutoLogin"] == "1" || accounts.Length == 1).ToArray();
+        if (matches.Length != 1) return null;
+        var account = matches[0];
+        var wanted = offline ? "1" : "0";
+        if (account["WantsOfflineMode"] == wanted) return text;
+        if (account._offlineValue is { } slot)
+            return string.Concat(text.AsSpan(0, slot.Start), "\"" + wanted + "\"", text.AsSpan(slot.End));
+        if (!offline) return text;
+        var newline = text.Contains("\r\n", StringComparison.Ordinal) ? "\r\n" : "\n";
+        return text.Insert(account._end, "\t\"WantsOfflineMode\"\t\t\"1\"" + newline + "\t");
     }
 
     private sealed class Parser(string text)
@@ -81,6 +102,7 @@ internal sealed class SteamKeyValues
                 if (text[_position] == '}')
                 {
                     if (depth == 0) throw new InvalidDataException();
+                    node._end = _position;
                     _position++;
                     return node;
                 }
@@ -91,7 +113,16 @@ internal sealed class SteamKeyValues
                     _position++;
                     node._children[key] = Block(depth + 1);
                 }
-                else node._values[key] = Word();
+                else
+                {
+                    var start = _position;
+                    node._values[key] = Word();
+                    if (key.Equals("WantsOfflineMode", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (node._offlineValue != null) throw new InvalidDataException();
+                        node._offlineValue = (start, _position);
+                    }
+                }
             }
         }
     }

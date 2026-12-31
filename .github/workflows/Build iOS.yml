@@ -63,7 +63,7 @@ jobs:
           flutter pub get --enforce-lockfile
           flutter analyze --no-pub
           log="$RUNNER_TEMP/osmium-ios-build.log"
-          if ! flutter build ios --release --no-codesign --no-pub --verbose >"$log" 2>&1; then
+          if ! flutter build ios --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --no-codesign --no-pub --verbose >"$log" 2>&1; then
             grep -E 'PhaseScriptExecution |CompileC |CompileSwift |CompileAssetCatalog ' "$log" | tail -n 5 || true
             grep -E -A 5 'error(\[[A-Z0-9]+\])?:|fatal error|Error \(Xcode\)|CMake Error|Unsupported architecture|Command .* failed|Caused by:|failed to run|not found|Missing Rust standard library|Traceback ' "$log" | tail -n 110 || true
             exit 1

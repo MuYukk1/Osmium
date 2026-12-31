@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:osmium_mobile/ui/quick_launch/steam_controls.dart';
+import 'package:osmium_mobile/ui/quick_launch/app_browser.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_miuix/miuix.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
@@ -605,53 +605,28 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                               ),
                             ),
                           ),
-                          if (steamHost(device))
+                          if (supportsQuickApp(device))
                             Padding(
                               padding: const EdgeInsets.only(bottom: 12),
-                              child: MobilePillButton(
-                                label: context.l10n.steamLibrary,
-                                icon: Icons.sports_esports_rounded,
-                                onTap: () => addSteamGame(context, app, host: device),
-                              ),
+                              child: Wrap(spacing: 10, runSpacing: 8, children: [
+                                MobilePillButton(
+                                  label: context.l10n.quickAppNew,
+                                  icon: Icons.add_rounded,
+                                  onTap: () => addQuickApp(context, app, host: device),
+                                ),
+                                if (steamHost(device))
+                                  MobilePillButton(
+                                    label: context.l10n.steamLibrary,
+                                    icon: Icons.sports_esports_rounded,
+                                    onTap: () => addSteamGame(context, app, host: device),
+                                  ),
+                              ]),
                             ),
                           if (deviceApps.isEmpty)
                             MobileDashedEmptyBox(
-                              minHeight: 260,
-                              label: isZh ? '添加应用' : 'Add app',
-                              onTap: () {
-                                showMiuixModalDialog<void>(
-                                  context: context,
-                                  title: context.l10n.quickLaunch,
-                                  summary: context
-                                      .l10n
-                                      .onYourPcOpenQuickLaunchPickAComputerWithTheFeatu,
-                                  contentBuilder: (ctx) => Row(
-                                    children: [
-                                      Expanded(
-                                        child: MiuixTextButton(
-                                          ctx.l10n.refreshList,
-                                          onPressed: () {
-                                            Navigator.of(ctx).pop();
-                                            unawaited(
-                                              app.refreshQuickLaunchApps(),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: MiuixTextButton(
-                                          ctx.l10n.gotIt,
-                                          onPressed: () =>
-                                              Navigator.of(ctx).pop(),
-                                          colors: MiuixButtonDefaults
-                                              .buttonColorsPrimary(ctx),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                              minHeight: 200,
+                              label: context.l10n.quickAppNew,
+                              onTap: () => addQuickApp(context, app, host: device),
                             )
                           else
                             MobileCard(
@@ -685,6 +660,7 @@ class _DeviceDetailPageState extends ConsumerState<DeviceDetailPage> {
                                     isDark: isDark,
                                     showDeviceName: false,
                                     onTap: () => _launchQuickApp(item),
+                                    onLongPress: () => removeQuickApp(context, app, item),
                                   );
                                 },
                               ),

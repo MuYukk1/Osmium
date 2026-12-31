@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Osmium.Core.Services;
 using Windows.Graphics;
 using WinRT.Interop;
 using Windows.Win32;
@@ -11,6 +12,38 @@ namespace Osmium.App.Helpers;
 public static class WindowManagerHelper
 {
     private static uint GetDpiForWindow(IntPtr hwnd) => PInvoke.GetDpiForWindow((HWND)hwnd);
+
+    internal static bool IsMissingResource(Exception error)
+    {
+        int depth = 0;
+        for (Exception? current = error; current != null && depth++ < 5; current = current.InnerException)
+        {
+            if (current is FileNotFoundException or DirectoryNotFoundException ||
+                (uint)current.HResult is 0x80070002 or 0x80070003) return true;
+        }
+        return false;
+    }
+
+    internal static void ReportResourceFailure(Type view, Exception error)
+    {
+        CrashReports.TrackView(view, CrashUiAction.ResourceUnavailable);
+        CrashReports.Capture("WinUI.Resource", error, startup: false);
+    }
+
+    internal static void TrySetAppIcon(Window owner)
+    {
+        string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "osmium.ico");
+        if (!File.Exists(icon)) return;
+        try
+        {
+            owner.AppWindow.SetIcon(icon);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException)
+        {
+            CrashReports.TrackView(owner.GetType(), CrashUiAction.LoadingIcon);
+            ReportResourceFailure(owner.GetType(), error);
+        }
+    }
 
     public static void ResizeWithDpi(AppWindow appWindow, Window window, int logicalWidth, int logicalHeight)
     {

@@ -31,6 +31,7 @@ public sealed partial class CloudCaptchaWindow : Window
         _captchaUri = captchaUri;
         _pollAsync = pollAsync;
 
+        CrashReports.TrackView(typeof(CloudCaptchaWindow), CrashUiAction.Creating);
         InitializeComponent();
         ImmersiveWindowHelper.SetCustomTitleBar(this, AppTitleBar);
         if (!ExtendsContentIntoTitleBar)
@@ -93,11 +94,7 @@ public sealed partial class CloudCaptchaWindow : Window
             var appWindow = AppWindow.GetFromWindowId(windowId);
             if (appWindow == null) return;
 
-            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "osmium.ico");
-            if (File.Exists(iconPath))
-            {
-                appWindow.SetIcon(iconPath);
-            }
+            WindowManagerHelper.TrySetAppIcon(this);
 
             WindowManagerHelper.ResizeWithDpi(appWindow, this, 480, 560);
             WindowManagerHelper.CenterWindowOnScreen(appWindow, 480, 560);

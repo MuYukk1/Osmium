@@ -1,5 +1,4 @@
 using Microsoft.UI.Dispatching;
-using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -112,7 +111,7 @@ public sealed partial class RemoteSessionWindow
         }
         Content = root;
 
-        SetSessionWindowIcon(AppWindow);
+        WindowManagerHelper.TrySetAppIcon(this);
         WindowManagerHelper.ResizeWithDpi(AppWindow, this, 480, 300);
         WindowManagerHelper.CenterWindowOnScreen(AppWindow, 480, 300);
     }
@@ -190,11 +189,5 @@ public sealed partial class RemoteSessionWindow
         _connectionHeading = null;
         _connectionStage = null;
         _connectionCloseButton = null;
-    }
-
-    private static void SetSessionWindowIcon(AppWindow appWindow)
-    {
-        string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "osmium.ico");
-        if (File.Exists(icon)) appWindow.SetIcon(icon);
     }
 }

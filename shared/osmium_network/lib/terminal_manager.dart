@@ -8,6 +8,15 @@ import 'package:xterm/xterm.dart' as vt;
 
 import 'terminal_wire.dart';
 
+class TerminalPhoneUi {
+  const TerminalPhoneUi({required this.confirm, required this.notify, required this.editor});
+
+  final Future<bool> Function(BuildContext context, String title, String message) confirm;
+  final void Function(BuildContext context, String message) notify;
+  final Widget Function(BuildContext context, TextEditingController controller, FocusNode focus,
+    VoidCallback send) editor;
+}
+
 Future<void> openTerminals(
   BuildContext context,
   TerminalLink? Function() connection,
@@ -42,10 +51,12 @@ class TerminalManager extends StatefulWidget {
     required this.connection,
     required this.labels,
     this.local = false,
+    this.phone,
   });
   final TerminalLink? Function() connection;
   final Map<String, String> labels;
   final bool local;
+  final TerminalPhoneUi? phone;
   @override
   State<TerminalManager> createState() => _TerminalManagerState();
 }
@@ -67,6 +78,143 @@ class _TerminalManagerState extends State<TerminalManager> {
       _ctrl = false,
       _alt = false;
   double _font = 15;
+
+  final _draft = TextEditingController();
+  final _draftFocus = FocusNode();
+  final _scroll = ScrollController();
+  bool _editing = false, _selecting = false;
+  Offset? _selectionStart;
+  Timer? _resizeTimer;
+  (int, int)? _lastSize;
+  (int, int)? _desiredSize;
+
+  void _resize(TerminalBinding session, int cols, int rows) {
+    final size = (cols.clamp(2, 1000), rows.clamp(2, 600));
+    if (_desiredSize == size) return;
+    _desiredSize = size;
+    _resizeTimer?.cancel();
+    void apply() {
+      if (!mounted || session != _binding || _lastSize == size) return;
+      _lastSize = size;
+      session.resize(size.$1, size.$2);
+    }
+    if (_lastSize == null) {
+      apply();
+    } else {
+      _resizeTimer = Timer(const Duration(milliseconds: 140), apply);
+    }
+  }
+
+  void _notice(String message) {
+    if (widget.phone case final ui?) {
+      ui.notify(context, message);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  void _edit() {
+    _screen.currentState?.closeKeyboard();
+    setState(() { _editing = !_editing; _selecting = false; });
+    if (_editing) {
+      _draftFocus.requestFocus();
+    } else {
+      _draftFocus.unfocus();
+    }
+  }
+
+  Future<void> _submitDraft() async {
+    final session = _binding;
+    if (session == null || session.closed) return;
+    final command = _draft.text;
+    if (utf8.encode(command).length > 131060) {
+      _notice(t('TooLong'));
+      return;
+    }
+    if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(command) && !await _confirm('Paste', 'PasteConfirm')) return;
+    if (!mounted || session != _binding || session.closed || _draft.text != command) return;
+    _draft.clear();
+    if (command.isNotEmpty) _terminal?.paste(command);
+    _send('\r', session);
+    _draftFocus.requestFocus();
+  }
+
+  void _selectAll() {
+    if (_editing && _draftFocus.hasFocus && _draft.text.isNotEmpty) {
+      _draft.selection = TextSelection(baseOffset: 0, extentOffset: _draft.text.length);
+      return;
+    }
+    final terminal = _terminal;
+    if (terminal == null || terminal.buffer.height == 0) return;
+    _controller.setSelection(
+      terminal.buffer.createAnchor(0, 0),
+      terminal.buffer.createAnchor(terminal.viewWidth, terminal.buffer.height - 1),
+    );
+  }
+
+  void _select(Offset start, [Offset? end]) {
+    final render = _screen.currentState?.renderTerminal;
+    if (render == null || !render.attached) return;
+    render.selectCharacters(render.globalToLocal(start), end == null ? null : render.globalToLocal(end));
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final keys = HardwareKeyboard.instance;
+    if (keys.isControlPressed || keys.isMetaPressed) {
+      if (key == LogicalKeyboardKey.keyA && (widget.phone != null || keys.isShiftPressed || keys.isMetaPressed)) {
+        _selectAll();
+        return KeyEventResult.handled;
+      }
+      if ((key == LogicalKeyboardKey.keyC || key == LogicalKeyboardKey.keyX) && _controller.selection != null) {
+        _copy();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.keyV) {
+        unawaited(_paste());
+        return KeyEventResult.handled;
+      }
+    }
+    if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
+      final session = _binding;
+      if (session != null) _send('\r', session);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  Widget _terminalScreen() {
+    final terminal = _terminal!;
+    return RepaintBoundary(
+      child: Stack(fit: StackFit.expand, children: [
+        vt.TerminalView(
+          terminal,
+          key: _screen,
+          controller: _controller,
+          scrollController: _scroll,
+          textStyle: vt.TerminalStyle(fontSize: _font),
+          keyboardType: TextInputType.multiline,
+          deleteDetection: true,
+          simulateScroll: false,
+          onKeyEvent: _key,
+          autofocus: widget.phone == null && MediaQuery.sizeOf(context).width > 700,
+          padding: const EdgeInsets.all(8),
+        ),
+        if (_selecting) GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (tap) => _select(tap.globalPosition, tap.globalPosition),
+          onPanStart: (event) => _selectionStart = event.globalPosition,
+          onPanUpdate: (event) {
+            final start = _selectionStart;
+            if (start != null) _select(start, event.globalPosition);
+          },
+          onPanEnd: (_) => _selectionStart = null,
+          onPanCancel: () => _selectionStart = null,
+        ),
+      ]),
+    );
+  }
   String? _error;
 
   @override
@@ -99,6 +247,9 @@ class _TerminalManagerState extends State<TerminalManager> {
     _poll?.cancel();
     _detach();
     _controller.dispose();
+    _scroll.dispose();
+    _draftFocus.dispose();
+    _draft.dispose();
     super.dispose();
   }
 
@@ -109,6 +260,11 @@ class _TerminalManagerState extends State<TerminalManager> {
     else if (previous != null && !previous.legacy)
       _resume = previous.id;
     _binding = null;
+    _resizeTimer?.cancel();
+    _lastSize = _desiredSize = null;
+    _selectionStart = null;
+    _selecting = _editing = false;
+    _draft.clear();
     _terminal?.onOutput = null;
     _terminal?.onResize = null;
     _terminal = null;
@@ -223,7 +379,8 @@ class _TerminalManagerState extends State<TerminalManager> {
       _binding = session;
       final renderer = _terminal = vt.Terminal(
         maxLines: 4000,
-        onResize: (cols, rows, _, _) => session.resize(cols, rows),
+        reflowEnabled: widget.phone == null && !(_catalog?.supports(ShellKind.cmd) ?? false),
+        onResize: (cols, rows, _, _) => _resize(session, cols, rows),
         onOutput: (text) => _send(text, session),
       );
       _reading = session.output
@@ -259,6 +416,7 @@ class _TerminalManagerState extends State<TerminalManager> {
         text.isEmpty ||
         widget.connection() != _peer)
       return;
+    if (text == '\n' || text == '\r\n') text = '\r';
     if (_ctrl && text.length == 1) {
       final key = text.toUpperCase().codeUnitAt(0);
       if (key >= 64 && key <= 95) text = String.fromCharCode(key - 64);
@@ -273,6 +431,9 @@ class _TerminalManagerState extends State<TerminalManager> {
   }
 
   Future<bool> _confirm(String title, String message) async {
+    if (widget.phone case final phone?) {
+      return phone.confirm(context, t(title), t(message));
+    }
     return await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
@@ -308,20 +469,10 @@ class _TerminalManagerState extends State<TerminalManager> {
     try {
       await peer.requestAdmin(session.id);
       if (!mounted || session != _binding || peer != widget.connection()) return;
-      final navigator = Navigator.of(context);
-      if (!widget.local &&
-          ModalRoute.of(context)?.isCurrent == true &&
-          navigator.canPop()) {
-        _detach();
-        navigator.pop();
-        return;
-      }
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(t('AdminRequested'))));
+      _notice(t('AdminRequested'));
     } catch (_) {
       if (mounted && session == _binding) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(t('AdminDenied'))));
+        _notice(t('AdminDenied'));
       }
     } finally {
       if (mounted && peer == _peer && session == _binding) {
@@ -352,12 +503,25 @@ class _TerminalManagerState extends State<TerminalManager> {
     if (mounted && _binding == null) await _reload();
   }
 
-  void _copy() {
+  void _copy({bool cut = false}) {
+    final range = _draft.selection;
+    if (_editing && range.isValid && !range.isCollapsed) {
+      unawaited(Clipboard.setData(ClipboardData(text: range.textInside(_draft.text))));
+      if (cut) {
+        _draft.value = TextEditingValue(
+          text: _draft.text.replaceRange(range.start, range.end, ''),
+          selection: TextSelection.collapsed(offset: range.start),
+        );
+      }
+      return;
+    }
+    if (cut) return;
     final selection = _controller.selection;
     final terminal = _terminal;
     if (selection == null || terminal == null) return;
     final text = terminal.buffer.getText(selection);
-    if (text.isNotEmpty && utf8.encode(text).length <= 131072) {
+    if (text.isNotEmpty && utf8.encode(text).length <= 1048576) {
+      if (_selecting) setState(() => _selecting = false);
       unawaited(Clipboard.setData(ClipboardData(text: text)));
       _controller.clearSelection();
     }
@@ -369,14 +533,23 @@ class _TerminalManagerState extends State<TerminalManager> {
     if (text == null || !mounted || session != _binding || session == null)
       return;
     if (utf8.encode(text).length > 131060) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(t('TooLong'))));
+      _notice(t('TooLong'));
       return;
     }
     if (RegExp(r'[\x00-\x1f\x7f]').hasMatch(text) &&
         !await _confirm('Paste', 'PasteConfirm'))
       return;
-    if (session == _binding && mounted) _terminal?.paste(text);
+    if (session != _binding || !mounted) return;
+    if (_editing) {
+      final selection = _draft.selection;
+      final start = selection.isValid ? selection.start : _draft.text.length;
+      final end = selection.isValid ? selection.end : start;
+      _draft.value = TextEditingValue(text: _draft.text.replaceRange(start, end, text),
+        selection: TextSelection.collapsed(offset: start + text.length));
+      _draftFocus.requestFocus();
+    } else {
+      _terminal?.paste(text);
+    }
   }
 
   void _back() {
@@ -423,11 +596,21 @@ class _TerminalManagerState extends State<TerminalManager> {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            action(
-              'Keyboard',
-              Icons.keyboard_rounded,
-              () => _screen.currentState?.requestKeyboard(),
-            ),
+            action('Keyboard', Icons.keyboard_rounded, () {
+              if (_editing) _edit();
+              _screen.currentState?.requestKeyboard();
+            }),
+            if (widget.phone != null) ...[
+              action('Compose', _editing ? Icons.edit_off_rounded : Icons.edit_rounded, _edit),
+              action('Select', _selecting ? Icons.deselect_rounded : Icons.text_fields_rounded, () {
+                _screen.currentState?.closeKeyboard();
+                setState(() => _selecting = !_selecting);
+              }),
+              action('SelectAll', Icons.select_all_rounded, _selectAll),
+              if (_editing) action('Cut', Icons.content_cut_rounded, () => _copy(cut: true)),
+              action('Copy', Icons.copy_rounded, _copy),
+              action('Paste', Icons.content_paste_rounded, _paste),
+            ],
             key(t('Esc'), '\x1b'),
             key(t('Tab'), '\t'),
             held(t('Ctrl'), _ctrl, () => setState(() => _ctrl = !_ctrl)),
@@ -436,13 +619,16 @@ class _TerminalManagerState extends State<TerminalManager> {
             key('↓', '\x1b[B'),
             key('←', '\x1b[D'),
             key('→', '\x1b[C'),
-            key(t('Enter'), '\r'),
+            if (_editing) action('Enter', Icons.keyboard_return_rounded, _submitDraft)
+            else key(t('Enter'), '\r'),
             key(t('Home'), '\x1b[H'),
             key(t('End'), '\x1b[F'),
             key('Ctrl+C', '\x03'),
             key('Ctrl+L', '\x0c'),
-            action('Copy', Icons.copy_rounded, _copy),
-            action('Paste', Icons.content_paste_rounded, _paste),
+            if (widget.phone == null) ...[
+              action('Copy', Icons.copy_rounded, _copy),
+              action('Paste', Icons.content_paste_rounded, _paste),
+            ],
             action(
               'Clear',
               Icons.cleaning_services_outlined,
@@ -685,18 +871,9 @@ class _TerminalManagerState extends State<TerminalManager> {
               if (session == null)
                 Expanded(child: _list(context))
               else ...[
-                Expanded(
-                  child: vt.TerminalView(
-                    _terminal!,
-                    key: _screen,
-                    controller: _controller,
-                    textStyle: vt.TerminalStyle(fontSize: _font),
-                    keyboardType: TextInputType.visiblePassword,
-                    deleteDetection: true,
-                    autofocus: MediaQuery.sizeOf(context).width > 700,
-                    padding: const EdgeInsets.all(8),
-                  ),
-                ),
+                Expanded(child: _terminalScreen()),
+                if (_editing && widget.phone != null)
+                  widget.phone!.editor(context, _draft, _draftFocus, _submitDraft),
                 _keyboard(),
               ],
             ],

@@ -1,6 +1,10 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Navigation;
+using Osmium.App.Helpers;
+using Osmium.App.Services;
+using Osmium.Core.Services;
 using Windows.UI.ViewManagement;
 
 namespace Osmium.App;
@@ -20,13 +24,55 @@ public sealed partial class MainWindow
         return ReferenceEquals(item, NavOverviewItem) ? 0 : -1;
     }
 
+    private bool TryOpenPage(Frame frame, Type pageType, object? parameter)
+    {
+        Exception? missing = null;
+        void OnNavigationFailed(object sender, NavigationFailedEventArgs args)
+        {
+            if (args.Exception is not { } error || !WindowManagerHelper.IsMissingResource(error)) return;
+            missing = error;
+            args.Handled = true;
+        }
+
+        CrashReports.TrackView(pageType, CrashUiAction.Opening);
+        frame.NavigationFailed += OnNavigationFailed;
+        bool opened = false;
+        try
+        {
+            opened = frame.Navigate(pageType, parameter, new SuppressNavigationTransitionInfo());
+        }
+        catch (Exception error) when (WindowManagerHelper.IsMissingResource(error))
+        {
+            missing = error;
+        }
+        finally { frame.NavigationFailed -= OnNavigationFailed; }
+
+        if (missing != null)
+        {
+            WindowManagerHelper.ReportResourceFailure(pageType, missing);
+            if (frame == ContentFrame) ContentFrame.Visibility = Visibility.Collapsed;
+            ResourceNotice.IsClosable = frame != ContentFrame;
+            ResourceNotice.Message = LocalizationService.GetString("Crash_PageResourceMissing");
+            ResourceNotice.IsOpen = true;
+            return false;
+        }
+        if (!opened) return false;
+        if (frame == ContentFrame)
+        {
+            ContentFrame.Visibility = Visibility.Visible;
+            ResourceNotice.IsOpen = false;
+        }
+        CrashReports.TrackView(pageType, CrashUiAction.Opened);
+        return true;
+    }
+
     private void NavigateSidebarPage(NavigationViewItemBase item, Type pageType, object? parameter)
     {
         int previousIndex = GetSidebarItemIndex(_sidebarPageItem);
         int currentIndex = GetSidebarItemIndex(item);
         StopSidebarTransition();
 
-        if (!ContentFrame.Navigate(pageType, parameter, new SuppressNavigationTransitionInfo())) return;
+        if (!TryOpenPage(ContentFrame, pageType, parameter)) return;
         ContentFrame.BackStack.Clear();
         _sidebarPageItem = item;
         if (PresentationPaused) return;

@@ -1144,7 +1144,11 @@ public sealed partial class P2PCoordinator : IDisposable
                         }
                     },
                     log: _log,
-                    reliableUnderlyingTransport: reliableUnderlying);
+                    reliableUnderlyingTransport: reliableUnderlying)
+                {
+                    AcceptSessionSignOut = hostEncrypt && !viewOnly && !isWebClient && !args.WebRtcRequested &&
+                        !args.FileTransferOnly && !args.ExtendedDisplay && Environment.UserInteractive
+                };
                 startingAux = auxChannel;
 
                 if (hostEncrypt && !viewOnly && ConfirmPortMappingAsync is { } confirmMapping)
@@ -1153,21 +1157,29 @@ public sealed partial class P2PCoordinator : IDisposable
                         ? DeviceIdentity.FormatDeviceId(args.ClientDeviceId)
                         : args.ClientName;
                     var confirmShell = ConfirmShellAsync;
+                    var loginGeneration = _account.LoginGeneration;
+                    bool VerifiedTerminalOwner() =>
+                        !isWebClient && args.SameAccountVerified && !string.IsNullOrWhiteSpace(args.SameAccountAuthSecret) &&
+                        !string.IsNullOrWhiteSpace(args.ControllerUserId) && _signaling.IsAccountAuthenticated &&
+                        _account.IsLoggedIn && _account.LoginGeneration == loginGeneration &&
+                        string.Equals(args.ControllerUserId, _account.CurrentUserId, StringComparison.Ordinal);
                     auxChannel.EnablePortMappingHost((address, port, cancellation) =>
                         confirmMapping(peer, address, port, cancellation), confirmShell == null ? null :
                         async (direct, cancellation) =>
                         {
                             if (direct && !IsCurrentShellHostSession()) return false;
+                            if (direct && VerifiedTerminalOwner() && !cancellation.IsCancellationRequested) return true;
                             return await confirmShell(peer, direct, cancellation).ConfigureAwait(false) &&
                                 (!direct || IsCurrentShellHostSession());
                         }, new TerminalAccess(_terminals,
-                            new ShellOwner(args.ClientDeviceId, args.ControllerUserId ?? "", _account.LoginGeneration),
+                            new ShellOwner(args.ClientDeviceId, args.ControllerUserId ?? "", loginGeneration),
                             IsCurrentShellHostSession, RequestAdminTerminalAsync));
                     bool IsCurrentShellHostSession()
                     {
                         lock (_hostLock)
                             return _activeHostSessionId == args.SessionId && _hostSessionEstablished &&
-                                !_account.IsLocked && EffectiveAllowInputControl && !_settings.IsServiceHostMode;
+                                !_account.IsLocked && _account.LoginGeneration == loginGeneration &&
+                                EffectiveAllowInputControl && !_settings.IsServiceHostMode;
                     }
                 }
 
@@ -1959,6 +1971,21 @@ public sealed partial class P2PCoordinator : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool LockWorkStation();
 
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ExitWindowsEx(uint flags, uint reason);
+
+    private void FinishDesktopSession(bool signOut, bool lockScreen)
+    {
+        if (signOut && Environment.UserInteractive && EffectiveAllowInputControl)
+        {
+            if (ExitWindowsEx(0, 0)) return;
+            _log.Warn($"Windows session sign-out request failed: {Marshal.GetLastPInvokeError()}");
+        }
+        if (lockScreen && !LockWorkStation())
+            _log.Warn($"Windows screen-lock request failed: {Marshal.GetLastPInvokeError()}");
+    }
+
     private void StopHostSession(bool notifyPeer, string notifyEndedReason, string? expectedSessionId = null,
         bool abandonNative = false)
     {
@@ -1972,6 +1999,7 @@ public sealed partial class P2PCoordinator : IDisposable
         string? peerId;
         bool wasEstablished;
         bool lockScreen;
+        bool signOut;
         long? recoveryDeadline = null;
         bool deferred = false;
         if (expectedSessionId == null) EndHostGrace();
@@ -1991,6 +2019,8 @@ public sealed partial class P2PCoordinator : IDisposable
                 $"encodedFrames={_hostVideoWatchdogFrames}, lastStatsMs={Environment.TickCount64 - _hostVideoWatchdogLastStatsTickMs}, " +
                 $"abandonNative={abandonNative}): {notifyEndedReason}");
             lockScreen = wasEstablished && _settings.Settings.HostLockScreenAfterSession;
+            signOut = wasEstablished && !_hostViewOnlySession && _activeHostWebRtc == null &&
+                EffectiveAllowInputControl && _hostAuxChannel?.SignOutAfterSession == true;
             uint? displaySlot = _activeHostDisplaySlot;
             if (wasEstablished && !abandonNative && _activeHostWebRtc == null && peerId != null &&
                 (NetworkInterruption(notifyEndedReason) || notifyEndedReason == "Controller reconnected with a new session") &&
@@ -1998,10 +2028,18 @@ public sealed partial class P2PCoordinator : IDisposable
                 (displaySlot == null || _displayLease?.Info.SlotId == displaySlot))
             {
                 recoveryDeadline = HoldHostEnvironment(peerId, ActiveHostSessionInfo?.ControllerUserId,
-                    displaySlot, energySaverSession, lockScreen);
+                    displaySlot, energySaverSession, lockScreen, signOut);
                 displaySlot = null;
                 energySaverSession = null;
                 lockScreen = false;
+                signOut = false;
+            }
+            else if (signOut && peerId != null && CanResumeClientSession(notifyEndedReason))
+            {
+                recoveryDeadline = HoldHostEnvironment(peerId, ActiveHostSessionInfo?.ControllerUserId,
+                    null, null, lockScreen, signOut);
+                lockScreen = false;
+                signOut = false;
             }
 
             resources = new HostResources(_activeHostHandle, _activeHostTransport, _hostCallbacks)
@@ -2069,8 +2107,7 @@ public sealed partial class P2PCoordinator : IDisposable
                 deferred = !TryReleaseHostResources(sid, resources, abandonNative);
             }
 
-            if (lockScreen && !LockWorkStation())
-                _log.Warn($"Windows screen-lock request failed: {Marshal.GetLastPInvokeError()}");
+            FinishDesktopSession(signOut, lockScreen);
         }
         finally
         {

@@ -999,6 +999,7 @@ public sealed partial class RemoteSessionWindow : Window
     {
         if (_isClosed || _remoteSessionEnded || _sessionMutuallyEstablished) return;
         _sessionMutuallyEstablished = true;
+        SyncSignOutMenu();
         if (_firstVideoFrameSeen && !_launchArgs.IsLan) App.MainWindowInstance?.RefreshControlStatus();
         if (_launchArgs.IsLan && !IsViewOnly) StartAuxTransferAfterSessionReady();
         if (!_sessionClock.IsRunning) _sessionClock.Restart();

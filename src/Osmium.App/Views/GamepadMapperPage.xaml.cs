@@ -52,7 +52,6 @@ public sealed partial class GamepadMapperPage : Page
     {
         InitializeComponent();
         BuildPartButtonIndex();
-        ResetBindingsToDefault(applyToEngine: false);
 
         _pollTimer.Interval = TimeSpan.FromMilliseconds(25);
         _pollTimer.Tick += PollTimer_Tick;
@@ -175,6 +174,7 @@ public sealed partial class GamepadMapperPage : Page
 
     private void RefreshList()
     {
+        int? previous = GetSelectedGamepad()?.InstanceId;
         _gamepads = App.Engine.GetConnectedGamepads();
         GamepadSelector.Items.Clear();
         string stdLabel = LocalizationService.GetString("Gamepad_TypeStd");
@@ -190,11 +190,11 @@ public sealed partial class GamepadMapperPage : Page
 
         if (GamepadSelector.Items.Count > 0)
         {
-            GamepadSelector.SelectedIndex = 0;
+            GamepadSelector.SelectedIndex = Math.Max(0, _gamepads.ToList().FindIndex(pad => pad.InstanceId == previous));
         }
 
         UpdateSelectedGamepadMeta();
-        RebuildMappingString();
+        if (GamepadSelector.SelectedIndex < 0) LoadSelectedMapping();
     }
 
     private OsmiumGamepadInfo? GetSelectedGamepad()
@@ -223,15 +223,15 @@ public sealed partial class GamepadMapperPage : Page
 
     private void GamepadSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        CancelListening(updateStatus: false);
         UpdateSelectedGamepadMeta();
-        RebuildMappingString();
+        LoadSelectedMapping();
     }
 
     private async void ResetMapping_Click(object sender, RoutedEventArgs e)
     {
         CancelListening(updateStatus: false);
-        ResetBindingsToDefault(applyToEngine: true);
+        if (GetSelectedGamepad() is not { } pad ||
+            !ApplyMapping(FactoryMappings.GetValueOrDefault(pad.Guid) ?? FallbackMapping(pad))) return;
         SetStatusMessage(string.Empty);
 
         if (_isResetDialogOpen || XamlRoot == null) return;
@@ -261,21 +261,6 @@ public sealed partial class GamepadMapperPage : Page
         }
     }
 
-    private void ResetBindingsToDefault(bool applyToEngine)
-    {
-        _bindings.Clear();
-        foreach (var (key, token) in DefaultXboxLayout)
-        {
-            _bindings[key] = token;
-        }
-
-        UpdateAllBindingLabels();
-        RebuildMappingString();
-        if (applyToEngine && GetSelectedGamepad().HasValue)
-        {
-            App.Engine.AddGamepadMapping(MappingInputBox.Text.Trim());
-        }
-    }
 
     private unsafe void PadPart_Click(object sender, RoutedEventArgs e)
     {
@@ -292,7 +277,7 @@ public sealed partial class GamepadMapperPage : Page
         UpdateBindHintText();
 
         var gp = GetSelectedGamepad();
-        if (gp.HasValue && App.Engine.PollGamepadState(gp.Value.JoystickIndex, out var st) && st.Connected != 0)
+        if (gp.HasValue && App.Engine.PollGamepad(gp.Value, out var st, out _) && st.Connected != 0)
         {
             _baselineButtonsMask = st.ButtonsMask;
             _baselineHat0 = st.Hats[0];
@@ -316,12 +301,8 @@ public sealed partial class GamepadMapperPage : Page
     {
         if (string.IsNullOrEmpty(_listeningKey)) return;
         string targetKey = _listeningKey;
-        _bindings.Remove(targetKey);
-        _listeningKey = null;
-        BindControlBar.Visibility = Visibility.Collapsed;
-        UpdateBindHintText();
-        UpdateAllBindingLabels();
-        RebuildMappingString();
+        CancelListening(updateStatus: false);
+        if (!AssignBinding(targetKey, null)) return;
         SetStatusMessage(LocalizationService.Format("Gamepad_ClearedFmt", GetPartDisplayName(targetKey)));
     }
 

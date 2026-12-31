@@ -48,12 +48,15 @@ class MainActivity : FlutterActivity() {
     private var crashDiagnostics: NativeCrashDiagnostics? = null
     private val messageNotifications = MessageNotifications(this)
     private val deviceKey = DeviceKey(this)
+    private val googleLogin = GoogleLogin(this)
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         messageNotifications.onPermissionResult(requestCode)
     }
     private var surfaceBridge: VideoSurfaceBridge? = null
+    private var floatingWindow: FloatingSessionWindow? = null
+    private var overlayPermission: MethodChannel.Result? = null
     private val inputBridge = InputCaptureBridge()
     private val sessionRefreshRate by lazy { SessionRefreshRate(window, inputBridge::emitDisplayRate) }
     private var keyboardCaptureResumed = false
@@ -81,6 +84,11 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         keyboardCaptureResumed = true
+        floatingWindow?.takeIf { it.active }?.close()
+        overlayPermission?.let {
+            overlayPermission = null
+            it.success(Settings.canDrawOverlays(this))
+        }
         inputBridge.setPhysicalKeyboardFocused(hasWindowFocus())
         sessionClipboard.clearWhenForeground()
         sessionRefreshRate.setForeground(true)
@@ -97,6 +105,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        floatingWindow?.position()
         sessionRefreshRate.refresh()
     }
 
@@ -262,6 +271,11 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             when (call.method) {
                 "deviceKeyCreate", "deviceKeySign", "deviceKeyRemove" -> deviceKey.handle(call, result)
+                "googleSignIn" -> googleLogin.start(call, result)
+                "googleSignInCancel" -> {
+                    googleLogin.cancel(call.argument<String>("nonce"))
+                    result.success(null)
+                }
                 "clipboardRevision" -> result.success(sessionClipboard.revision())
                 "readLocalClipboardContent" -> sessionClipboard.read(call, result)
                 "writeRemoteClipboardContent" -> sessionClipboard.write(call, result)
@@ -359,7 +373,29 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "hasFloatingPermission" -> result.success(Settings.canDrawOverlays(this))
+                "requestFloatingPermission" -> requestFloatingPermission(result)
+                "showFloatingSession" -> {
+                    val textureId = call.argument<Number>("textureId")?.toLong()
+                    val width = call.argument<Int>("width") ?: 0
+                    val height = call.argument<Int>("height") ?: 0
+                    val bridge = surfaceBridge
+                    if (bridge == null || textureId == null || !bridge.ownsTexture(textureId) ||
+                        !keyboardCaptureResumed || isFinishing || isDestroyed || floatingWindow != null ||
+                        !Settings.canDrawOverlays(this) || width <= 0 || height <= 0) {
+                        result.success(false)
+                    } else {
+                        val overlay = try {
+                            FloatingSessionWindow(this, bridge, inputBridge, textureId, width, height) { closed ->
+                                if (floatingWindow === closed) floatingWindow = null
+                            }
+                        } catch (_: RuntimeException) { null }
+                        floatingWindow = overlay
+                        if (overlay == null) result.success(false) else overlay.show { result.success(it) }
+                    }
+                }
                 "createSurface" -> {
+                    floatingWindow?.close()
                     val width = call.argument<Int>("width") ?: 1920
                     val height = call.argument<Int>("height") ?: 1080
                     val info = surfaceBridge?.createSurface(width, height)
@@ -369,6 +405,7 @@ class MainActivity : FlutterActivity() {
                     val width = call.argument<Int>("width") ?: 1920
                     val height = call.argument<Int>("height") ?: 1080
                     surfaceBridge?.resizeSurface(width, height)
+                    floatingWindow?.resize(width, height)
                     result.success(true)
                 }
                 "rebindSurface" -> {
@@ -385,6 +422,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "destroySurface" -> {
                     val textureId = call.argument<Number>("textureId")?.toLong()
+                    floatingWindow?.takeIf { textureId == null || it.textureId == textureId }?.close()
                     surfaceBridge?.destroySurface(textureId)
                     result.success(true)
                 }
@@ -419,6 +457,10 @@ class MainActivity : FlutterActivity() {
                     if (hasWindowFocus() || (left == 0 && right == 0)) {
                         inputBridge.setGamepadRumble(left, right)
                     }
+                    result.success(null)
+                }
+                "setFeedbackVisible" -> {
+                    sessionRefreshRate.setFeedbackVisible(call.argument<Boolean>("visible") == true)
                     result.success(null)
                 }
                 "setImmersiveMode" -> {
@@ -716,6 +758,27 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun requestFloatingPermission(result: MethodChannel.Result) {
+        if (Settings.canDrawOverlays(this)) {
+            result.success(true)
+            return
+        }
+        if (overlayPermission != null || !keyboardCaptureResumed || isFinishing || isDestroyed) {
+            result.success(false)
+            return
+        }
+        overlayPermission = result
+        val launched = runCatching {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        }.recoverCatching {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+        }
+        if (launched.isFailure) {
+            overlayPermission = null
+            result.success(false)
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         ConnectionService.setActivityVisible(true)
@@ -729,6 +792,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        floatingWindow?.close()
+        overlayPermission?.success(false)
+        overlayPermission = null
         crashDiagnostics?.close()
         crashDiagnostics = null
         lanNetworks?.close()
@@ -739,6 +805,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        floatingWindow?.close()
+        googleLogin.cancel()
         deviceKey.close()
         getSystemService(InputManager::class.java)?.unregisterInputDeviceListener(inputBridge)
         inputBridge.setPhysicalKeyboardFocused(false)

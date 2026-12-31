@@ -11,6 +11,7 @@ import { PrivateStore } from './PrivateStore'
 import { VideoSurface } from './VideoSurface'
 import { MobileFiles } from './Files'
 import { Verification } from './Verification'
+import { AgreementWebView } from './AgreementWebView'
 import { FeedbackWebView } from './FeedbackWebView'
 import { deviceKey } from './DeviceKey'
 import { SessionClipboard } from './SessionClipboard'
@@ -145,6 +146,8 @@ export class OsmiumBridge {
       case 'compressAvatar': return this.files.avatar(call.argument('bytes') as Uint8Array)
       case 'verify': return Verification.show(call.argument('url') as string)
       case 'dismissVerification': Verification.close(false); return null
+      case 'openAgreementWebView': return AgreementWebView.open(call.argument('url') as string,
+        call.argument('title') as string)
       case 'openFeedbackWebView': return FeedbackWebView.open(call.argument('ticket') as string,
         call.argument('target') as string, call.argument('payload') as Uint8Array)
       case 'closeFeedbackWebView': FeedbackWebView.close(); return null
@@ -172,6 +175,7 @@ export class OsmiumBridge {
 
   close(): void {
     Verification.close(false)
+    AgreementWebView.close()
     FeedbackWebView.close()
     this.clipboard.cancel()
     this.surface.close()

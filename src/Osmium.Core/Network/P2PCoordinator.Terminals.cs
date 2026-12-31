@@ -7,6 +7,7 @@ namespace Osmium.Core.Network;
 public interface ITerminalControl
 {
     Task<TerminalCatalog?> ListTerminalsAsync(CancellationToken cancellation);
+    Task<bool> RequestAdminAsync(uint terminalId, CancellationToken cancellation);
     Task<(RemoteShellSession? Session, PortMappingError Error)> AcquireTerminalAsync(
         TerminalKind kind, uint terminalId, CancellationToken cancellation);
     Task<bool> TerminateTerminalAsync(uint terminalId, CancellationToken cancellation);
@@ -18,6 +19,19 @@ public sealed partial class P2PCoordinator
 
     private sealed class LocalControl(P2PCoordinator owner) : ITerminalControl
     {
+        private HostTerminal.Lease? _current;
+        public async Task<bool> RequestAdminAsync(uint terminalId, CancellationToken cancellation)
+        {
+            var lease = Volatile.Read(ref _current);
+            if (!Allowed || lease == null || lease.Id != terminalId) return false;
+            try
+            {
+                return await Task.Run(() => Allowed && lease.RequestAdministrator(cancellation), cancellation)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception) { return false; }
+        }
+
         private bool Allowed => !owner.IsHostSettingsLocked && !owner._account.IsLocked &&
             !owner._settings.IsServiceHostMode && WindowsPseudoConsole.IsInteractiveDesktop();
 
@@ -41,6 +55,7 @@ public sealed partial class P2PCoordinator
                 if (terminalId == 0) owner._terminals.Terminate(identity, lease.Id);
                 return (null, PortMappingError.SessionEnded);
             }
+            Volatile.Write(ref _current, lease);
             var session = new RemoteShellSession(lease.Id, Write, (_, _) => lease.Dispose())
             {
                 TerminalId = lease.Id, Kind = lease.Kind, Managed = true

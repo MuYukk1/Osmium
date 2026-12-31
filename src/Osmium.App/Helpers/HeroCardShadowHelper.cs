@@ -30,7 +30,7 @@ public sealed class HeroCardShadowController
         return resource;
     }
 
-    private void Attach(UIElement host, FrameworkElement card, UIElement? wallpaper)
+    private void Attach(UIElement host, FrameworkElement card, UIElement wallpaper)
     {
         _host = host;
         _card = card;
@@ -40,8 +40,7 @@ public sealed class HeroCardShadowController
         _geometry = Own(compositor.CreateRoundedRectangleGeometry());
         _geometry.CornerRadius = new Vector2(12, 12);
         visual.Clip = Own(compositor.CreateGeometricClip(_geometry));
-        if (wallpaper != null)
-            ElementCompositionPreview.GetElementVisual(wallpaper).Clip = Own(compositor.CreateInsetClip(0, 0, 0, 0));
+        ElementCompositionPreview.GetElementVisual(wallpaper).Clip = Own(compositor.CreateInsetClip(0, 0, 0, 0));
 
         var brush = Own(compositor.CreateColorBrush(Colors.White));
         var shape = Own(compositor.CreateSpriteShape(_geometry));
@@ -73,7 +72,7 @@ public sealed class HeroCardShadowController
         ElementCompositionPreview.SetElementChildVisual(host, _root);
     }
 
-    public void Update(UIElement host, FrameworkElement card, UIElement? wallpaper, bool dark)
+    public void Update(UIElement host, FrameworkElement card, UIElement wallpaper, bool dark)
     {
         if (card.ActualWidth <= 0 || card.ActualHeight <= 0) return;
         var size = new Vector2((float)card.ActualWidth, (float)card.ActualHeight);

@@ -41,6 +41,7 @@ namespace osmium
         HostInputInjector& operator=(const HostInputInjector&) = delete;
 
         void SetTargetDisplayRect(RECT rect);
+        void SetSuppressTouchFeedback(bool suppress);
         RECT GetTargetDisplayRect();
         void SetEnabled(bool enabled) { m_Enabled = enabled; }
         void SetVirtualDevices(UsbIpVirtualDevices* virtualDevices) { m_VirtualDevices = virtualDevices; }
@@ -76,6 +77,8 @@ namespace osmium
         bool EnsureAgentConnectedLocked();
         void CloseAgentPipeLocked();
         bool SendAgentMessageLocked(AgentInputOp op, const void* payload, size_t payloadLen);
+        bool SyncAgentTouchFeedbackLocked();
+        void RememberLegacyTouchesLocked(const uint8_t* data, size_t len);
         bool TryForwardPacketToAgent(const uint8_t* data, size_t len);
         bool TryForwardReleaseAllToAgent();
 
@@ -102,6 +105,7 @@ namespace osmium
         void HandleGamepad(const proto::InputGamepadPayload& pkt);
 
         RECT m_DisplayRect{0, 0, 1920, 1080};
+        bool m_SuppressTouchFeedback = false;
         std::unique_ptr<HostTouchInjector> m_Touch;
         std::optional<proto::InputTouchContact> m_SecureTouchDown;
         std::optional<uint16_t> m_LastSecureTouchEdge;
@@ -125,6 +129,7 @@ namespace osmium
         std::mutex m_AgentMutex;
         HANDLE m_AgentPipe = INVALID_HANDLE_VALUE;
         AgentInputProtocol m_AgentProtocol = AgentInputProtocol::Unavailable;
+        proto::InputTouchPayload m_LegacyTouchCancel{};
         uint64_t m_LastAgentProbeMs = 0;
         std::atomic<bool> m_AgentRectDirty{true};
         bool m_LoggedAgentErr = false;

@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:osmium_network/account_vault.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show Color;
@@ -202,6 +204,8 @@ class AppController extends ChangeNotifier {
     platformBridge,
     () => _settings,
     feedbackJournal: () => accountService.openFeedbackJournal(host: true),
+    terminalAccount: () => accountService.isLoggedIn && accountService.session?.locked == false
+        ? accountService.session?.userId : null,
     persistCode: (code) async {
       await secureStorage.saveTemporaryCode(code);
       if (!unattendedMode.isLoginWindow) {
@@ -739,6 +743,8 @@ class AppController extends ChangeNotifier {
       _account = session;
       if (prevUserId != session?.userId) {
         host.terminals.clear();
+        host.disconnectAllExtendedDisplays();
+        host.disconnectStandaloneFiles();
         _resetAccountLists();
       }
       if (session != null && session.assignedDeviceId != null) {
@@ -765,9 +771,6 @@ class AppController extends ChangeNotifier {
         } else if (_oauthBindings == null) {
           unawaited(refreshOAuthBindings());
         }
-      } else {
-        host.disconnectAllExtendedDisplays();
-        host.disconnectStandaloneFiles();
       }
       unawaited(syncUnattendedSnapshot());
       notifyListeners();
@@ -1181,6 +1184,14 @@ class AppController extends ChangeNotifier {
         : next.copyWith(signalingServerOverride: normalizedOverride);
     final serverChanged =
         effective.signalingServerUrl != _settings.signalingServerUrl;
+    if (serverChanged && accountService.session != null) {
+      final detached = await accountService.accounts.change(
+        deviceId: _identity.deviceId,
+        allowed: () => true,
+      );
+      if (detached != AccountChange.done) return;
+      signaling.updateAuthToken('');
+    }
     if (serverChanged ||
         _settings.enableEncryption != effective.enableEncryption ||
         _settings.hostAllowPrivacyScreen != effective.hostAllowPrivacyScreen ||
@@ -1333,6 +1344,21 @@ class AppController extends ChangeNotifier {
     _accountDevices = peers;
   }
 
+  bool get canChangeAccount =>
+      !unattendedMode.isLoginWindow && !host.streaming &&
+      host.controllerRequest == null && host.activeExtendedDisplays.isEmpty;
+
+  Future<AccountChange> changeAccount({String? userId, bool Function()? allowed}) {
+    final deviceId = _identity.deviceId;
+    return accountService.accounts.change(
+      userId: userId,
+      deviceId: deviceId,
+      allowed: () => deviceId == _identity.deviceId &&
+          canChangeAccount &&
+          (allowed?.call() ?? true),
+    );
+  }
+
   void _resetAccountLists() {
     _hostAccountActions.cancelLaunch();
     _accountGeneration++;
@@ -1417,6 +1443,8 @@ class AppController extends ChangeNotifier {
         return appStrings.steamInvalidClient;
       case 'STEAM_RESTART_REQUIRED':
         return appStrings.steamRestart;
+      case 'STEAM_OFFLINE_UNAVAILABLE':
+        return appStrings.steamOfflineUnavailable;
       case 'STEAM_MODE_REQUIRED':
         return appStrings.steamChoose;
       case 'DIRECTORY_NOT_FOUND':
