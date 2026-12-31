@@ -12,9 +12,9 @@ import 'package:osmium_mobile/services/session/remote_session_controller.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
 import 'package:osmium_mobile/ui/shared/home_widgets.dart';
-import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 import 'package:osmium_mobile/ui/shared/session_launcher.dart';
 import 'package:osmium_mobile/ui/quick_launch/steam_controls.dart';
+import 'package:osmium_mobile/ui/quick_launch/app_browser.dart';
 import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 
 class QuickLaunchTab extends ConsumerStatefulWidget {
@@ -111,11 +111,21 @@ class _QuickLaunchTabState extends ConsumerState<QuickLaunchTab> {
                             Padding(
                               padding: const EdgeInsets.only(bottom: 14),
                               child: MobileCard(
-                                child: MobileListTile(
-                                  title: context.l10n.steamLibrary,
-                                  subtitle: context.l10n.steamLibraryHint,
-                                  onTap: () => addSteamGame(context, app),
-                                ),
+                                child: Column(children: [
+                                  MobileListTile(
+                                    title: context.l10n.quickAppNew,
+                                    subtitle: context.l10n.quickAppHint,
+                                    icon: Icons.add_box_outlined,
+                                    onTap: () => addQuickApp(context, app),
+                                  ),
+                                  const MobileDivider(),
+                                  MobileListTile(
+                                    title: context.l10n.steamLibrary,
+                                    subtitle: context.l10n.steamLibraryHint,
+                                    icon: Icons.sports_esports_rounded,
+                                    onTap: () => addSteamGame(context, app),
+                                  ),
+                                ]),
                               ),
                             ),
                           if (!app.isLoggedIn)
@@ -140,41 +150,8 @@ class _QuickLaunchTabState extends ConsumerState<QuickLaunchTab> {
                           else if (apps.isEmpty)
                             MobileDashedEmptyBox(
                               minHeight: 300,
-                              label: context.l10n.noQuickLaunchAppsYet,
-                              onTap: () {
-                                showMiuixModalDialog<void>(
-                                  context: context,
-                                  title: context.l10n.noQuickLaunchAppsYet,
-                                  summary: context
-                                      .l10n
-                                      .onYourPcOpenQuickLaunchPickAComputerWithTheFeatu,
-                                  contentBuilder: (ctx) => Row(
-                                    children: [
-                                      Expanded(
-                                        child: MiuixTextButton(
-                                          ctx.l10n.refreshList,
-                                          onPressed: () {
-                                            Navigator.of(ctx).pop();
-                                            unawaited(
-                                              app.refreshQuickLaunchApps(),
-                                            );
-                                          },
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: MiuixTextButton(
-                                          ctx.l10n.gotIt,
-                                          onPressed: () =>
-                                              Navigator.of(ctx).pop(),
-                                          colors: MiuixButtonDefaults
-                                              .buttonColorsPrimary(ctx),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              },
+                              label: context.l10n.quickAppNew,
+                              onTap: () => addQuickApp(context, app),
                             )
                           else
                             MobileCard(
@@ -231,6 +208,7 @@ class _QuickLaunchTabState extends ConsumerState<QuickLaunchTab> {
                                         isBusy: busy,
                                         isDark: isDark,
                                         onTap: () => _handleAppTap(item),
+                                        onLongPress: () => removeQuickApp(context, app, item),
                                       );
                                     },
                                   );
@@ -265,6 +243,7 @@ class QuickLaunchAppTile extends StatelessWidget {
     required this.isBusy,
     required this.isDark,
     required this.onTap,
+    required this.onLongPress,
     this.showDeviceName = true,
   });
 
@@ -278,10 +257,12 @@ class QuickLaunchAppTile extends StatelessWidget {
   final bool isDark;
   final VoidCallback onTap;
   final bool showDeviceName;
+  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final iconBytes = decodeAvatarDataUri(app.iconData);
+    final iconSize = steamId(app.exePath) == null ? 40.0 : 32.0;
     final isCacheLost = !isOnline && !isCached;
     final ready = isOnline && isEnabled && allowRemote && !isBusy;
 
@@ -299,8 +280,9 @@ class QuickLaunchAppTile extends StatelessWidget {
             borderRadius: BorderRadius.circular(12),
             child: Image.memory(
               iconBytes,
-              width: 40,
-              height: 40,
+              width: iconSize,
+              height: iconSize,
+              filterQuality: FilterQuality.high,
               fit: BoxFit.contain,
               gaplessPlayback: true,
               errorBuilder: (_, _, _) => Icon(
@@ -326,6 +308,7 @@ class QuickLaunchAppTile extends StatelessWidget {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
+      onLongPress: onLongPress,
       child: Opacity(
         opacity: isCacheLost ? 0.85 : (ready ? 1.0 : 0.62),
         child: Column(

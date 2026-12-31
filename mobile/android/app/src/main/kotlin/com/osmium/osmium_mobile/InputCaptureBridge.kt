@@ -54,6 +54,13 @@ class InputCaptureBridge : EventChannel.StreamHandler, InputManager.InputDeviceL
         eventSink?.success(mapOf("kind" to "display_rate", "metrics" to metrics))
     }
 
+    fun emitFloatingInput(textureId: Long, action: String, x: Double = 0.0, y: Double = 0.0, wheel: Double = 0.0) {
+        eventSink?.success(mapOf(
+            "kind" to "floating_input", "texture" to textureId,
+            "action" to action, "x" to x, "y" to y, "wheel" to wheel
+        ))
+    }
+
     fun setPhysicalKeyboardKeys(scanCodes: Set<Int>, keyCodes: Set<Int>) {
         physicalKeyboardScanCodes = scanCodes
         physicalKeyboardKeyCodes = keyCodes

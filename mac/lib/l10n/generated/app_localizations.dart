@@ -62,6 +62,12 @@ import 'app_localizations_zh.dart';
 /// be consistent with the languages listed in the AppLocalizations.supportedLocales
 /// property.
 abstract class AppLocalizations {
+  String get sessionSignOut;
+  String get sessionSignOutConfirm;
+  String get sessionSignOutUnavailable;
+  String get sessionSignOutPending;
+  String get sessionSignOutFailed;
+
   String get cloudProviderLabel;
   String get cloudProviderLambda;
   String get cloudProviderAnd;
@@ -199,6 +205,18 @@ abstract class AppLocalizations {
   String get steamDisabled;
   String get steamBusy;
   String get steamRestart;
+  String get accountPickerTitle;
+  String get accountPickerAdd;
+  String get accountPickerCurrent;
+  String get accountPickerSwitch;
+  String get accountPickerRemove;
+  String get accountPickerForget;
+  String get accountPickerFailed;
+  String get accountPickerBusy;
+  String get accountPickerExpired;
+  String get accountPickerNoEmail;
+  String get accountPickerEmpty;
+  String get steamOfflineUnavailable;
   String get steamInvalidClient;
   String get steamTitle;
   String get steamGlobal;
@@ -6838,6 +6856,14 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to send verification email; please try again later'**
   String get verificationEmailFailed;
+
+  String get mailRejected;
+
+  String get errorCodeReference;
+
+  String get errorCodeReferenceOpen;
+
+  String get errorCodeReferenceUnavailable;
 
   /// No description provided for @verificationExpired.
   ///

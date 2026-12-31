@@ -89,11 +89,20 @@ public sealed partial class AccountPage
 
     private void OpenAgreement(string id)
     {
+        var titleKey = id switch
+        {
+            "terms" => "Acc_Terms",
+            "privacy" => "Acc_Privacy",
+            "cross-border" => "Acc_CrossBorder",
+            "recipients" => "Acc_Recipients",
+            _ => null
+        };
+        if (titleKey == null) return;
         var account = App.Engine.AccountService;
         var document = _agreements?.Documents.FirstOrDefault(d => d.Id == id);
         var suffix = document != null && _agreementOrigin == account.GetServiceBaseUri()
             ? "?v=" + document.Hash : "";
-        OpenUrlInSystemBrowser(account.ResolveServiceUri("/api/legal/" + id + suffix).AbsoluteUri);
+        AgreementWindow.Show(account.ResolveServiceUri("/api/legal/" + id + suffix), LocalizationService.GetString(titleKey));
     }
 
     private void RetryAgreements_Click(object sender, RoutedEventArgs e) => _ = LoadAgreementsAsync();

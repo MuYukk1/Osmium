@@ -39,6 +39,13 @@ public sealed partial class MainWindow
         _trayIcon?.ShowNotification(title, preview);
     }
 
+    private void OnMailDeliveryRejected() => DispatcherQueue.TryEnqueue(() =>
+    {
+        var message = LocalizationService.GetString("Acc_ErrSmtpRejected");
+        if (ContentFrame.Content is AccountPage page) page.ShowMailRejection(message);
+        ShowMessageNotification(LocalizationService.GetString("Acc_MailRejectedTitle"), message);
+    });
+
     internal void ShowMessagePreview(MessageCenterService center, InboxMessage message, ElementTheme theme)
     {
         if (!_messagePreviews.TryGetValue(message.Id, out var preview))

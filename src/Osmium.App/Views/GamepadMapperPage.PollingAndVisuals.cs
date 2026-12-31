@@ -12,7 +12,7 @@ public sealed partial class GamepadMapperPage : Page
     {
         if (App.MainWindowInstance?.PresentationPaused == true) return;
         var gp = GetSelectedGamepad();
-        if (!gp.HasValue || !App.Engine.PollGamepadState(gp.Value.JoystickIndex, out var st) || st.Connected == 0)
+        if (!gp.HasValue || !App.Engine.PollGamepad(gp.Value, out var st, out var mapped) || st.Connected == 0)
         {
             UpdateDiagramVisuals(default, connected: false);
             return;
@@ -24,25 +24,14 @@ public sealed partial class GamepadMapperPage : Page
             if (!string.IsNullOrEmpty(captured))
             {
                 string targetKey = _listeningKey;
-                _bindings[targetKey] = captured;
-                _listeningKey = null;
-                BindControlBar.Visibility = Visibility.Collapsed;
-                UpdateBindHintText();
-                UpdateAllBindingLabels();
-                RebuildMappingString();
-
-                bool applied = App.Engine.AddGamepadMapping(MappingInputBox.Text.Trim());
-                string msg = LocalizationService.Format("Gamepad_BoundFmt", GetPartDisplayName(targetKey), captured);
-                if (!applied && !string.IsNullOrEmpty(MappingInputBox.Text))
-                {
-                    msg = $"{msg} - {LocalizationService.GetString("Gamepad_ApplyFail")}";
-                }
-
-                SetStatusMessage(msg);
+                CancelListening(updateStatus: false);
+                if (AssignBinding(targetKey, captured))
+                    SetStatusMessage(LocalizationService.Format("Gamepad_BoundFmt", GetPartDisplayName(targetKey), captured));
+                return;
             }
         }
 
-        UpdateDiagramVisuals(in st, connected: true);
+        UpdateDiagramVisuals(in st, true, mapped);
     }
 
     private unsafe string? TryCaptureInput(string targetKey, in OsmiumGamepadLiveState st)
@@ -95,7 +84,7 @@ public sealed partial class GamepadMapperPage : Page
     private Brush? _activeText;
     private Brush? _listeningBrush;
 
-    private unsafe void UpdateDiagramVisuals(in OsmiumGamepadLiveState st, bool connected)
+    private unsafe void UpdateDiagramVisuals(in OsmiumGamepadLiveState st, bool connected, OsmiumGamepadLiveState mapped = default)
     {
         if (_lastAppliedTheme != ActualTheme || _lastVisualStates.Count == 0)
         {
@@ -116,7 +105,7 @@ public sealed partial class GamepadMapperPage : Page
         foreach (var (key, btn) in _partButtons)
         {
             bool isListening = string.Equals(_listeningKey, key, StringComparison.Ordinal);
-            bool isPressed = connected && IsTokenActive(key, in st);
+            bool isPressed = connected && (mapped.Connected != 0 ? MappedActive(key, in mapped) : IsTokenActive(key, in st));
             int stateCode = isPressed ? 2 : (isListening ? 1 : 0);
 
             if (_lastVisualStates.TryGetValue(key, out int prevState) && prevState == stateCode)
@@ -146,18 +135,18 @@ public sealed partial class GamepadMapperPage : Page
             }
         }
 
-        double lx = connected ? ReadAxisNormalized("leftx", in st) : 0;
-        double ly = connected ? ReadAxisNormalized("lefty", in st) : 0;
-        double rx = connected ? ReadAxisNormalized("rightx", in st) : 0;
-        double ry = connected ? ReadAxisNormalized("righty", in st) : 0;
+        double lx = !connected ? 0 : mapped.Connected != 0 ? mapped.Axes[0] / 32768.0 : ReadAxisNormalized("leftx", in st);
+        double ly = !connected ? 0 : mapped.Connected != 0 ? mapped.Axes[1] / 32768.0 : ReadAxisNormalized("lefty", in st);
+        double rx = !connected ? 0 : mapped.Connected != 0 ? mapped.Axes[2] / 32768.0 : ReadAxisNormalized("rightx", in st);
+        double ry = !connected ? 0 : mapped.Connected != 0 ? mapped.Axes[3] / 32768.0 : ReadAxisNormalized("righty", in st);
 
         if (LeftStickDotTransform.X != lx * 18.0) LeftStickDotTransform.X = lx * 18.0;
         if (LeftStickDotTransform.Y != ly * 18.0) LeftStickDotTransform.Y = ly * 18.0;
         if (RightStickDotTransform.X != rx * 18.0) RightStickDotTransform.X = rx * 18.0;
         if (RightStickDotTransform.Y != ry * 18.0) RightStickDotTransform.Y = ry * 18.0;
 
-        double lt = connected ? ReadTriggerNormalized("lefttrigger", in st) : 0;
-        double rt = connected ? ReadTriggerNormalized("righttrigger", in st) : 0;
+        double lt = !connected ? 0 : mapped.Connected != 0 ? mapped.Axes[4] / 32767.0 : ReadTriggerNormalized("lefttrigger", in st);
+        double rt = !connected ? 0 : mapped.Connected != 0 ? mapped.Axes[5] / 32767.0 : ReadTriggerNormalized("righttrigger", in st);
         if (LtFillBar.Width != Math.Clamp(lt, 0, 1) * 84.0) LtFillBar.Width = Math.Clamp(lt, 0, 1) * 84.0;
         if (RtFillBar.Width != Math.Clamp(rt, 0, 1) * 84.0) RtFillBar.Width = Math.Clamp(rt, 0, 1) * 84.0;
     }
@@ -189,6 +178,23 @@ public sealed partial class GamepadMapperPage : Page
         {
             ApplyToElement(contentObj);
         }
+    }
+
+    private static unsafe bool MappedActive(string key, in OsmiumGamepadLiveState state)
+    {
+        int button = key switch
+        {
+            "a" => 0, "b" => 1, "x" => 2, "y" => 3, "back" => 4, "guide" => 5, "start" => 6,
+            "leftstick" => 7, "rightstick" => 8, "leftshoulder" => 9, "rightshoulder" => 10,
+            "dpup" => 11, "dpdown" => 12, "dpleft" => 13, "dpright" => 14, _ => -1
+        };
+        if (button >= 0) return (state.ButtonsMask & (1 << button)) != 0;
+        int axis = key switch
+        {
+            "leftx" => 0, "lefty" => 1, "rightx" => 2, "righty" => 3,
+            "lefttrigger" => 4, "righttrigger" => 5, _ => -1
+        };
+        return axis >= 0 && Math.Abs((int)state.Axes[axis]) > (axis >= 4 ? 8192 : 14000);
     }
 
     private unsafe bool IsTokenActive(string key, in OsmiumGamepadLiveState st)
@@ -296,16 +302,14 @@ public sealed partial class GamepadMapperPage : Page
     private void RebuildMappingString()
     {
         var gp = GetSelectedGamepad();
-        string guid = gp?.Guid ?? "030000005e040000ea02000000000000";
-        string name = (gp?.Name ?? "Xbox Controller").Replace(",", " ");
-        var parts = _bindings.Select(kv => $"{kv.Key}:{kv.Value}");
-        MappingInputBox.Text = $"{guid},{name},{string.Join(",", parts)},platform:Windows,";
+        MappingInputBox.Text = gp.HasValue ? FormatMapping(gp.Value, _bindings, _extraMappingFields) : "";
     }
 
     private void ApplyMapping_Click(object sender, RoutedEventArgs e)
     {
-        bool ok = App.Engine.AddGamepadMapping(MappingInputBox.Text.Trim());
-        SetStatusMessage(LocalizationService.GetString(ok ? "Gamepad_ApplyOk" : "Gamepad_ApplyFail"));
+        CancelListening(updateStatus: false);
+        if (ApplyMapping(MappingInputBox.Text.Trim()))
+            SetStatusMessage(LocalizationService.GetString("Gamepad_ApplyOk"));
     }
 
     private void SetStatusMessage(string msg)

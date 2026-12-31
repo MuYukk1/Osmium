@@ -61,17 +61,7 @@ internal sealed class UpdateAnnouncementWindow : Window
         body.Children.Add(actions);
         Content = body;
 
-        try
-        {
-            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "osmium.ico");
-            if (File.Exists(iconPath))
-            {
-                AppWindow.SetIcon(iconPath);
-            }
-        }
-        catch
-        {
-        }
+        WindowManagerHelper.TrySetAppIcon(this);
 
         if (AppWindow.Presenter is OverlappedPresenter presenter)
         {

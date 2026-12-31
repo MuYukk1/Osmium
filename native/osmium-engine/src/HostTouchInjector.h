@@ -23,6 +23,7 @@ namespace osmium
         static bool IsSupported();
 
         void SetTargetDisplayRect(RECT rect);
+        void SetSuppressFeedback(bool suppress);
         void Submit(const uint8_t* data, size_t len);
         void ReleaseAll();
 
@@ -48,6 +49,7 @@ namespace osmium
         void Refresh();
         void CancelAll();
         bool EnsureDevice();
+        bool ConfigureLegacyFeedback(DWORD mode);
         void DestroyDevice();
         bool Inject(const std::vector<POINTER_TOUCH_INFO>& infos);
         POINT MapToScreen(float nx, float ny) const;
@@ -59,6 +61,7 @@ namespace osmium
         std::deque<Frame> m_Queue;
         bool m_Stop = false;
         bool m_ReleaseRequested = false;
+        bool m_SuppressFeedback = false;
         RECT m_DisplayRect{0, 0, 1920, 1080};
         uint16_t m_LastSeq = 0;
         uint64_t m_LastClientFrameMs = 0;
@@ -69,7 +72,9 @@ namespace osmium
         uint64_t m_LastInjectUs = 0;
         HANDLE m_Device = nullptr;
         bool m_SyntheticFailed = false;
-        bool m_LegacyInitialized = false;
+        bool m_ActiveSuppressFeedback = false;
+        DWORD m_LegacyFeedback = 0;
+        uint64_t m_LegacyRetryAtMs = 0;
         HDESK m_Desk = nullptr;
         bool m_LoggedFail = false;
         bool m_LoggedActive = false;

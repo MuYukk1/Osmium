@@ -553,6 +553,7 @@
   <data name="Crash_ErrorCaption" xml:space="preserve"><value>Osmium运行错误</value></data>
   <data name="Crash_ErrorTitleFmt" xml:space="preserve"><value>Osmium遇到错误（{0}）</value></data>
   <data name="Crash_InnerExceptionFmt" xml:space="preserve"><value>内部错误：{0}：{1}</value></data>
+  <data name="Crash_PageResourceMissing" xml:space="preserve"><value>缺少打开此页面所需的文件。你仍可使用其他页面。如果问题持续，请使用官方安装包重新安装Osmium。</value></data>
   <data name="Update_WindowTitle" xml:space="preserve"><value>更新公告</value></data>
   <data name="Update_TitleFmt" xml:space="preserve"><value>Osmium {0}已发布</value></data>
   <data name="Update_NoNotes" xml:space="preserve"><value>有新版本可用。</value></data>
@@ -625,6 +626,10 @@
   <data name="Session_SysControlTitle" xml:space="preserve"><value>系统控制</value></data>
   <data name="Session_ScreenLocked" xml:space="preserve"><value>当前已锁屏</value></data>
   <data name="Session_LockPin" xml:space="preserve"><value>锁屏PIN自动解锁</value></data>
+  <data name="Session_SignOutAfter" xml:space="preserve"><value>远控结束后注销系统账户</value></data>
+  <data name="Session_SignOutConfirm" xml:space="preserve"><value>本次和以后每次远控这台电脑结束时，将请求退出被控电脑的系统账户，打开的程序会关闭。请先保存工作。你可以随时关闭此开关。</value></data>
+  <data name="Session_SignOutUnavailable" xml:space="preserve"><value>远控结束后注销系统账户（当前连接不支持）</value></data>
+  <data name="Session_SignOutPending" xml:space="preserve"><value>正在等待被控电脑确认，请稍后再断开。</value></data>
   <data name="Session_LockPinHint" xml:space="preserve"><value>仅在本机加密保存这台电脑的Windows Hello数字PIN。下次连接时，若电脑已锁屏且选中PIN登录，将自动填写一次。</value></data>
   <data name="Session_LockPinEnabled" xml:space="preserve"><value>已启用，PIN仅加密保存在本机。输入新PIN可替换，删除后停止自动解锁。</value></data>
   <data name="Session_LockPinPaused" xml:space="preserve"><value>上次未确认解锁成功，自动填写已暂停。请核对并重新保存PIN，或删除本机记录。</value></data>
@@ -859,6 +864,8 @@
   <data name="Acc_WizardCurrentEmail" xml:space="preserve"><value>当前邮箱</value></data>
   <data name="Acc_WizardNewEmail" xml:space="preserve"><value>目标邮箱</value></data>
   <data name="Acc_ErrSmtpSendFailed" xml:space="preserve"><value>验证码邮件发送失败，请稍后重试</value></data>
+  <data name="Acc_ErrSmtpRejected" xml:space="preserve"><value>邮件被收件服务器拒收，请核对邮箱地址或更换验证方式。</value></data>
+  <data name="Acc_MailRejectedTitle" xml:space="preserve"><value>验证码邮件被拒收</value></data>
   <data name="Acc_ErrServiceBusy" xml:space="preserve"><value>云端服务暂不可用，请稍后重试</value></data>
   <data name="Acc_ErrNetwork" xml:space="preserve"><value>网络连接失败，请检查当前网络状态</value></data>
   <data name="Conn_TargetOffline" xml:space="preserve"><value>目标设备当前不在线</value></data>
@@ -2047,7 +2054,7 @@
   <data name="Term_Expired" xml:space="preserve"><value>此终端已结束，请刷新列表。</value></data>
   <data name="Term_DefaultInfo" xml:space="preserve"><value>优先使用PowerShell，不可用时使用cmd。</value></data>
   <data name="Term_Quick" xml:space="preserve"><value>常用按键</value></data>
-  <data name="Term_Auth" xml:space="preserve"><value>仅允许在本次加密远控中创建、重新连接和终止终端。断开后进程将保留至闲置超时，重新接入时需再次确认。</value></data>
+  <data name="Term_Auth" xml:space="preserve"><value>允许在本次加密远控中管理终端。断开后进程保留至闲置超时，只有身份已核实的同账号连接可免重复确认。</value></data>
   <data name="Term_LocalInfo" xml:space="preserve"><value>管理当前电脑保留的终端。主动终止会结束其中运行的任务。</value></data>
   <data name="Term_More" xml:space="preserve"><value>更多操作</value></data>
   <data name="Term_Ctrl" xml:space="preserve"><value>Ctrl</value></data>
@@ -2062,13 +2069,212 @@
   <data name="Term_Session" xml:space="preserve"><value>终端会话</value></data>
   <data name="Term_LocalOnly" xml:space="preserve"><value>仅在本机操作可管理被控终端。</value></data>
   <data name="Term_Admin" xml:space="preserve"><value>申请管理员权限</value></data>
-  <data name="Term_AdminHost" xml:space="preserve"><value>在本机打开管理员终端</value></data>
-  <data name="Term_AdminPrompt" xml:space="preserve"><value>主控端请求在这台电脑上打开独立的系统管理员终端。请只在信任对方时允许。系统可能要求你在本机确认或输入密码。关闭管理员终端可结束这次授权。</value></data>
-  <data name="Term_AdminInfo" xml:space="preserve"><value>请在被控电脑的系统窗口完成授权。Osmium不会保存或代填系统密码。重新连接时，仅能继续使用仍然打开且授权有效的系统窗口。</value></data>
+  <data name="Term_AdminHost" xml:space="preserve"><value>在当前终端申请管理员权限</value></data>
+  <data name="Term_AdminPrompt" xml:space="preserve"><value>主控端请求在当前终端使用管理员权限。只在信任对方时允许。仍须通过系统授权，输入exit可返回普通终端。</value></data>
+  <data name="Term_AdminInfo" xml:space="preserve"><value>授权后将继续使用当前终端。Windows需在被控电脑上确认系统授权，macOS及Linux按终端提示操作。输入exit可返回普通终端。</value></data>
   <data name="Term_AdminDenied" xml:space="preserve"><value>未获得系统授权或对方设备不支持此操作。</value></data>
-  <data name="Term_AdminRequested" xml:space="preserve"><value>已请求系统授权，请在系统终端中继续。</value></data>
+  <data name="Term_AdminRequested" xml:space="preserve"><value>已发起授权，请按系统提示操作。</value></data>
   <data name="Term_LeftKey" xml:space="preserve"><value>←</value></data>
   <data name="Term_RightKey" xml:space="preserve"><value>→</value></data>
   <data name="Term_UpKey" xml:space="preserve"><value>↑</value></data>
   <data name="Term_DownKey" xml:space="preserve"><value>↓</value></data>
+  <data name="Steam_OfflineUnavailable" xml:space="preserve"><value>未确认Steam已进入离线模式。请先在目标电脑上登录并完成游戏更新。</value></data>
+  <data name="Gamepad_AxisConflict" xml:space="preserve"><value>多个摇杆或扳机占用了相同的输入轴，请检查轴编号。</value></data>
+  <data name="Gamepad_MappingDeviceMismatch" xml:space="preserve"><value>映射与当前手柄不匹配，请确认所选设备和GUID。</value></data>
+  <data name="Acc_PickerTitle" xml:space="preserve"><value>切换账号</value></data>
+  <data name="Acc_PickerAdd" xml:space="preserve"><value>添加账号</value></data>
+  <data name="Acc_PickerCurrent" xml:space="preserve"><value>当前账号</value></data>
+  <data name="Acc_PickerSwitch" xml:space="preserve"><value>切换</value></data>
+  <data name="Acc_PickerRemove" xml:space="preserve"><value>从本机移除</value></data>
+  <data name="Acc_PickerForget" xml:space="preserve"><value>移除后需重新登录此账号，不会注销账号或删除云端数据。</value></data>
+  <data name="Acc_PickerFailed" xml:space="preserve"><value>无法验证账号或保存登录信息，请稍后重试。</value></data>
+  <data name="Acc_PickerBusy" xml:space="preserve"><value>请先结束远控或正在进行的账号操作。</value></data>
+  <data name="Acc_PickerExpired" xml:space="preserve"><value>登录已失效，请重新登录。</value></data>
+  <data name="Acc_PickerNoEmail" xml:space="preserve"><value>未绑定邮箱</value></data>
+  <data name="Acc_PickerEmpty" xml:space="preserve"><value>本机没有保存其他账号。</value></data>
+  <data name="CodeRef_Title" xml:space="preserve"><value>错误码对照表</value></data>
+  <data name="CodeRef_Count" xml:space="preserve"><value>共{0}条，点击条目复制错误码</value></data>
+  <data name="CodeRef_Unavailable" xml:space="preserve"><value>无法读取本地错误码对照表。</value></data>
+  <data name="CodeRef_View" xml:space="preserve"><value>查看对照表</value></data>
+  <data name="CodeRef_Search" xml:space="preserve"><value>搜索错误码或关键词</value></data>
+  <data name="CodeRef_Empty" xml:space="preserve"><value>没有匹配的错误码，请检查编号或前缀。</value></data>
+  <data name="CodeRef_All" xml:space="preserve"><value>全部</value></data>
+  <data name="CodeRef_Copy" xml:space="preserve"><value>复制错误码</value></data>
+  <data name="CodeRef_Copied" xml:space="preserve"><value>错误码已复制</value></data>
+  <data name="CodeRef_Code" xml:space="preserve"><value>错误码</value></data>
+  <data name="CodeRef_Meaning" xml:space="preserve"><value>含义与处理建议</value></data>
+  <data name="CodeRef_Local" xml:space="preserve"><value>本机与更新</value></data>
+  <data name="CodeRef_Progress" xml:space="preserve"><value>状态与验证步骤</value></data>
+  <data name="CodeRef_Input" xml:space="preserve"><value>参数与格式</value></data>
+  <data name="CodeRef_Account" xml:space="preserve"><value>账号与权限</value></data>
+  <data name="CodeRef_Verify" xml:space="preserve"><value>登录与验证</value></data>
+  <data name="CodeRef_Device" xml:space="preserve"><value>连接与操作限制</value></data>
+  <data name="CodeRef_Service" xml:space="preserve"><value>服务与邮件</value></data>
+  <data name="CodeRef_CP" xml:space="preserve"><value>贡献者平台</value></data>
+  <data name="CodeRef_RP" xml:space="preserve"><value>发布与审核</value></data>
+  <data name="CodeRef_AP" xml:space="preserve"><value>管理接口</value></data>
+  <data name="CodeRef_Item__1" xml:space="preserve"><value>无法连接服务器，请检查网络和服务地址。</value></data>
+  <data name="CodeRef_Item__2" xml:space="preserve"><value>收到无效的服务器响应，请检查代理或网关。</value></data>
+  <data name="CodeRef_Item__3" xml:space="preserve"><value>无法解析响应内容，请核对客户端和服务端版本。</value></data>
+  <data name="CodeRef_Item__4" xml:space="preserve"><value>上游服务不可用，请稍后重试。</value></data>
+  <data name="CodeRef_Item_UP_001" xml:space="preserve"><value>更新未完成，请重新启动更新。</value></data>
+  <data name="CodeRef_Item_0" xml:space="preserve"><value>操作成功。</value></data>
+  <data name="CodeRef_Item_100" xml:space="preserve"><value>需要完成人机验证。</value></data>
+  <data name="CodeRef_Item_101" xml:space="preserve"><value>正在等待验证结果。</value></data>
+  <data name="CodeRef_Item_102" xml:space="preserve"><value>需要完成二步验证。</value></data>
+  <data name="CodeRef_Item_1001" xml:space="preserve"><value>输入参数不正确，请检查必填项和格式。</value></data>
+  <data name="CodeRef_Item_1002" xml:space="preserve"><value>不支持此内容类型，请选择支持的格式。</value></data>
+  <data name="CodeRef_Item_1003" xml:space="preserve"><value>内容超过大小限制，请压缩文件或减少提交内容。</value></data>
+  <data name="CodeRef_Item_1004" xml:space="preserve"><value>邮箱地址格式不正确，请核对地址。</value></data>
+  <data name="CodeRef_Item_1005" xml:space="preserve"><value>密码不符合要求，请根据提示重新设置。</value></data>
+  <data name="CodeRef_Item_1006" xml:space="preserve"><value>验证码格式错误，请按要求输入数字。</value></data>
+  <data name="CodeRef_Item_1007" xml:space="preserve"><value>用户名不符合要求，请检查长度和内容。</value></data>
+  <data name="CodeRef_Item_1008" xml:space="preserve"><value>头像格式或大小不符合要求，请更换图片。</value></data>
+  <data name="CodeRef_Item_1009" xml:space="preserve"><value>设备标识无效，请重新登录设备。</value></data>
+  <data name="CodeRef_Item_1010" xml:space="preserve"><value>标识符不符合要求，请核对后重试。</value></data>
+  <data name="CodeRef_Item_1011" xml:space="preserve"><value>注销账号需要再次确认，请核对注销提示。</value></data>
+  <data name="CodeRef_Item_1012" xml:space="preserve"><value>邮件地址或邮件头不合法，请核对收件信息。</value></data>
+  <data name="CodeRef_Item_1013" xml:space="preserve"><value>未找到请求的资源，请刷新后确认是否仍存在。</value></data>
+  <data name="CodeRef_Item_1014" xml:space="preserve"><value>不支持此第三方登录方式，请选择其他方式。</value></data>
+  <data name="CodeRef_Item_1015" xml:space="preserve"><value>密码不能与账号相同，请更换密码。</value></data>
+  <data name="CodeRef_Item_1016" xml:space="preserve"><value>需要同意当前版本的用户协议和隐私政策。</value></data>
+  <data name="CodeRef_Item_2001" xml:space="preserve"><value>没有操作权限，请确认登录状态和授权范围。</value></data>
+  <data name="CodeRef_Item_2002" xml:space="preserve"><value>账号或凭据不正确，请核对登录信息。</value></data>
+  <data name="CodeRef_Item_2003" xml:space="preserve"><value>邮箱已注册，请直接登录或找回密码。</value></data>
+  <data name="CodeRef_Item_2004" xml:space="preserve"><value>未找到账号，请检查账号信息。</value></data>
+  <data name="CodeRef_Item_2005" xml:space="preserve"><value>账号已锁定，请先完成解锁。</value></data>
+  <data name="CodeRef_Item_2006" xml:space="preserve"><value>账号已处于锁定状态，无需重复锁定。</value></data>
+  <data name="CodeRef_Item_2007" xml:space="preserve"><value>账号未锁定，无需解锁。</value></data>
+  <data name="CodeRef_Item_2008" xml:space="preserve"><value>填写的邮箱与绑定邮箱不一致，请重新核对。</value></data>
+  <data name="CodeRef_Item_2009" xml:space="preserve"><value>已达到登录设备上限，请移除不再使用的设备。</value></data>
+  <data name="CodeRef_Item_2010" xml:space="preserve"><value>需要登录或登录已失效，请重新登录。</value></data>
+  <data name="CodeRef_Item_2011" xml:space="preserve"><value>对方设备已屏蔽本账号，请联系设备所有者。</value></data>
+  <data name="CodeRef_Item_2012" xml:space="preserve"><value>账号信息不完整，请先补全邮箱和密码。</value></data>
+  <data name="CodeRef_Item_2013" xml:space="preserve"><value>此操作需要绑定邮箱，请先添加邮箱。</value></data>
+  <data name="CodeRef_Item_2014" xml:space="preserve"><value>已设置密码，请使用修改密码功能。</value></data>
+  <data name="CodeRef_Item_2015" xml:space="preserve"><value>第三方账号已被绑定，请核对所选账号。</value></data>
+  <data name="CodeRef_Item_2016" xml:space="preserve"><value>已绑定该平台的账号，请先检查现有绑定。</value></data>
+  <data name="CodeRef_Item_2017" xml:space="preserve"><value>已启用二步验证，请检查安全设置。</value></data>
+  <data name="CodeRef_Item_2018" xml:space="preserve"><value>需要先启用二步验证。</value></data>
+  <data name="CodeRef_Item_2019" xml:space="preserve"><value>快捷登录密钥无效或已撤销，请重新设置。</value></data>
+  <data name="CodeRef_Item_2020" xml:space="preserve"><value>未绑定恢复邮箱，请选择其他验证方式。</value></data>
+  <data name="CodeRef_Item_2021" xml:space="preserve"><value>恢复邮箱已被使用，请选择其他邮箱。</value></data>
+  <data name="CodeRef_Item_2022" xml:space="preserve"><value>恢复邮箱不能与主邮箱相同。</value></data>
+  <data name="CodeRef_Item_3001" xml:space="preserve"><value>人机验证已过期，请重新验证。</value></data>
+  <data name="CodeRef_Item_3002" xml:space="preserve"><value>未找到验证请求，请重新发起验证。</value></data>
+  <data name="CodeRef_Item_3003" xml:space="preserve"><value>页面验证信息失效，请刷新页面后重试。</value></data>
+  <data name="CodeRef_Item_3004" xml:space="preserve"><value>人机验证未通过，请重新完成验证。</value></data>
+  <data name="CodeRef_Item_3005" xml:space="preserve"><value>人机验证服务暂时不可用，请稍后重试。</value></data>
+  <data name="CodeRef_Item_3006" xml:space="preserve"><value>一次性凭据已失效，请重新发起操作。</value></data>
+  <data name="CodeRef_Item_3007" xml:space="preserve"><value>邮箱验证码已过期，请重新获取。</value></data>
+  <data name="CodeRef_Item_3008" xml:space="preserve"><value>邮箱验证码不正确，请使用最近一次收到的验证码。</value></data>
+  <data name="CodeRef_Item_3009" xml:space="preserve"><value>验证码错误次数过多，请重新获取。</value></data>
+  <data name="CodeRef_Item_3010" xml:space="preserve"><value>发送验证码过于频繁，请等待倒计时结束。</value></data>
+  <data name="CodeRef_Item_3011" xml:space="preserve"><value>二维码已过期，请刷新二维码。</value></data>
+  <data name="CodeRef_Item_3012" xml:space="preserve"><value>未找到扫码请求，请重新生成二维码。</value></data>
+  <data name="CodeRef_Item_3013" xml:space="preserve"><value>二维码签名无效，请仅扫描客户端新生成的二维码。</value></data>
+  <data name="CodeRef_Item_3014" xml:space="preserve"><value>扫码状态已变化，请重新扫码。</value></data>
+  <data name="CodeRef_Item_3015" xml:space="preserve"><value>扫码确认过于频繁，请稍后再试。</value></data>
+  <data name="CodeRef_Item_3016" xml:space="preserve"><value>扫码已取消，需要登录时请重新扫码。</value></data>
+  <data name="CodeRef_Item_3017" xml:space="preserve"><value>第三方登录已过期，请重新授权。</value></data>
+  <data name="CodeRef_Item_3018" xml:space="preserve"><value>第三方授权未完成，请检查登录方式和网络后重试。</value></data>
+  <data name="CodeRef_Item_3019" xml:space="preserve"><value>二步验证未通过，请核对验证码和设备时间。</value></data>
+  <data name="CodeRef_Item_3020" xml:space="preserve"><value>二步验证会话已过期，请重新登录。</value></data>
+  <data name="CodeRef_Item_3021" xml:space="preserve"><value>找回账号的会话已失效，请重新开始找回。</value></data>
+  <data name="CodeRef_Item_3022" xml:space="preserve"><value>邮箱确认失败次数过多，请重新发起验证。</value></data>
+  <data name="CodeRef_Item_4001" xml:space="preserve"><value>请求过于频繁，请稍后再试。</value></data>
+  <data name="CodeRef_Item_4002" xml:space="preserve"><value>已达到账号当日操作上限，请等待次日重置。</value></data>
+  <data name="CodeRef_Item_4003" xml:space="preserve"><value>另一个操作正在执行，请等待完成。</value></data>
+  <data name="CodeRef_Item_4004" xml:space="preserve"><value>服务资源额度暂时不足，请稍后重试。</value></data>
+  <data name="CodeRef_Item_4005" xml:space="preserve"><value>连接过于频繁，请稍后重新连接。</value></data>
+  <data name="CodeRef_Item_4006" xml:space="preserve"><value>目标设备不在线，请检查设备电源和网络。</value></data>
+  <data name="CodeRef_Item_4007" xml:space="preserve"><value>目标设备未开放远控，请在被控端启用。</value></data>
+  <data name="CodeRef_Item_4008" xml:space="preserve"><value>不能远控本机，请选择其他设备。</value></data>
+  <data name="CodeRef_Item_4009" xml:space="preserve"><value>远控会话重复，请检查已有连接。</value></data>
+  <data name="CodeRef_Item_4010" xml:space="preserve"><value>信令数据不符合协议，请检查双方版本。</value></data>
+  <data name="CodeRef_Item_4011" xml:space="preserve"><value>目标设备未允许远程电源操作。</value></data>
+  <data name="CodeRef_Item_4012" xml:space="preserve"><value>目标设备不支持此电源操作。</value></data>
+  <data name="CodeRef_Item_4013" xml:space="preserve"><value>电源操作处于冷却期，请稍后重试。</value></data>
+  <data name="CodeRef_Item_4014" xml:space="preserve"><value>修改名称过于频繁，请等待冷却结束。</value></data>
+  <data name="CodeRef_Item_4015" xml:space="preserve"><value>修改头像过于频繁，请等待冷却结束。</value></data>
+  <data name="CodeRef_Item_4016" xml:space="preserve"><value>更换邮箱处于冷却期，请稍后重试。</value></data>
+  <data name="CodeRef_Item_4017" xml:space="preserve"><value>重置密码处于冷却期，请稍后重试。</value></data>
+  <data name="CodeRef_Item_4018" xml:space="preserve"><value>快捷启动未启用，请在目标设备开启。</value></data>
+  <data name="CodeRef_Item_4019" xml:space="preserve"><value>未找到启动项，请检查程序路径或重新添加。</value></data>
+  <data name="CodeRef_Item_4020" xml:space="preserve"><value>快捷启动项已达上限，请先移除不用的项目。</value></data>
+  <data name="CodeRef_Item_4021" xml:space="preserve"><value>目标设备不支持快捷启动，请检查平台与版本。</value></data>
+  <data name="CodeRef_Item_4022" xml:space="preserve"><value>登录密钥已达上限，请先撤销不用的密钥。</value></data>
+  <data name="CodeRef_Item_4023" xml:space="preserve"><value>客户端版本不受支持，请升级客户端。</value></data>
+  <data name="CodeRef_Item_4024" xml:space="preserve"><value>设备标识冲突，请检查是否有重复实例。</value></data>
+  <data name="CodeRef_Item_4025" xml:space="preserve"><value>更换恢复邮箱处于冷却期，请稍后重试。</value></data>
+  <data name="CodeRef_Item_4026" xml:space="preserve"><value>今日注册名额已满，请等待次日重置。</value></data>
+  <data name="CodeRef_Item_4027" xml:space="preserve"><value>按键方案数量已达上限，请移除不用的方案。</value></data>
+  <data name="CodeRef_Item_4028" xml:space="preserve"><value>双方设备间已有反向连接，请先断开该连接。</value></data>
+  <data name="CodeRef_Item_4029" xml:space="preserve"><value>今日按键方案分享次数已达上限。</value></data>
+  <data name="CodeRef_Item_4030" xml:space="preserve"><value>今日公共按键方案上传次数已达上限。</value></data>
+  <data name="CodeRef_Item_4031" xml:space="preserve"><value>按键文本未通过审核，请修改名称后再提交。</value></data>
+  <data name="CodeRef_Item_5001" xml:space="preserve"><value>服务内部发生错误，请保留错误码和发生时间。</value></data>
+  <data name="CodeRef_Item_5002" xml:space="preserve"><value>服务器配置不完整，请联系服务管理员。</value></data>
+  <data name="CodeRef_Item_5003" xml:space="preserve"><value>服务器未配置人机验证，请联系服务管理员。</value></data>
+  <data name="CodeRef_Item_5004" xml:space="preserve"><value>服务器未配置邮件发送服务，请联系服务管理员。</value></data>
+  <data name="CodeRef_Item_5005" xml:space="preserve"><value>邮件提交失败，请稍后重试。</value></data>
+  <data name="CodeRef_Item_5006" xml:space="preserve"><value>邮件服务器响应超时，请稍后核对收件情况。</value></data>
+  <data name="CodeRef_Item_5007" xml:space="preserve"><value>服务器未配置此第三方登录方式，请更换登录方式。</value></data>
+  <data name="CodeRef_Item_5008" xml:space="preserve"><value>邮件被收件服务器拒收，请核对邮箱地址或更换验证方式。</value></data>
+  <data name="CodeRef_Item_CP_000" xml:space="preserve"><value>请求未能完成，请检查网络并重试。</value></data>
+  <data name="CodeRef_Item_CP_400" xml:space="preserve"><value>输入参数不正确，请检查必填项和格式。</value></data>
+  <data name="CodeRef_Item_CP_401" xml:space="preserve"><value>身份验证失败或会话已过期，请重新验证。</value></data>
+  <data name="CodeRef_Item_CP_403" xml:space="preserve"><value>当前操作未获授权，请核对权限和验证信息。</value></data>
+  <data name="CodeRef_Item_CP_404" xml:space="preserve"><value>未找到请求的资源，请刷新后确认是否仍存在。</value></data>
+  <data name="CodeRef_Item_CP_409" xml:space="preserve"><value>数据已发生变化，请刷新并重新确认。</value></data>
+  <data name="CodeRef_Item_CP_429" xml:space="preserve"><value>请求过于频繁，请稍后再试。</value></data>
+  <data name="CodeRef_Item_CP_500" xml:space="preserve"><value>服务内部发生错误，请保留错误码和发生时间。</value></data>
+  <data name="CodeRef_Item_CP_503" xml:space="preserve"><value>此服务暂时不可用，请稍后重试或联系管理员。</value></data>
+  <data name="CodeRef_Item_CP_1015" xml:space="preserve"><value>密码不能与账号相同，请更换密码。</value></data>
+  <data name="CodeRef_Item_CP_4026" xml:space="preserve"><value>今日注册名额已满，请等待次日重置。</value></data>
+  <data name="CodeRef_Item_RP_000" xml:space="preserve"><value>请求未能完成，请检查网络并重试。</value></data>
+  <data name="CodeRef_Item_RP_400" xml:space="preserve"><value>输入参数不正确，请检查必填项和格式。</value></data>
+  <data name="CodeRef_Item_RP_401" xml:space="preserve"><value>身份验证失败或会话已过期，请重新验证。</value></data>
+  <data name="CodeRef_Item_RP_403" xml:space="preserve"><value>当前操作未获授权，请核对权限和验证信息。</value></data>
+  <data name="CodeRef_Item_RP_404" xml:space="preserve"><value>未找到请求的资源，请刷新后确认是否仍存在。</value></data>
+  <data name="CodeRef_Item_RP_405" xml:space="preserve"><value>请求方式不受支持，请更新客户端。</value></data>
+  <data name="CodeRef_Item_RP_409" xml:space="preserve"><value>数据已发生变化，请刷新并重新确认。</value></data>
+  <data name="CodeRef_Item_RP_410" xml:space="preserve"><value>请求的资源或操作已失效，请重新发起。</value></data>
+  <data name="CodeRef_Item_RP_411" xml:space="preserve"><value>缺少请求长度，请重新选择文件上传。</value></data>
+  <data name="CodeRef_Item_RP_413" xml:space="preserve"><value>内容超过大小限制，请压缩文件或减少提交内容。</value></data>
+  <data name="CodeRef_Item_RP_415" xml:space="preserve"><value>不支持此内容类型，请选择支持的格式。</value></data>
+  <data name="CodeRef_Item_RP_426" xml:space="preserve"><value>客户端版本不受支持，请升级客户端。</value></data>
+  <data name="CodeRef_Item_RP_429" xml:space="preserve"><value>请求过于频繁，请稍后再试。</value></data>
+  <data name="CodeRef_Item_RP_500" xml:space="preserve"><value>服务内部发生错误，请保留错误码和发生时间。</value></data>
+  <data name="CodeRef_Item_RP_502" xml:space="preserve"><value>上游服务不可用，请稍后重试。</value></data>
+  <data name="CodeRef_Item_RP_503" xml:space="preserve"><value>此服务暂时不可用，请稍后重试或联系管理员。</value></data>
+  <data name="CodeRef_Item_RP_1015" xml:space="preserve"><value>密码不能与账号相同，请更换密码。</value></data>
+  <data name="CodeRef_Item_RP_2001" xml:space="preserve"><value>数据已发生变化，请刷新并重新确认。</value></data>
+  <data name="CodeRef_Item_RP_2003" xml:space="preserve"><value>文件路径不符合要求，请检查文件名和目录。</value></data>
+  <data name="CodeRef_Item_RP_2004" xml:space="preserve"><value>存储桶尚未绑定或不可用，请检查绑定状态。</value></data>
+  <data name="CodeRef_Item_RP_2005" xml:space="preserve"><value>存储服务请求失败，请核对访问权限和网络。</value></data>
+  <data name="CodeRef_Item_RP_2006" xml:space="preserve"><value>上传文件的大小或分块超出限制。</value></data>
+  <data name="CodeRef_Item_RP_2007" xml:space="preserve"><value>上传缓存容量不足，请稍后重试。</value></data>
+  <data name="CodeRef_Item_RP_2008" xml:space="preserve"><value>上传凭据或暂存文件已过期，请重新上传。</value></data>
+  <data name="CodeRef_Item_RP_2009" xml:space="preserve"><value>存储对象内容冲突，请核对文件摘要。</value></data>
+  <data name="CodeRef_Item_RP_2101" xml:space="preserve"><value>Windows发布包或版本格式不正确，请检查文件规范。</value></data>
+  <data name="CodeRef_Item_RP_2102" xml:space="preserve"><value>压缩包内的路径或文件大小异常，请重新打包。</value></data>
+  <data name="CodeRef_Item_RP_2103" xml:space="preserve"><value>Windows程序架构与所选平台不匹配。</value></data>
+  <data name="CodeRef_Item_RP_2104" xml:space="preserve"><value>发布签名服务未就绪，请检查签名配置。</value></data>
+  <data name="CodeRef_Item_RP_2105" xml:space="preserve"><value>发布版本过旧或已有其他更改，请刷新版本信息。</value></data>
+  <data name="CodeRef_Item_RP_2111" xml:space="preserve"><value>安装包格式与所选平台不匹配。</value></data>
+  <data name="CodeRef_Item_RP_2120" xml:space="preserve"><value>上传内容校验失败，请检查文件完整性后重新上传。</value></data>
+  <data name="CodeRef_Item_RP_2121" xml:space="preserve"><value>文件处理服务通信或响应校验失败，请检查处理服务。</value></data>
+  <data name="CodeRef_Item_RP_3004" xml:space="preserve"><value>人机验证未通过，请重新完成验证。</value></data>
+  <data name="CodeRef_Item_RP_3006" xml:space="preserve"><value>二步验证未通过，请核对验证码和设备时间。</value></data>
+  <data name="CodeRef_Item_AP_000" xml:space="preserve"><value>请求未能完成，请检查网络并重试。</value></data>
+  <data name="CodeRef_Item_AP_400" xml:space="preserve"><value>输入参数不正确，请检查必填项和格式。</value></data>
+  <data name="CodeRef_Item_AP_401" xml:space="preserve"><value>身份验证失败或会话已过期，请重新验证。</value></data>
+  <data name="CodeRef_Item_AP_403" xml:space="preserve"><value>当前操作未获授权，请核对权限和验证信息。</value></data>
+  <data name="CodeRef_Item_AP_404" xml:space="preserve"><value>未找到请求的资源，请刷新后确认是否仍存在。</value></data>
+  <data name="CodeRef_Item_AP_409" xml:space="preserve"><value>数据已发生变化，请刷新并重新确认。</value></data>
+  <data name="CodeRef_Item_AP_413" xml:space="preserve"><value>内容超过大小限制，请压缩文件或减少提交内容。</value></data>
+  <data name="CodeRef_Item_AP_429" xml:space="preserve"><value>请求过于频繁，请稍后再试。</value></data>
+  <data name="CodeRef_Item_AP_500" xml:space="preserve"><value>服务内部发生错误，请保留错误码和发生时间。</value></data>
+  <data name="CodeRef_Item_AP_503" xml:space="preserve"><value>此服务暂时不可用，请稍后重试或联系管理员。</value></data>
 </root>

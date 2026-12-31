@@ -208,6 +208,12 @@ class PlatformBridge {
     return (res == null || res.isEmpty) ? null : res;
   }
 
+  Future<bool> openAgreementWebView(Uri document, String title) async =>
+      await _invoke<bool>('openAgreementWebView', {
+        'url': document.toString(),
+        'title': title,
+      }) ?? false;
+
   Future<bool> openFeedbackWebView(FeedbackEntry entry, String title) async =>
       await _invoke<bool>('openFeedbackWebView', {
         'title': title,
@@ -439,6 +445,9 @@ class PlatformBridge {
 
   Future<void> performPowerAction(String action) =>
       _invoke<void>('performPowerAction', {'action': action});
+
+  Future<bool> requestSystemSignOut() async =>
+      await _invoke<bool>('requestSystemSignOut') ?? false;
 
   Future<String?> getAppVersion() async {
     final raw = (await _invoke<String>('getAppVersion'))?.trim();

@@ -4,8 +4,7 @@ import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:osmium_network/terminal_manager.dart';
-import 'package:osmium_mobile/ui/session/terminal_labels.dart';
+import 'package:osmium_mobile/ui/session/mobile_terminal.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter_miuix/miuix.dart';
 
@@ -52,6 +51,7 @@ class ControlPanelSheet extends StatefulWidget {
     required this.onClose,
     required this.onDisconnect,
     this.onOpenPortMapping,
+    this.onPowerAction,
     this.touchEnabled = false,
     this.activeTouchPresetName,
     this.onTouchEnabledChanged,
@@ -73,6 +73,7 @@ class ControlPanelSheet extends StatefulWidget {
   final VoidCallback onClose;
   final VoidCallback onDisconnect;
   final VoidCallback? onOpenPortMapping;
+  final ValueChanged<String>? onPowerAction;
   final bool touchEnabled;
   final String? activeTouchPresetName;
   final ValueChanged<bool>? onTouchEnabledChanged;
@@ -92,6 +93,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   double _dragExtent = 0;
 
   _PendingPower? _confirm;
+  bool _openingFloatingWindow = false;
   bool _volumeOpen = false;
   _PanelPage _page = _PanelPage.main;
   _PanelPage _networkDetailOrigin = _PanelPage.more;
@@ -343,7 +345,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                     onConfirm: () {
                       if (_confirm != pending) return;
                       OsmiumHaptics.confirm();
-                      widget.controller.sendSystemAction(pending.code);
+                      widget.onPowerAction?.call(pending.name);
                       setState(() => _confirm = null);
                       widget.onClose();
                     },
@@ -526,6 +528,18 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           onTap: widget.onDisconnect,
         ),
       ),
+      if (Platform.isAndroid)
+        SizedBox(
+          width: 72,
+          child: SessionQuickTile(
+            icon: Icons.picture_in_picture_alt_rounded,
+            label: context.l10n.remoteFloatWindow,
+            active: _openingFloatingWindow,
+            onTap: ctrl.canOpenFloatingWindow && !_openingFloatingWindow
+                ? _openFloatingWindow
+                : null,
+          ),
+        ),
       SizedBox(
         width: 72,
         child: SessionQuickTile(
@@ -571,9 +585,9 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
             icon: Icons.terminal_rounded,
             label: context.l10n.termTitle,
             onTap: ctrl.terminalLink == null ? null : () {
-              final labels = terminalLabels(context);
+              final navigator = Navigator.of(context);
               widget.onClose();
-              unawaited(openTerminals(context, () => ctrl.terminalLink, labels));
+              unawaited(openMobileTerminal(navigator.context, ctrl));
             },
           ),
         ),
@@ -1276,6 +1290,60 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
     );
   }
 
+  Future<void> _openFloatingWindow() async {
+    final ctrl = widget.controller;
+    final texture = ctrl.textureId;
+    if (_openingFloatingWindow || texture == null || !ctrl.canOpenFloatingWindow) return;
+    bool current() => mounted && widget.visible && ctrl == widget.controller &&
+        ctrl.textureId == texture && ctrl.canOpenFloatingWindow;
+    setState(() => _openingFloatingWindow = true);
+    try {
+      final bridge = ctrl.platformBridge;
+      if (!await bridge.floatingPermission()) {
+        if (!mounted || !current()) return;
+        final allow = await showMiuixConfirmDialog(
+          context: context,
+          title: context.l10n.remoteFloatPermission,
+          message: context.l10n.remoteFloatPermissionHint,
+          confirmLabel: context.l10n.remoteFloatOpenSettings,
+          cancelLabel: context.l10n.actionCancel,
+        );
+        if (!allow || !current()) return;
+        if (!await bridge.floatingPermission(request: true)) {
+          if (mounted && current()) showMiuixToast(context, context.l10n.remoteFloatDenied);
+          return;
+        }
+      }
+      if (!current()) return;
+      final size = widget.signals.video.value.size;
+      final opened = await ctrl.openFloatingWindow(texture, size.width.round(), size.height.round());
+      if (!mounted || ctrl != widget.controller || ctrl.textureId != texture) return;
+      if (opened) {
+        widget.onClose();
+      } else {
+        showMiuixToast(context, context.l10n.remoteFloatFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _openingFloatingWindow = false);
+    }
+  }
+
+  Future<void> _changeSignOut(bool value) async {
+    final ctrl = widget.controller;
+    if (!ctrl.canSetSignOutAfterSession) return;
+    if (value && !await showMiuixConfirmDialog(
+      context: context,
+      title: context.l10n.sessionSignOut,
+      message: context.l10n.sessionSignOutConfirm,
+      cancelLabel: context.l10n.actionCancel,
+      confirmLabel: context.l10n.actionConfirm,
+      destructive: true,
+    )) {
+      return;
+    }
+    if (mounted && widget.controller == ctrl) ctrl.setSignOutAfterSession(value);
+  }
+
   Future<void> _configureLockPin() async {
     final ctrl = widget.controller;
     final store = ctrl.lockPinStore;
@@ -1320,6 +1388,7 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
   /// stacked charcoal rounded action cards.
   Widget _buildMorePage(bool isLandscape, EdgeInsets pad) {
     final ctrl = widget.controller;
+    final canPower = widget.onPowerAction != null && !ctrl.viewOnly && !ctrl.isExtendedDisplay;
     final isZh = Localizations.localeOf(context).languageCode == 'zh';
 
     void sendAndClose(int code) {
@@ -1478,6 +1547,20 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
           const SizedBox(height: 10),
 
           // Card 7: System actions
+          if (!ctrl.viewOnlyLocked && !ctrl.isExtendedDisplay) ...[
+            _MoreSwitchCard(
+              icon: Icons.logout_rounded,
+              title: context.l10n.sessionSignOut,
+              subtitle: !ctrl.canSetSignOutAfterSession
+                  ? context.l10n.sessionSignOutUnavailable
+                  : ctrl.signOutPending
+                  ? context.l10n.sessionSignOutPending
+                  : context.l10n.sessionSignOutHint,
+              value: ctrl.canSetSignOutAfterSession && ctrl.signOutAfterSession,
+              onChanged: ctrl.canSetSignOutAfterSession ? _changeSignOut : null,
+            ),
+            const SizedBox(height: 10),
+          ],
           if (!ctrl.viewOnlyLocked) SessionGroup(
             padding: const EdgeInsets.all(10),
             children: [
@@ -1519,8 +1602,8 @@ class _ControlPanelSheetState extends State<ControlPanelSheet>
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Row(
+              if (canPower) const SizedBox(height: 8),
+              if (canPower) Row(
                 children: [
                   Expanded(
                     child: SessionGroupButton(
@@ -1808,12 +1891,11 @@ class _MoreSwitchCard extends StatelessWidget {
 }
 
 enum _PendingPower {
-  restart(4, Icons.restart_alt_rounded),
-  shutdown(5, Icons.power_settings_new_rounded);
+  restart(Icons.restart_alt_rounded),
+  shutdown(Icons.power_settings_new_rounded);
 
-  const _PendingPower(this.code, this.icon);
+  const _PendingPower(this.icon);
 
-  final int code;
   final IconData icon;
 
   String get verb => switch (this) {

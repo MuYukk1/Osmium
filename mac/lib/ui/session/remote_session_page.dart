@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:osmium_network/crash_reports.dart';
 import 'package:osmium_network/session_hint.dart';
 import 'package:osmium_network/remote_ink.dart';
 import 'ink_labels.dart';
@@ -205,6 +206,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   @override
   void initState() {
     super.initState();
+    CrashReports.track(CrashActivity.sessionOpening);
     final window = widget.window;
     final app = _app;
     final settings = widget.windowSettings ?? app!.settings;
@@ -776,6 +778,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
 
   @override
   void dispose() {
+    CrashReports.track(CrashActivity.sessionClosing);
     _launchFailureExit?.cancel();
     _releaseQuickLaunch();
     _geometryRetry?.cancel();
@@ -1319,6 +1322,26 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       );
     }
 
+    Future<void> changeSignOut() async {
+      final enable = !_session.signOutAfterSession;
+      if (enable && !await showOsmiumConfirm(
+        context,
+        title: context.l10n.sessionSignOut,
+        message: context.l10n.sessionSignOutConfirm,
+        confirmLabel: context.l10n.actionConfirm,
+        cancelLabel: context.l10n.actionCancel,
+        destructive: true,
+      )) {
+        return;
+      }
+      if (!mounted || _closing || !_session.canSetSignOutAfterSession) return;
+      _session.setSignOutAfterSession(enable);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      if (mounted && !_closing && _session.signOutPending) {
+        OsmiumToast.show(context, context.l10n.sessionSignOutPending);
+      }
+    }
+
     Future<void> power(String command, String label) async {
       if (peer == null ||
           !await showOsmiumConfirm(
@@ -1688,6 +1711,14 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               _item(
                 context.l10n.lockPinMenu,
                 () => unawaited(_configureLockPin()),
+              ),
+            if (!_session.viewOnlyLocked)
+              _item(
+                _session.canSetSignOutAfterSession
+                    ? context.l10n.sessionSignOut
+                    : context.l10n.sessionSignOutUnavailable,
+                _session.canSetSignOutAfterSession ? () => unawaited(changeSignOut()) : null,
+                selected: _session.canSetSignOutAfterSession && _session.signOutAfterSession,
               ),
             _item(
               context.l10n.inkMode,

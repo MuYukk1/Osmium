@@ -19,7 +19,12 @@ class CrashLog {
 
     final previousFlutterHandler = FlutterError.onError;
     FlutterError.onError = (details) {
-      CrashReports.capture(details.exception, details.stack, fatal: false);
+      CrashReports.capture(
+        details.exception,
+        details.stack,
+        fatal: false,
+        library: details.library,
+      );
       _write(
         log,
         'FlutterError',

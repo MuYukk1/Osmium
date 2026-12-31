@@ -1,8 +1,8 @@
 Osmium
-Copyright (c) 2026 Dev. CodeCubist
+Copyright (c) 2026-2027 Dev. CodeCubist
 
 Osmium for HarmonyOS NEXT
-Copyright (c) 2026 Osmium Team
+Copyright (c) 2026-2027 Osmium Team
 
 Osmium is distributed under the Apache License, Version 2.0.
 Third-party components retain their respective licenses.

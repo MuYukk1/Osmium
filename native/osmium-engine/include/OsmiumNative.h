@@ -319,6 +319,8 @@ OSMIUM_API int32_t Osmium_IsSystemServiceRunning(void);
 
 OSMIUM_API int32_t Osmium_GetConnectedGamepads(OsmiumGamepadInfo* outGamepads, int32_t maxCount);
 OSMIUM_API int32_t Osmium_PollGamepadState(int32_t joystickIndex, OsmiumGamepadLiveState* outState);
+OSMIUM_API int32_t Osmium_GetGamepadMappingForId(int32_t instanceId, char* output, int32_t capacity);
+OSMIUM_API int32_t Osmium_PollGamepadForId(int32_t instanceId, OsmiumGamepadLiveState* raw, OsmiumGamepadLiveState* mapped);
 OSMIUM_API int32_t Osmium_AddGamepadMapping(const char* mappingString);
 
 

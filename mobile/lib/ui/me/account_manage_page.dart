@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:osmium_network/apple_authorization.dart';
 import 'package:osmium_network/hardware_keys.dart';
 import 'package:osmium_mobile/services/account/account_service.dart';
 import 'package:osmium_mobile/ui/auth/factor_dialogs.dart';
@@ -187,6 +186,7 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     final sess = _oauthBindSession;
     _oauthBindSession = null;
     if (cancelRemote && sess != null) {
+      unawaited(ref.read(accountServiceProvider).cancelNativeGoogle(sess));
       unawaited(
         ref
             .read(accountServiceProvider)
@@ -251,21 +251,21 @@ class _AccountManagePageState extends ConsumerState<AccountManagePage> {
     _stopOAuthBindPolling(cancelRemote: false);
     _oauthBindSession = session;
 
-    if (session.usesNativeApple) {
-      final service = ref.read(accountServiceProvider);
-      final outcome = await service.authorizeNativeApple(
-        session,
-        stillActive: () => mounted && _oauthBindSession == session,
-      );
-      if (!mounted || _oauthBindSession != session) return;
-      if (outcome == AppleAuthorizationResult.submitted) {
+    final service = ref.read(accountServiceProvider);
+    final outcome = await service.authorizeNative(
+      session,
+      stillActive: () => mounted && _oauthBindSession == session,
+    );
+    if (!mounted || _oauthBindSession != session) return;
+    if (outcome != NativeOAuthResult.browser) {
+      if (outcome == NativeOAuthResult.submitted) {
         await _pollOAuthBindOnce();
         if (!mounted || _oauthBindSession != session) return;
       }
       _stopOAuthBindPolling(cancelRemote: true);
       setState(() {
         _oauthBindBusy = false;
-        if (outcome != AppleAuthorizationResult.cancelled) {
+        if (outcome != NativeOAuthResult.cancelled) {
           _accountError = context.l10n.authorizationWasnTCompletedPleaseTryAgain;
         }
       });

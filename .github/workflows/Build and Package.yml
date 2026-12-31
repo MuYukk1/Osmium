@@ -249,12 +249,16 @@ jobs:
           }
           $dir = Get-Item -LiteralPath $outputDir
 
-          $requiredFiles = @(
+          $assets = Get-Content -LiteralPath 'src/Osmium.App/RuntimeAssets.txt'
+          $pages = git ls-files 'src/Osmium.App/*.xaml'
+          if ($LASTEXITCODE -ne 0 -or !$pages) { throw 'Could not enumerate WinUI resources' }
+          foreach ($page in $pages) {
+              $resource = [IO.Path]::ChangeExtension($page.Substring('src/Osmium.App/'.Length), 'xbf')
+              if ($resource -notin $assets) { throw "Missing runtime manifest entry for $resource" }
+          }
+          $requiredFiles = $assets + @(
               "Osmium.exe",
               "Osmium-cli.exe",
-              "OsmiumEngine.dll",
-              "Microsoft.WindowsAppRuntime.dll",
-              "Microsoft.WindowsAppRuntime.Insights.Resource.dll",
               "SDL3.dll",
               "avcodec-62.dll",
               "avutil-60.dll",
@@ -270,7 +274,7 @@ jobs:
           }
           foreach ($rel in $requiredFiles) {
               $full = Join-Path $dir.FullName $rel
-              if (-not (Test-Path $full)) {
+              if (-not (Test-Path -LiteralPath $full -PathType Leaf) -or (Get-Item -LiteralPath $full).Length -eq 0) {
                   Write-Output "::error::Missing required app output file: $full"
                   exit 1
               }

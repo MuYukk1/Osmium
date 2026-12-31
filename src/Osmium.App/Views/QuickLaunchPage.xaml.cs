@@ -473,10 +473,11 @@ public sealed partial class QuickLaunchPage : Page
 
         if (!string.IsNullOrWhiteSpace(app.IconData))
         {
+            var iconSize = SteamShortcut.GetId(app.ExePath) != null ? 36 : 46;
             var img = new Image
             {
-                Width = 46,
-                Height = 46,
+                Width = iconSize,
+                Height = iconSize,
                 Stretch = Stretch.Uniform,
                 HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center

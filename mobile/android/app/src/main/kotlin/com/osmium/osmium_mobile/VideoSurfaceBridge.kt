@@ -13,6 +13,7 @@ class VideoSurfaceBridge(
     private var requestedFrameRate = 0f
     private var currentSurfaceHandle: Long = 0L
     private var boundSurface: Surface? = null
+    private var floatingSurface: Surface? = null
 
     companion object {
         init {
@@ -33,7 +34,7 @@ class VideoSurfaceBridge(
             }
 
             override fun onSurfaceCleanup() {
-                if (producer !== prod) return
+                if (producer !== prod || floatingSurface != null) return
                 releaseNativeHandle()
                 updateFrameRate()
                 onSurfaceHandleChanged(0L)
@@ -48,7 +49,7 @@ class VideoSurfaceBridge(
     }
 
     private fun rebindSurface(prod: TextureRegistry.SurfaceProducer, force: Boolean = false) {
-        if (!rendering || producer !== prod) return
+        if (!rendering || producer !== prod || floatingSurface != null) return
         val surf = prod.surface
         if (!surf.isValid || (!force && surf === boundSurface && currentSurfaceHandle != 0L)) return
         releaseNativeHandle()
@@ -58,9 +59,36 @@ class VideoSurfaceBridge(
         onSurfaceHandleChanged(currentSurfaceHandle)
     }
 
+    fun ownsTexture(textureId: Long): Boolean = producer?.id() == textureId
+
+    fun showFloatingSurface(textureId: Long, surface: Surface): Boolean {
+        if (!ownsTexture(textureId) || !surface.isValid || floatingSurface != null) return false
+        val handle = nativeRegisterSurface(surface)
+        if (handle == 0L) return false
+        releaseNativeHandle()
+        floatingSurface = surface
+        boundSurface = surface
+        currentSurfaceHandle = handle
+        updateFrameRate()
+        onSurfaceHandleChanged(handle)
+        return true
+    }
+
+    fun hideFloatingSurface(surface: Surface) {
+        if (floatingSurface !== surface) return
+        floatingSurface = null
+        releaseNativeHandle()
+        if (rendering) producer?.let { rebindSurface(it) }
+        if (currentSurfaceHandle == 0L) {
+            updateFrameRate()
+            onSurfaceHandleChanged(0L)
+        }
+    }
+
     fun setRendering(enabled: Boolean) {
         if (rendering == enabled) return
         rendering = enabled
+        if (floatingSurface != null) return
         if (enabled) {
             producer?.let { rebindSurface(it) }
         } else {
@@ -105,6 +133,7 @@ class VideoSurfaceBridge(
         val old = producer
         if (textureId != null && old?.id() != textureId) return
         producer = null
+        floatingSurface = null
         requestedFrameRate = 0f
         releaseNativeHandle()
         updateFrameRate()

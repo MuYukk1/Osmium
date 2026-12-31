@@ -1,0 +1,5 @@
+<resources>
+    <string name="remote_float_move">Drag to move the remote window</string>
+    <string name="remote_float_size">Resize the remote window</string>
+    <string name="remote_float_restore">Return to full screen</string>
+</resources>

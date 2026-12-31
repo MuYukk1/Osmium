@@ -419,6 +419,29 @@ class RemoteSessionController extends ChangeNotifier {
 
   void _saveProfile() => onProfileChanged?.call(profile);
 
+  bool get _canSendSignOut =>
+      !isExtendedDisplay && !_viewOnlyLocked &&
+      (_terminalEncryption || _lanChannel != null) &&
+      _request?.targetDeviceId.isNotEmpty == true;
+
+  bool get canSetSignOutAfterSession =>
+      !_disposed && !_cancelling && !_viewOnly && !viewOnlyLocked &&
+      _sessionEstablished && _hasReceivedFirstFrame && _canSendSignOut &&
+      _auxChannel?.acknowledgedSignOut != null;
+
+  bool get signOutAfterSession => profile.signOutAfterSession;
+
+  bool get signOutPending => canSetSignOutAfterSession &&
+      _auxChannel?.acknowledgedSignOut != signOutAfterSession;
+
+  void setSignOutAfterSession(bool value) {
+    if (!canSetSignOutAfterSession || value == signOutAfterSession) return;
+    profile.signOutAfterSession = value;
+    _saveProfile();
+    _sendAuxFeatureConfig();
+    notifyListeners();
+  }
+
   void saveOsdPosition(OsdPosition position, {required bool network}) {
     if (network) {
       if (profile.networkOsdPosition == position) return;
@@ -515,6 +538,9 @@ class RemoteSessionController extends ChangeNotifier {
   int? get textureId => _textureId;
 
   int _surfaceHandleId = 0;
+  bool _floatingActive = false;
+  bool _activityVisible = true;
+  bool _floatingDrag = false;
 
   SessionStatsSnapshot _stats = const SessionStatsSnapshot();
   SessionStatsSnapshot get stats => _stats;
@@ -702,6 +728,32 @@ class RemoteSessionController extends ChangeNotifier {
   int get orientationMode => _orientationMode;
   int _streamOrientationMode = 0;
   bool _layoutEditorLandscape = false;
+  bool _terminalVisible = false;
+  bool _resumeKeyboard = false;
+  bool _resumePointer = false;
+
+  bool enterTerminal() {
+    if (_terminalVisible || terminalLink == null || _disposed) return false;
+    _terminalVisible = true;
+    _resumeKeyboard = _physicalKeyboardActive;
+    _resumePointer = _pointerCaptureActive;
+    setPhysicalKeyboardActive(false);
+    if (_resumePointer) unawaited(platformBridge.setPointerCapture(false));
+    unawaited(platformBridge.setOrientationLock(1));
+    return true;
+  }
+
+  void leaveTerminal() {
+    if (!_terminalVisible) return;
+    _terminalVisible = false;
+    if (_disposed || _cancelling || _phase != SessionPhase.streaming) return;
+    unawaited(_applyStreamOrientation(_streamOrientationMode));
+    if (_resumeKeyboard) setPhysicalKeyboardActive(true);
+    if (_resumePointer && !viewOnlyLocked && !_hostStatus.requiresSecureDesktopInput) {
+      unawaited(platformBridge.setPointerCapture(true));
+    }
+  }
+
 
   AuxTransferProgressEvent? _lastTransferProgress;
   AuxTransferProgressEvent? get lastTransferProgress => _lastTransferProgress;
@@ -2979,6 +3031,10 @@ class RemoteSessionController extends ChangeNotifier {
       clearSessionClipboard: platformBridge.clearSessionClipboard,
       cancelPendingClipboardWrite: platformBridge.cancelPendingClipboardWrite,
     );
+    final policyChannel = _auxChannel!;
+    policyChannel.onSignOutAcknowledged = () {
+      if (!_disposed && !_cancelling && identical(_auxChannel, policyChannel)) notifyListeners();
+    };
     if (!viewOnlyLocked) {
       _portMapping = PortMappingClient(
         channel: _auxChannel!,
@@ -3435,9 +3491,74 @@ class RemoteSessionController extends ChangeNotifier {
     });
   }
 
+  bool get canOpenFloatingWindow =>
+      Platform.isAndroid && !_disposed && !_cancelling && !_floatingActive &&
+      _phase == SessionPhase.streaming && _hasReceivedFirstFrame &&
+      _sessionHandle != null && _textureId != null && !_terminalVisible &&
+      (_stats.videoWidth > 0 || _hostStatus.streamWidth > 0) &&
+      (_stats.videoHeight > 0 || _hostStatus.streamHeight > 0);
+
+  Future<bool> openFloatingWindow(int textureId, int width, int height) async {
+    if (!canOpenFloatingWindow || textureId != _textureId) return false;
+    cancelLockPin();
+    _releasePhysicalKeys();
+    _releaseMouseButtons();
+    if (_pointerCaptureActive) await platformBridge.setPointerCapture(false);
+    if (!canOpenFloatingWindow || textureId != _textureId) return false;
+    return platformBridge.showFloatingSession(textureId, width, height);
+  }
+
+  void _floatingInput(NativeFloatingInputEvent event) {
+    if (_disposed || _cancelling || event.textureId != _textureId || !Platform.isAndroid) return;
+    if (event.action == 'opened' || event.action == 'closed') {
+      _floatingActive = event.action == 'opened';
+      if (_floatingDrag) {
+        _floatingDrag = false;
+        _releaseMouseButtons();
+      }
+      setSessionVisible(_activityVisible);
+      notifyListeners();
+      return;
+    }
+    if (!_floatingActive || _viewOnly || viewOnlyLocked ||
+        _phase != SessionPhase.streaming || !_hasReceivedFirstFrame) {
+      if (_floatingDrag) {
+        _floatingDrag = false;
+        _releaseMouseButtons();
+      }
+      return;
+    }
+    final x = event.x.clamp(0.0, 1.0);
+    final y = event.y.clamp(0.0, 1.0);
+    switch (event.action) {
+      case 'tap':
+        sendMouseClick(1, x: x, y: y);
+      case 'right':
+        sendMouseClick(3, x: x, y: y);
+      case 'down':
+        sendAbsoluteMouse(x, y);
+        sendMouseButton(1, true);
+        _floatingDrag = true;
+      case 'move':
+        if (_floatingDrag) sendAbsoluteMouse(x, y);
+      case 'up':
+        if (_floatingDrag) {
+          sendAbsoluteMouse(x, y);
+          sendMouseButton(1, false);
+          _floatingDrag = false;
+        }
+      case 'wheel':
+        sendAbsoluteMouse(x, y);
+        sendExternalMouseWheel(dx: 0, dy: event.wheel);
+    }
+  }
+
   void _handleNativeInput(NativeInputEvent event) {
     if (_sessionHandle == null) return;
     switch (event) {
+      case NativeFloatingInputEvent():
+        _floatingInput(event);
+        break;
       case NativeRemoteDisconnectRequestedEvent(:final sessionId):
         if (sessionId == _sessionId && !_cancelling && !_disposed) {
           unawaited(onDisconnectRequested?.call() ?? disconnect());
@@ -3676,9 +3797,11 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   void setSessionVisible(bool visible) {
-    if (_disposed || _recovery.visible == visible) return;
-    _recovery.setVisible(visible, networkChanged: false);
-    if (!visible) {
+    _activityVisible = visible;
+    final watching = visible || _floatingActive;
+    if (_disposed || _recovery.visible == watching) return;
+    _recovery.setVisible(watching, networkChanged: false);
+    if (!watching) {
       _releasePhysicalKeys();
       _releaseMouseButtons();
       return;
@@ -3983,7 +4106,7 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   void setPhysicalKeyboardActive(bool active) {
-    if (active && viewOnlyLocked) return;
+    if (active && (viewOnlyLocked || _terminalVisible)) return;
     if (_physicalKeyboardActive == active) return;
     _physicalKeyboardActive = active;
     if (!active) {
@@ -4669,7 +4792,7 @@ class RemoteSessionController extends ChangeNotifier {
 
   Future<void> _applyStreamOrientation(int mode) {
     _streamOrientationMode = mode;
-    return platformBridge.setOrientationLock(_layoutEditorLandscape ? 2 : mode);
+    return platformBridge.setOrientationLock(_terminalVisible ? 1 : (_layoutEditorLandscape ? 2 : mode));
   }
 
   Future<void> setLayoutEditorLandscape(bool landscape) async {
@@ -4771,6 +4894,7 @@ class RemoteSessionController extends ChangeNotifier {
   void _sendAuxFeatureConfig() {
     if (_lanChannel != null && !_sessionEstablished) return;
     _auxChannel?.sendFeatureConfig(
+      signOutAfterSession: _canSendSignOut && signOutAfterSession,
       sharedClipboard: !_viewOnly && _settings.sharedClipboardEnabled,
       fileTransfer: !_viewOnly && _lanChannel == null && _settings.fileTransferEnabled,
       requestDesktopWallpaper: !_viewOnlyLocked && _lanChannel != null && onDesktopWallpaperReceived != null,
@@ -4960,6 +5084,8 @@ class RemoteSessionController extends ChangeNotifier {
   }
 
   Future<void> _releaseNative() async {
+    _floatingActive = false;
+    _floatingDrag = false;
     _lanChannel?.close();
     _lanChannel = null;
     _stopMic();

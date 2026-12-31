@@ -582,6 +582,15 @@ public static partial class NativeMethods
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_PollGamepadState(int joystickIndex, out OsmiumGamepadLiveState outState);
 
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static partial int Osmium_PollGamepadForId(int instanceId, out OsmiumGamepadLiveState raw,
+        out OsmiumGamepadLiveState mapped);
+
+    [LibraryImport(DllName)]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    public static unsafe partial int Osmium_GetGamepadMappingForId(int instanceId, byte* output, int capacity);
+
     [LibraryImport(DllName, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     public static partial int Osmium_AddGamepadMapping(

@@ -222,6 +222,9 @@
                         <TransitionCollection />
                     </Frame.ContentTransitions>
                 </Frame>
+                <InfoBar x:Name="ResourceNotice" IsOpen="False" Severity="Warning"
+                         Margin="24,16,24,0" VerticalAlignment="Top"
+                         FontFamily="{StaticResource AppGlobalFont}" />
             </Grid>
         </NavigationView>
 

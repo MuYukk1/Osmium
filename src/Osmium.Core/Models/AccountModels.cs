@@ -136,6 +136,7 @@ public static class OsmiumErrorCode
     public const int SmtpSendFailed = 5005;
     public const int SmtpTimeout = 5006;
     public const int OAuthNotConfigured = 5007;
+    public const int SmtpRecipientRejected = 5008;
 }
 
 public sealed class AccountApiEnvelope
@@ -421,6 +422,9 @@ public sealed class AccountLoginSessionData
 
 public sealed class AccountLtokenIssueData
 {
+    [JsonPropertyName("token_scope")]
+    public string TokenScope { get; set; } = string.Empty;
+
     [JsonPropertyName("avatar_review")]
     public AvatarReviewInfo? AvatarReview { get; set; }
 
@@ -1267,8 +1271,29 @@ public sealed class AccountBlacklistData
     } = [];
 }
 
+public sealed record SavedAccountInfo(string UserId, string Name, string EmailHint, string? Avatar, bool Current, bool Expired);
+
+public enum AccountChangeResult { Done, Unavailable, Expired, Busy }
+
+internal sealed class SavedAccountLogin
+{
+    public string Origin { get; set; } = string.Empty;
+    public string UserId { get; set; } = string.Empty;
+    public string DeviceId { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string EmailHint { get; set; } = string.Empty;
+    public string? Avatar { get; set; }
+    public string Stoken { get; set; } = string.Empty;
+    public long Expires { get; set; }
+}
+
 public sealed class AccountPersistedSession
 {
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal List<SavedAccountLogin>? SavedAccounts { get; set; }
+    public string? ServiceUrl { get; set; }
+    public string? DeviceId { get; set; }
+
     public string UserId
     {
         get;

@@ -1,4 +1,5 @@
 #include "osmium_plugin.h"
+#include "agreement_window.h"
 #include "feedback_window.h"
 #include "session_clipboard.h"
 
@@ -117,6 +118,52 @@ bool BoolArg(FlMethodCall* call, const char* key) {
 const char* StringArg(FlMethodCall* call, const char* key) {
   auto* value = Argument(call, key);
   return value && fl_value_get_type(value) == FL_VALUE_TYPE_STRING ? fl_value_get_string(value) : nullptr;
+}
+
+void RequestSessionSignOut(FlMethodCall* call) {
+  g_bus_get(G_BUS_TYPE_SESSION, nullptr, +[](GObject*, GAsyncResult* result, gpointer data) {
+    auto* pending = FL_METHOD_CALL(data);
+    g_autoptr(GDBusConnection) bus = g_bus_get_finish(result, nullptr);
+    const char* desktop = g_getenv("XDG_CURRENT_DESKTOP");
+    if (!bus || !desktop) {
+      RespondBool(pending, false);
+      g_object_unref(pending);
+      return;
+    }
+    g_autofree gchar* name = g_ascii_strdown(desktop, -1);
+    const char* service = "org.gnome.SessionManager";
+    const char* path = "/org/gnome/SessionManager";
+    const char* interface = service;
+    const char* method = "Logout";
+    GVariant* args = nullptr;
+    if (std::strstr(name, "kde") || std::strstr(name, "plasma")) {
+      service = interface = "org.kde.Shutdown";
+      path = "/Shutdown";
+      method = "logout";
+    } else if (std::strstr(name, "xfce")) {
+      service = "org.xfce.SessionManager";
+      interface = "org.xfce.Session.Manager";
+      path = "/org/xfce/SessionManager";
+      args = g_variant_new("(bb)", FALSE, FALSE);
+    } else if (std::strstr(name, "mate")) {
+      service = interface = "org.mate.SessionManager";
+      path = "/org/mate/SessionManager";
+      args = g_variant_new("(u)", 1u);
+    } else if (std::strstr(name, "gnome") || std::strstr(name, "cinnamon")) {
+      args = g_variant_new("(u)", 1u);
+    } else {
+      RespondBool(pending, false);
+      g_object_unref(pending);
+      return;
+    }
+    g_dbus_connection_call(bus, service, path, interface, method, args, nullptr,
+        G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, +[](GObject* source, GAsyncResult* reply, gpointer ptr) {
+          auto* request = FL_METHOD_CALL(ptr);
+          g_autoptr(GVariant) response = g_dbus_connection_call_finish(G_DBUS_CONNECTION(source), reply, nullptr);
+          RespondBool(request, response != nullptr);
+          g_object_unref(request);
+        }, pending);
+  }, g_object_ref(call));
 }
 
 void RevealInFileManager(const DesktopBridge& bridge, const char* path) {
@@ -429,6 +476,8 @@ void Methods(FlMethodChannel*, FlMethodCall* call, gpointer data) {
       }
     }
     Respond(call);
+  } else if (method == "openAgreementWebView") {
+    RespondBool(call, OpenAgreementWindow(bridge.window, StringArg(call, "title"), StringArg(call, "url")));
   } else if (method == "openFeedbackWebView") {
     if (!OpenFeedbackWindow(bridge.window, call, StringArg(call, "title"), StringArg(call, "ticket"),
                             StringArg(call, "target"), Argument(call, "payload"))) RespondBool(call, false);
@@ -460,6 +509,8 @@ void Methods(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   } else if (method == "showMainWindow") {
     gtk_window_present(bridge.window);
     Respond(call);
+  } else if (method == "requestSystemSignOut") {
+    RequestSessionSignOut(call);
   } else if (method == "hostSessionStarted" || method == "hostSessionEnded") {
     gtk_window_set_urgency_hint(bridge.window, method == "hostSessionStarted" && BoolArg(call, "notify"));
     Respond(call);

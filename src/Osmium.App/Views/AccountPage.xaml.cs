@@ -220,6 +220,7 @@ public sealed partial class AccountPage : Page
     {
         ApplyAgreementStrings();
         AccountTitleText.Text = LocalizationService.GetString("Acc_PageTitle");
+        BtnSwitchAccount.Content = LocalizationService.GetString("Acc_PickerTitle");
 
         ModeLoginTitleText.Text = LocalizationService.GetString("Acc_ModeLogin");
         ModeLoginDescText.Text = LocalizationService.GetString("Acc_ModeLoginDesc");
@@ -328,11 +329,24 @@ public sealed partial class AccountPage : Page
     {
         var acc = App.Engine.AccountService;
         bool loggedIn = acc.IsLoggedIn;
+        bool userChanged = _visibleUserId != acc.CurrentUserId;
+        _visibleUserId = acc.CurrentUserId;
+        BtnSwitchAccount.IsEnabled = CanPickAccount;
+        if (userChanged)
+        {
+            ++_oauthBindingsGen;
+            _avatarFadeStoryboard?.Stop();
+            _appliedAvatarDataUri = null;
+            AvatarImageBrush.ImageSource = null;
+            AvatarEllipse.Visibility = Visibility.Collapsed;
+            AvatarFallbackIcon.Visibility = Visibility.Visible;
+            ProfileUsernameBox.Text = acc.CurrentUsername;
+        }
 
         UnauthScrollViewer.Visibility = loggedIn ? Visibility.Collapsed : Visibility.Visible;
         LoggedInRootGrid.Visibility = loggedIn ? Visibility.Visible : Visibility.Collapsed;
 
-        if (!loggedIn)
+        if (!loggedIn || userChanged)
         {
             StopAvatarReview();
             _cachedRemoteHistory = null;
@@ -347,7 +361,10 @@ public sealed partial class AccountPage : Page
             _oauthBindingsLoading = false;
             _oauthBindingsFailed = false;
             ApplyOAuthBindingsUi();
+        }
 
+        if (!loggedIn)
+        {
             if (_inQrLoginFlow)
             {
                 ModeSelectCard.Visibility = Visibility.Collapsed;
@@ -459,6 +476,7 @@ public sealed partial class AccountPage : Page
         BtnManageTwoFa.IsEnabled = !hostControlled && !accountLocked && hasPassword && !_isBusy;
         BtnManageLoginKeys.IsEnabled = !hostControlled && !accountLocked && !_isBusy;
         BtnManageBlacklist.IsEnabled = !hostControlled && !_isBusy;
+        BtnSwitchAccount.IsEnabled = CanPickAccount;
         BtnLogout.IsEnabled = !hostControlled && !_isBusy;
         BtnDeleteAccount.IsEnabled = !hostControlled && !accountLocked && hasPassword && !_isBusy;
         ApplyOAuthBindingsUi();
@@ -496,6 +514,7 @@ public sealed partial class AccountPage : Page
 
             var bmp = new BitmapImage();
             await bmp.SetSourceAsync(stream);
+            if (App.Engine.AccountService.CurrentAvatarData != dataUri) return;
 
             _appliedAvatarDataUri = dataUri;
             _avatarFadeStoryboard?.Stop();
@@ -527,6 +546,7 @@ public sealed partial class AccountPage : Page
         }
         catch
         {
+            if (App.Engine.AccountService.CurrentAvatarData != dataUri) return;
             _avatarFadeStoryboard?.Stop();
             _avatarFadeStoryboard = null;
             _appliedAvatarDataUri = null;

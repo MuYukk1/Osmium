@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' show max, min;
 import 'dart:typed_data';
+import 'package:osmium_network/session_sign_out.dart';
 
 import 'package:osmium_clipboard/clipboard_control.dart';
 import 'package:osmium_clipboard/clipboard_source.dart';
@@ -384,6 +385,10 @@ class AuxTransferChannel {
   final bool clipboardOnly;
   int _nextId;
   int _configSeq = 0;
+  bool acceptSessionSignOut = false;
+  bool signOutAfterSession = false;
+  bool? acknowledgedSignOut;
+  void Function()? onSignOutAcknowledged;
   int _lastPeerConfigSeq = -1;
   Uint8List? _featureConfig;
   int _nextConfigSendMs = 0;
@@ -427,6 +432,7 @@ class AuxTransferChannel {
       clipboardPeerReady && (_peerClipboardInfo!.features & _clipboardPasteAckFeature) != 0;
   bool get peerSupportsRawClipboard => _localClipboardUuid != null && _peerClipboardInfo != null;
   bool _receivedConfigAck = false;
+  int _ackedConfigSeq = -1;
   bool get clipboardPeerReady => !_disposed && peerSupportsRawClipboard &&
       (_isHost ? _lastPeerConfigSeq >= 0 : _receivedConfigAck);
 
@@ -517,7 +523,10 @@ class AuxTransferChannel {
   }
 
   void _sendFeatureConfigAck(int seq) {
-    final packet = _clipboardConfigPacket(6);
+    var packet = _clipboardConfigPacket(6);
+    if (_isHost && acceptSessionSignOut) {
+      packet = SessionSignOut.append(packet, 6, signOutAfterSession);
+    }
     ByteData.sublistView(packet)
       ..setUint8(0, _kindFeatureConfigAck)
       ..setUint32(1, seq, Endian.little)
@@ -663,6 +672,7 @@ class AuxTransferChannel {
   void sendFeatureConfig({
     required bool sharedClipboard,
     required bool fileTransfer,
+    bool signOutAfterSession = false,
     FileTransferDirection direction = FileTransferDirection.bidirectional,
     int maxFileMb = 512,
     int clipboardInlineLimitBytes = _defaultInlineMiB * _mebibyte,
@@ -676,7 +686,10 @@ class AuxTransferChannel {
     }
     _clipboardEnabled = sharedClipboard;
     _fileEnabled = fileTransfer;
-    if (!_isHost) _fileDirection = direction;
+    if (!_isHost) {
+      _fileDirection = direction;
+      this.signOutAfterSession = signOutAfterSession;
+    }
     _maxFileBytes = maxFileMb.clamp(1, 8192) * 1024 * 1024;
     final inlineLimit = (clipboardInlineLimitBytes ~/ _mebibyte).clamp(0, 64);
     final limitChanged = inlineLimit != _localInlineMiB;
@@ -690,7 +703,7 @@ class AuxTransferChannel {
   }
 
   void _publishFeatureConfig() {
-    final packet = _clipboardConfigPacket(12);
+    final packet = SessionSignOut.append(_clipboardConfigPacket(12), 12, signOutAfterSession);
     ByteData.sublistView(packet)
       ..setUint8(0, _kindFeatureConfig)
       ..setUint32(1, ++_configSeq, Endian.little)
@@ -1248,6 +1261,7 @@ class AuxTransferChannel {
           final seq = config.getUint32(1, Endian.little);
           if (_isHost && seq > _lastPeerConfigSeq) {
             _lastPeerConfigSeq = seq;
+            signOutAfterSession = acceptSessionSignOut && SessionSignOut.read(data, 12) == true;
             final sharedClipboard = data[5] != 0;
             if (_clipboardEnabled && _peerClipboard != sharedClipboard) {
               onClipboardSharingChanged?.call(sharedClipboard);
@@ -1278,6 +1292,12 @@ class AuxTransferChannel {
                 _configSeq) {
           _hostAllowsFiles = data[5] != 0;
           _receivedConfigAck = true;
+          _ackedConfigSeq = _configSeq;
+          final signOut = SessionSignOut.read(data, 6);
+          if (acknowledgedSignOut != signOut) {
+            acknowledgedSignOut = signOut;
+            onSignOutAcknowledged?.call();
+          }
           _readPeerClipboard(data, 6);
           _nextConfigSendMs = DateTime.now().millisecondsSinceEpoch + 5000;
           _pruneTransfers();
@@ -1865,7 +1885,7 @@ class AuxTransferChannel {
     final now = DateTime.now().millisecondsSinceEpoch;
     _expireClipboardRanges(now);
     if (_featureConfig != null && now >= _nextConfigSendMs) {
-      _sendFeatureConfig(now, _hostAllowsFiles == null ? 500 : 5000);
+      _sendFeatureConfig(now, _ackedConfigSeq == _configSeq ? 5000 : 500);
     }
     _finished.removeWhere((_, completion) => now - completion.$2 >= 20000);
     _finishedPortPackets.removeWhere(

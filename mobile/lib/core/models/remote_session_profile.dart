@@ -34,6 +34,7 @@ class RemoteSessionProfile {
     this.displayIndex,
     this.displayKey,
     this.privacyScreen,
+    this.signOutAfterSession = false,
     this.audioMuted,
     this.audioVolume,
     this.virtualSpeaker,
@@ -49,6 +50,7 @@ class RemoteSessionProfile {
   int? displayIndex;
   String? displayKey;
   bool? privacyScreen;
+  bool signOutAfterSession;
   bool? audioMuted;
 
   /// Controller-side playback level, 0..1.
@@ -119,6 +121,7 @@ class RemoteSessionProfile {
     'displayIndex': ?displayIndex,
     'displayKey': ?displayKey,
     'privacyScreen': ?privacyScreen,
+    'signOutAfterSession': signOutAfterSession,
     'audioMuted': ?audioMuted,
     'audioVolume': ?audioVolume,
     'virtualSpeaker': ?virtualSpeaker,
@@ -155,6 +158,7 @@ class RemoteSessionProfile {
       displayIndex: (json['displayIndex'] as num?)?.toInt(),
       displayKey: json['displayKey'] as String?,
       privacyScreen: json['privacyScreen'] as bool?,
+      signOutAfterSession: json['signOutAfterSession'] == true,
       audioMuted: json['audioMuted'] as bool?,
       audioVolume: (json['audioVolume'] as num?)?.toDouble(),
       virtualSpeaker: json['virtualSpeaker'] as bool?,

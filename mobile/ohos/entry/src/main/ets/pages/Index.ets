@@ -3,6 +3,7 @@ import common from '@ohos.app.ability.common';
 import { webview } from '@kit.ArkWeb'
 import { SessionInput } from '../bridge/SessionInput'
 import { Verification } from '../bridge/Verification'
+import { AgreementWebView } from '../bridge/AgreementWebView'
 import { FeedbackWebView, FeedbackWebViewHost } from '../bridge/FeedbackWebView'
 import { FlutterPage } from '@ohos/flutter_ohos'
 
@@ -16,10 +17,13 @@ struct Index {
   @LocalStorageLink('viewId') viewId: string = "";
 
   @StorageLink('osmiumVerificationUrl') challenge: string = ''
+  @StorageLink('osmiumAgreementUrl') agreementUrl: string = ''
+  @StorageLink('osmiumAgreementTitle') agreementTitle: string = ''
   @StorageLink('osmiumFeedbackUrl') feedbackUrl: string = ''
   @StorageLink('osmiumFeedbackSuggest') feedbackSuggest: boolean = false
   @StorageLink('osmiumFeedbackPopupUrl') feedbackPopupUrl: string = ''
   private web = new webview.WebviewController()
+  private agreementWeb = new webview.WebviewController()
   private feedbackWeb = new webview.WebviewController()
   private feedbackPopupWeb = new webview.WebviewController()
   private feedbackHost = new FeedbackWebViewHost(this.context)
@@ -58,6 +62,24 @@ struct Index {
             })
         }
         .width('100%').height('100%').backgroundColor($r('sys.color.ohos_id_color_background'))
+        .padding({ top: 40, bottom: 24 })
+      } else if (this.agreementUrl.length > 0) {
+        Column() {
+          Row() {
+            Text(this.agreementTitle).layoutWeight(1).fontSize(18).fontColor(Color.Black).maxLines(1)
+            Button('↻', { type: ButtonType.Circle }).onClick(() => this.agreementWeb.refresh())
+            Button('×', { type: ButtonType.Circle }).margin({ left: 10 }).onClick(() => AgreementWebView.close())
+          }.width('100%').padding(12)
+          Web({ src: this.agreementUrl, controller: this.agreementWeb })
+            .width('100%').layoutWeight(1)
+            .javaScriptAccess(false).domStorageAccess(false).fileAccess(false)
+            .multiWindowAccess(false).darkMode(WebDarkMode.Off)
+            .onLoadIntercept((event) => {
+              if (!event) return true
+              return !event.data.isMainFrame() || event.data.getRequestUrl() !== this.agreementUrl
+            })
+        }
+        .width('100%').height('100%').backgroundColor(Color.White)
         .padding({ top: 40, bottom: 24 })
       } else if (this.feedbackUrl.length > 0) {
         Stack() {
@@ -124,6 +146,10 @@ struct Index {
   onBackPress(): boolean {
     if (this.challenge.length > 0) {
       Verification.close(false)
+      return true
+    }
+    if (this.agreementUrl.length > 0) {
+      AgreementWebView.close()
       return true
     }
     if (this.feedbackPopupUrl.length > 0) {

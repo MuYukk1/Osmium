@@ -2042,6 +2042,8 @@ public sealed partial class AccountPage : Page
         ApplyHostSecurityLockdown();
     }
 
+    internal void ShowMailRejection(string message) => ShowStatus(InfoBarSeverity.Error, message);
+
     private void ShowStatus(InfoBarSeverity severity, string message)
     {
         StatusInfoBar.Severity = severity;

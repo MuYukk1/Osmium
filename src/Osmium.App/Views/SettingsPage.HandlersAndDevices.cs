@@ -628,6 +628,12 @@ public sealed partial class SettingsPage : Page
         bool changed = !string.Equals(service.Settings.SignalingServerOverride, normalized, StringComparison.Ordinal);
         SignalingServerBox.Text = normalized;
         if (!changed) return;
+        var accounts = App.Engine.AccountService;
+        if (App.Engine.Coordinator.IsAnyRemoteSessionActive || !accounts.SuspendAccount())
+        {
+            SignalingServerBox.Text = service.Settings.SignalingServerOverride ?? string.Empty;
+            return;
+        }
         service.Settings.SignalingServerOverride = normalized;
         service.SaveSettings();
         App.Engine.ConnectSignaling();

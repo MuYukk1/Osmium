@@ -19,14 +19,16 @@ namespace osmium
         WakeDisplay = 6,
         RestoreForeground = 7,
         PrepareLockPin = 8,
-        FillLockPin = 9
+        FillLockPin = 9,
+        SetTouchFeedback = 10
     };
 
     enum class AgentInputProtocol : uint8_t
     {
         Unavailable,
         Legacy,
-        AtomicClicks
+        AtomicClicks,
+        AtomicClicksWithTouchFeedback
     };
 
 #pragma pack(push, 1)

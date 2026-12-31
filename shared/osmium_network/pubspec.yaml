@@ -14,3 +14,6 @@ dependencies:
   webview_flutter: ^4.10.0
   perfect_freehand: ^2.5.2+1
   xterm: ^4.0.0
+flutter:
+  assets:
+    - assets/error_codes.json

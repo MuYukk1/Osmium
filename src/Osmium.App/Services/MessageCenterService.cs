@@ -30,7 +30,7 @@ internal sealed partial class MessageCenterService(
             if (Id < 0 && Kind == "avatar_rejected")
                 return new(Id, LocalizationService.GetString("Acc_AvatarReviewRejectedTitle"),
                     LocalizationService.GetString("Acc_AvatarReviewRejectedBody"), PublishedAt, false);
-            return Id < 0 && Kind is not ("login_ip" or "feedback_mention")
+            return Id < 0 && Kind is not ("login_ip" or "feedback_mention" or "mail_rejected")
                 ? new(Id, LocalizationService.GetString("MessageCenter_ShareTitle"),
                     LayoutName ?? throw new InvalidDataException(), PublishedAt, Accepted)
                 : new(Id, Title ?? throw new InvalidDataException(), Preview ?? "", PublishedAt, false);
@@ -269,7 +269,7 @@ internal sealed partial class MessageCenterService(
         var document = await SendAsync<MessageDocument>(scope, path, scope.UserId != null, token);
         if (!IsCurrent(scope) || Removed(message.Id) || message.Id != document.Id ||
             (message.Id < 0) != (document.Sender != null || document.Kind is
-                "avatar_rejected" or "layout_icon_rejected" or "login_ip" or "feedback_mention"))
+                "avatar_rejected" or "layout_icon_rejected" or "login_ip" or "feedback_mention" or "mail_rejected"))
             throw new InvalidDataException();
         token.ThrowIfCancellationRequested();
         MarkRead(message);
@@ -292,7 +292,7 @@ internal sealed partial class MessageCenterService(
         if (personal && body == null)
         {
             var lang = LocalizationService.ActiveLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "zh" : "en";
-            path += (path.Contains('?') ? "&" : "?") + "loginAlerts=" + lang + "&feedbackMentions=1";
+            path += (path.Contains('?') ? "&" : "?") + "loginAlerts=" + lang + "&feedbackMentions=1&mailDelivery=1";
         }
         for (int attempt = 0; ; attempt++)
         {

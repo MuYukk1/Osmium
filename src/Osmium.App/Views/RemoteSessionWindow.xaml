@@ -587,6 +587,8 @@
                                                 Click="OpenTaskManager_Click" />
                                 <MenuFlyoutItem x:Name="LockPinMenuItem" Visibility="Collapsed"
                                                 Click="LockPinMenuItem_Click" />
+                                <ToggleMenuFlyoutItem x:Name="SignOutAfterSessionMenuItem" IsEnabled="False"
+                                                      Click="SignOutAfterSessionMenuItem_Click" />
                                 <MenuFlyoutItem x:Name="ShellAssistanceMenuItem"
                                                 Click="OpenShellAssistance_Click" />
                                 <MenuFlyoutItem x:Name="PrivacyScreenMenuItem"

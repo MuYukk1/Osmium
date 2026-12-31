@@ -1766,6 +1766,8 @@ public sealed partial class SettingsPage : Page
                     RowAboutBuild.Title = LocalizationService.GetString("About_RowBuild");
                     RowAboutCheckUpdate.Title = LocalizationService.GetString("About_RowCheckUpdate");
                     BtnAboutCheckUpdate.Content = LocalizationService.GetString("About_CheckUpdateBtn");
+                    RowAboutErrorCodes.Title = LocalizationService.GetString("CodeRef_Title");
+                    BtnAboutErrorCodes.Content = LocalizationService.GetString("CodeRef_View");
                     AboutPlatformsSupportedText.Text = LocalizationService.GetString("About_PlatformsSupported");
                     AboutPlatformLinuxText.Text = LocalizationService.GetString("About_PlatformLinuxLabel");
                     break;

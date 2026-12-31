@@ -316,6 +316,29 @@ class RemoteSessionController extends ChangeNotifier {
 
   void _saveProfile() => onProfileChanged?.call(profile);
 
+  bool get _canSendSignOut =>
+      !isExtendedDisplay && !_viewOnlyLocked &&
+      (_mappingEncrypted || _lanChannel != null) &&
+      _request?.targetDeviceId.isNotEmpty == true;
+
+  bool get canSetSignOutAfterSession =>
+      !_disposed && !_cancelling && !_viewOnly && !viewOnlyLocked &&
+      _sessionEstablished && _hasReceivedFirstFrame && _canSendSignOut &&
+      _auxChannel?.acknowledgedSignOut != null;
+
+  bool get signOutAfterSession => profile.signOutAfterSession;
+
+  bool get signOutPending => canSetSignOutAfterSession &&
+      _auxChannel?.acknowledgedSignOut != signOutAfterSession;
+
+  void setSignOutAfterSession(bool value) {
+    if (!canSetSignOutAfterSession || value == signOutAfterSession) return;
+    profile.signOutAfterSession = value;
+    _saveProfile();
+    _publishAuxSettings();
+    notifyListeners();
+  }
+
   RemoteOsdLayout get osdLayout => profile.osdLayout ?? const RemoteOsdLayout();
 
   void updateOsdLayout(RemoteOsdLayout next) {
@@ -2145,6 +2168,7 @@ class RemoteSessionController extends ChangeNotifier {
   void _publishAuxSettings() {
     if (_lanChannel != null && !_sessionEstablished) return;
     _auxChannel?.sendFeatureConfig(
+      signOutAfterSession: _canSendSignOut && signOutAfterSession,
       sharedClipboard: !_viewOnly && _settings.shareClipboard,
       fileTransfer: !_viewOnly && _settings.shareClipboardFiles,
       direction: _settings.fileTransferDirection,
@@ -2160,6 +2184,9 @@ class RemoteSessionController extends ChangeNotifier {
       sendRaw: (bytes) => engine.sendAuxData(_sessionHandle, bytes),
       reliableUnderlyingTransport: _reliableAuxTransport,
     );
+    aux.onSignOutAcknowledged = () {
+      if (!_disposed && !_cancelling && identical(_auxChannel, aux)) notifyListeners();
+    };
     _clipboard = SessionClipboard(
       platform: platformBridge,
       channel: aux,

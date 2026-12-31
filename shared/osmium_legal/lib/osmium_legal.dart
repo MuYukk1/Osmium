@@ -99,16 +99,20 @@ class AgreementGate extends Interceptor with ChangeNotifier {
     }
   }
 
-  String url(String id) {
+  Uri documentUri(String id) {
     if (!documents.contains(id)) throw ArgumentError.value(id);
     final base = Uri.parse(_http.options.baseUrl);
-    return base
-        .replace(
-          path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}/api/legal/$id',
-          queryParameters: ready ? {'v': _hashes[id]} : const {},
-          fragment: '',
-        )
-        .toString();
+    if ((base.scheme != 'https' && base.scheme != 'http') ||
+        base.host.isEmpty || base.userInfo.isNotEmpty) {
+      throw FormatException('Invalid agreement origin');
+    }
+    return Uri(
+      scheme: base.scheme,
+      host: base.host,
+      port: base.hasPort ? base.port : null,
+      path: '${base.path.replaceFirst(RegExp(r'/+$'), '')}/api/legal/$id',
+      queryParameters: ready ? {'v': _hashes[id]!} : null,
+    );
   }
 
   void setConsent(String id, bool value) {
@@ -185,7 +189,7 @@ class AgreementPanel extends StatelessWidget {
   });
 
   final AgreementGate gate;
-  final Future<bool> Function(String) open;
+  final Future<bool> Function(Uri document, String title) open;
   final Color color;
   final Color foreground;
   final bool busy;
@@ -204,9 +208,9 @@ class AgreementPanel extends StatelessWidget {
           ];
     final style = TextStyle(fontSize: 13, color: foreground, height: 1.35);
     Future<void> read(int index) async {
-      final url = gate.url(AgreementGate.documents[index]);
       try {
-        if (await open(url)) return;
+        final document = gate.documentUri(AgreementGate.documents[index]);
+        if (await open(document, labels[index])) return;
       } catch (_) {}
       if (context.mounted) {
         await showCupertinoDialog<void>(
@@ -214,8 +218,8 @@ class AgreementPanel extends StatelessWidget {
           builder: (c) => CupertinoAlertDialog(
             content: Text(
               zh
-                  ? '无法打开协议，请检查浏览器设置。'
-                  : 'Unable to open the document. Check your browser settings.',
+                  ? '无法打开协议，请稍后重试。'
+                  : 'Unable to open the document. Please try again.',
             ),
             actions: [
               CupertinoDialogAction(

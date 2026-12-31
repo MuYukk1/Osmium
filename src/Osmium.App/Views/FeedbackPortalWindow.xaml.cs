@@ -25,6 +25,7 @@ public sealed partial class FeedbackPortalWindow : Window
         _account = account;
         _generation = generation;
         _upload = upload;
+        CrashReports.TrackView(typeof(FeedbackPortalWindow), CrashUiAction.Creating);
         InitializeComponent();
         Title = WindowHeaderText.Text = LocalizationService.GetString(
             upload.Target == FeedbackTarget.Suggest ? "Feedback_Suggest" : "Feedback_Title");

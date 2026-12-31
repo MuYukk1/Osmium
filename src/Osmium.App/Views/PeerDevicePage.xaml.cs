@@ -151,7 +151,7 @@ public sealed partial class PeerDevicePage : Page
     private void UpdateHeroRoundedClip()
     {
         if (_presenting)
-            _heroShadow.Update(HeroCardShadowHost, HeroCardClipGrid, null, ActualTheme == ElementTheme.Dark);
+            _heroShadow.Update(HeroCardShadowHost, HeroCardClipGrid, HeroWallpaperArea, ActualTheme == ElementTheme.Dark);
     }
 
     private void OnLanguageChanged() => DispatcherQueue.TryEnqueue(() =>

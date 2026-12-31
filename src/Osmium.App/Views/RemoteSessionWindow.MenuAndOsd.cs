@@ -1921,6 +1921,7 @@ public sealed partial class RemoteSessionWindow : Window
         RefreshNetworkAdapterMenu();
         ShellAssistanceMenuItem.IsEnabled = ShellMapping != null;
         CtrlAltDelMenuItem.Text = LocalizationService.GetString("Session_CtrlAltDel");
+        SyncSignOutMenu();
         ShellAssistanceMenuItem.Text = LocalizationService.GetString("Shell_MenuAction");
         SettingsFlyout_Opened(sender, e);
         RefreshLocalMicList();

@@ -41,8 +41,10 @@ namespace osmium
 
         constexpr DWORD kInputAgentIoTimeoutMs = 250;
         constexpr uint8_t kInputAgentClickProbe = 1;
+        constexpr uint8_t kInputAgentTouchFeedbackProbe = 1;
         constexpr char kInputAgentLegacyReply[] = "OK";
         constexpr char kInputAgentClickReply[] = "OK:clicks";
+        constexpr char kInputAgentTouchFeedbackReply[] = "OK:clicks:touch-feedback";
 
         using PfnSendSAS = VOID(WINAPI*)(BOOL AsUser);
 
@@ -2034,7 +2036,12 @@ namespace osmium
                 switch (static_cast<AgentInputOp>(hdr->op))
                 {
                 case AgentInputOp::Ping:
-                    if (hdr->reserved[0] == kInputAgentClickProbe)
+                    if (hdr->reserved[0] == kInputAgentClickProbe && hdr->reserved[1] == kInputAgentTouchFeedbackProbe)
+                    {
+                        clientAlive = WritePipeWithTimeout(pipe, kInputAgentTouchFeedbackReply,
+                                                           sizeof(kInputAgentTouchFeedbackReply) - 1, 1000);
+                    }
+                    else if (hdr->reserved[0] == kInputAgentClickProbe)
                     {
                         clientAlive = WritePipeWithTimeout(pipe, kInputAgentClickReply,
                                                            sizeof(kInputAgentClickReply) - 1, 1000);
@@ -2052,6 +2059,10 @@ namespace osmium
                         memcpy(&rect, payload, sizeof(RECT));
                         injector.SetTargetDisplayRect(rect);
                     }
+                    break;
+                case AgentInputOp::SetTouchFeedback:
+                    if (hdr->payloadLen == 1 && payload[0] <= 1)
+                        injector.SetSuppressTouchFeedback(payload[0] != 0);
                     break;
                 case AgentInputOp::InjectPacket:
                     if (hdr->payloadLen >= sizeof(proto::AppPacketHeader))
@@ -2167,8 +2178,9 @@ namespace osmium
         request.magic = kAgentInputMagic;
         request.op = static_cast<uint8_t>(AgentInputOp::Ping);
         request.reserved[0] = kInputAgentClickProbe;
+        request.reserved[1] = kInputAgentTouchFeedbackProbe;
 
-        char reply[sizeof(kInputAgentClickReply)]{};
+        char reply[sizeof(kInputAgentTouchFeedbackReply)]{};
         DWORD bytesRead = 0;
         OVERLAPPED operation{};
         operation.hEvent = event;
@@ -2181,6 +2193,11 @@ namespace osmium
         CloseHandle(event);
         if (!ok) return AgentInputProtocol::Unavailable;
 
+        if (bytesRead == sizeof(kInputAgentTouchFeedbackReply) - 1 &&
+            memcmp(reply, kInputAgentTouchFeedbackReply, bytesRead) == 0)
+        {
+            return AgentInputProtocol::AtomicClicksWithTouchFeedback;
+        }
         if (bytesRead == sizeof(kInputAgentClickReply) - 1 &&
             memcmp(reply, kInputAgentClickReply, bytesRead) == 0)
         {

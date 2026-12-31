@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using Osmium.Core.Network;
 
@@ -15,22 +16,95 @@ internal sealed class WindowsPseudoConsole(nint console, SafeFileHandle job, Fil
     private static string PowerShell => Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
     private static string Cmd => Path.Combine(Environment.SystemDirectory, "cmd.exe");
 
-    private static string? GitBash()
+    private static IEnumerable<string> GitRoots()
     {
+        foreach (var key in new[]
+        {
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\GitForWindows",
+            @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\GitForWindows",
+            @"HKEY_CURRENT_USER\SOFTWARE\GitForWindows"
+        })
+        {
+            string? location;
+            try { location = Registry.GetValue(key, "InstallPath", null) as string; }
+            catch (Exception) { continue; }
+            if (!string.IsNullOrWhiteSpace(location)) yield return location;
+        }
         foreach (var folder in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
                      Environment.SpecialFolder.LocalApplicationData })
         {
             var root = Environment.GetFolderPath(folder);
             if (!Path.IsPathFullyQualified(root)) continue;
             if (folder == Environment.SpecialFolder.LocalApplicationData) root = Path.Combine(root, "Programs");
-            var bash = Path.Combine(root, "Git", "bin", "bash.exe");
-            if (File.Exists(bash) && File.Exists(Path.Combine(root, "Git", "cmd", "git.exe"))) return bash;
+            yield return Path.Combine(root, "Git");
+        }
+        foreach (var scope in new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine })
+        {
+            var paths = Environment.GetEnvironmentVariable("PATH", scope) ?? "";
+            foreach (var item in paths.Split(';', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                var bin = Path.TrimEndingDirectorySeparator(Environment.ExpandEnvironmentVariables(item.Trim('"')));
+                if (!Path.IsPathFullyQualified(bin) || bin.StartsWith(@"\\", StringComparison.Ordinal)) continue;
+                if (Path.GetFileName(bin).Equals("cmd", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileName(bin).Equals("bin", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (Path.GetDirectoryName(bin) is { } parent)
+                    {
+                        yield return parent;
+                        if (Path.GetDirectoryName(parent) is { } root) yield return root;
+                    }
+                }
+            }
+        }
+    }
+
+    private static string? GitRoot()
+    {
+        foreach (var folder in GitRoots().Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (!Path.IsPathFullyQualified(folder) || folder.Length > 500 || folder[1] != ':' ||
+                    !char.IsAsciiLetter(folder[0]) || folder.Contains(';')) continue;
+                var root = Path.GetFullPath(folder);
+                if (new DriveInfo(root[..3]).DriveType != DriveType.Fixed) continue;
+                if (File.Exists(Path.Combine(root, "cmd", "git.exe")) &&
+                    File.Exists(Path.Combine(root, "usr", "bin", "bash.exe")) &&
+                    File.Exists(Path.Combine(root, "usr", "bin", "msys-2.0.dll")) &&
+                    File.Exists(Path.Combine(root, "etc", "profile"))) return root;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {}
         }
         return null;
     }
 
+    private static string ShellEnvironment(string? root, bool bash, string home)
+    {
+        var env = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (System.Collections.DictionaryEntry item in Environment.GetEnvironmentVariables())
+            if (item.Key is string key && item.Value is string value) env[key] = value;
+        if (root != null)
+        {
+            var path = env.GetValueOrDefault("PATH", "");
+            var cmd = Path.Combine(root, "cmd");
+            if (bash)
+            {
+                string arch = Directory.Exists(Path.Combine(root, "clangarm64")) ? "CLANGARM64" :
+                    Directory.Exists(Path.Combine(root, "mingw64")) ? "MINGW64" : "MINGW32";
+                env["MSYSTEM"] = arch;
+                env["TERM"] = "xterm-256color";
+                env["COLORTERM"] = "truecolor";
+                env["CHERE_INVOKING"] = "1";
+                if (home.Length > 0) env.TryAdd("HOME", home);
+                path = Path.Combine(root, arch.ToLowerInvariant(), "bin") + ";" + Path.Combine(root, "usr", "bin") + ";" + path;
+            }
+            env["PATH"] = cmd + ";" + path;
+        }
+        return string.Join('\0', env.Select(item => item.Key + "=" + item.Value)) + "\0\0";
+    }
+
     internal static byte AvailableShells() => (byte)((File.Exists(PowerShell) ? 1 : 0) |
-        (File.Exists(Cmd) ? 2 : 0) | (GitBash() != null ? 8 : 0));
+        (File.Exists(Cmd) ? 2 : 0) | (GitRoot() != null ? 8 : 0));
 
     private const uint PseudoConsoleAttribute = 0x00020016;
     private readonly object _gate = new();
@@ -74,7 +148,25 @@ internal sealed class WindowsPseudoConsole(nint console, SafeFileHandle job, Fil
         return Create(kind);
     }
 
-    private static WindowsPseudoConsole Create(TerminalKind kind)
+    internal static WindowsPseudoConsole OpenAdministrator(TerminalKind preferred)
+    {
+        if (!CanStart()) throw new InvalidOperationException();
+        var helper = Path.Combine(AppContext.BaseDirectory, "tools", "terminal", "gsudo.exe");
+        string expected = RuntimeInformation.ProcessArchitecture switch
+        {
+            Architecture.X64 => "80429DBAF959263030C87FC610C2F1052B08C63575E1DAD56CAC5E502EECB414",
+            Architecture.Arm64 => "CE3C046B52A8A9C244BB4A7C9714C51AAD8CF98E9C638C35E9B4A2A8FC874833",
+            _ => throw new PlatformNotSupportedException()
+        };
+        if ((File.GetAttributes(helper) & FileAttributes.ReparsePoint) != 0) throw new InvalidDataException();
+        using var file = new FileStream(helper, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (file.Length > 5242880 || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file)) != expected)
+            throw new InvalidDataException();
+        var kind = preferred == TerminalKind.Cmd || !File.Exists(PowerShell) ? TerminalKind.Cmd : TerminalKind.PowerShell;
+        return Create(kind, helper);
+    }
+
+    private static WindowsPseudoConsole Create(TerminalKind kind, string? elevation = null)
     {
         if (!CreatePipe(out var consoleInput, out var terminalInput, 0, 0)) throw new Win32Exception();
         using (consoleInput)
@@ -90,7 +182,7 @@ internal sealed class WindowsPseudoConsole(nint console, SafeFileHandle job, Fil
                 using (consoleOutput)
                 {
                     Marshal.ThrowExceptionForHR(CreatePseudoConsole(new Coord(80, 24), consoleInput, consoleOutput, 0, out handle));
-                    childJob = CreateShellProcess(handle, kind);
+                    childJob = CreateShellProcess(handle, kind, elevation);
                 }
                 consoleInput.Dispose();
                 inputStream = new FileStream(terminalInput, FileAccess.Write, 4096, isAsync: false);
@@ -110,7 +202,7 @@ internal sealed class WindowsPseudoConsole(nint console, SafeFileHandle job, Fil
         }
     }
 
-    private static SafeFileHandle CreateShellProcess(nint handle, TerminalKind kind)
+    private static SafeFileHandle CreateShellProcess(nint handle, TerminalKind kind, string? elevation)
     {
         nuint length = 0;
         InitializeProcThreadAttributeList(0, 1, 0, ref length);
@@ -123,16 +215,23 @@ internal sealed class WindowsPseudoConsole(nint console, SafeFileHandle job, Fil
             if (!initialized || !UpdateProcThreadAttribute(attributes, 0, PseudoConsoleAttribute, handle,
                 (nuint)IntPtr.Size, 0, 0)) throw new Win32Exception();
 
+            string? git = elevation == null ? GitRoot() : null;
             var (executable, arguments) = kind switch
             {
                 TerminalKind.PowerShell => (PowerShell, "-NoLogo -NoProfile"),
                 TerminalKind.Cmd => (Cmd, "/D"),
-                TerminalKind.Git when GitBash() is { } bash => (bash, "--login -i"),
+                TerminalKind.Git when git != null => (Path.Combine(git, "usr", "bin", "bash.exe"), "--login -i"),
                 _ => throw new InvalidOperationException()
             };
+            if (elevation != null)
+            {
+                var request = new StringBuilder($"\"{elevation}\" --inline --direct \"{executable}\" {arguments}");
+                return WindowsProcessJob.Start(elevation, request, Environment.SystemDirectory, attributes, standardUser: true);
+            }
             var command = new StringBuilder($"\"{executable}\" {arguments}");
             string directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            return WindowsProcessJob.Start(executable, command, directory.Length == 0 ? null : directory, attributes, standardUser: true);
+            return WindowsProcessJob.Start(executable, command, directory.Length == 0 ? null : directory, attributes,
+                standardUser: true, environment: ShellEnvironment(git, kind == TerminalKind.Git, directory));
         }
         finally
         {

@@ -486,6 +486,7 @@ class _IconBox extends StatelessWidget {
             bytes,
             width: image,
             height: image,
+            filterQuality: FilterQuality.high,
             fit: BoxFit.contain,
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => fallback,
@@ -561,7 +562,7 @@ class _AppTileState extends State<_AppTile> {
                 _IconBox(
                   data: widget.entry.iconData,
                   box: 68,
-                  image: 46,
+                  image: steamId(widget.entry.exePath) == null ? 46 : 36,
                   radius: 18,
                   fallbackSize: 28,
                   gray: cacheLost,

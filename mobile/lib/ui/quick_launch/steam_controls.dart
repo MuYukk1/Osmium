@@ -1,12 +1,21 @@
-import 'package:flutter/widgets.dart';
-import 'package:osmium_network/steam_widgets.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_miuix/miuix.dart';
+import 'package:osmium_network/steam_library.dart';
+
+import 'package:osmium_mobile/core/theme/osmium_theme.dart';
+import 'package:osmium_mobile/ui/shared/osmium_text_field.dart';
+import 'package:osmium_mobile/ui/shared/osmium_ui_kit.dart';
 
 import 'package:osmium_mobile/core/models/account_models.dart';
 import 'package:osmium_mobile/l10n/generated/app_localizations.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
 import 'package:osmium_mobile/ui/shared/miuix_dialogs.dart';
 
-export 'package:osmium_network/steam_widgets.dart';
+export 'package:osmium_network/steam_library.dart';
+
+part 'steam_pages.dart';
 
 SteamClient steamControls(BuildContext context, AppController app) {
   final l = AppLocalizations.of(context);

@@ -6,12 +6,69 @@ import 'dart:math';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:cryptography/cryptography.dart' show SecretBox, SecretKeyData;
 import 'package:cryptography/dart.dart' show DartAesGcm;
+import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'client_version.dart';
 import 'device_secrets.dart';
 import 'src/crash_event.dart';
 import 'src/native_crash_session.dart';
+
+enum CrashActivity {
+  appResumed,
+  appBackground,
+  pagePushed,
+  pagePopped,
+  pageReplaced,
+  dialogOpened,
+  dialogClosed,
+  sessionOpening,
+  sessionClosing,
+  touchOverlayMounted,
+  touchOverlayReconfigured,
+  touchOverlayResized,
+  touchOverlayDisposed,
+  gestureCallback,
+  widgetCallback,
+  renderingCallback,
+  schedulerCallback,
+}
+
+final class CrashNavigationObserver extends NavigatorObserver
+    with WidgetsBindingObserver {
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    CrashReports.track(
+      route is PopupRoute
+          ? CrashActivity.dialogOpened
+          : CrashActivity.pagePushed,
+    );
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    CrashReports.track(
+      route is PopupRoute
+          ? CrashActivity.dialogClosed
+          : CrashActivity.pagePopped,
+    );
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    CrashReports.track(CrashActivity.pageReplaced);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      CrashReports.track(CrashActivity.appResumed);
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      CrashReports.track(CrashActivity.appBackground);
+    }
+  }
+}
 
 abstract interface class CrashAccount {
   String? get feedbackUserId;
@@ -40,6 +97,8 @@ final class CrashReports {
     '/feedback/crashes/ingest',
   );
   static final _pending = <({String owner, Map<String, Object> event})>[];
+  static final _uptime = Stopwatch();
+  static final _trail = <({CrashActivity activity, int at})>[];
   static Directory? _directory;
   static SecretKeyData? _key;
   static CrashAccount? _account;
@@ -67,11 +126,13 @@ final class CrashReports {
   }
 
   static void initialize(Directory support) {
+    _uptime.start();
     try {
       _directory = Directory(
         support.path + Platform.pathSeparator + 'osmium-diagnostics',
       );
       _disabled = _file('disabled').existsSync();
+      if (Platform.isAndroid) unawaited(_readAndroidInfo());
       if (_disabled) {
         _purge();
         return;
@@ -86,6 +147,26 @@ final class CrashReports {
         unawaited(_openKey());
       }
     } catch (_) {}
+  }
+
+  static Future<void> _readAndroidInfo() async {
+    try {
+      final info = await NativeCrashSession.channel
+          .invokeMapMethod<String, String>('runtimeInfo');
+      if (info == null) return;
+      CrashEvent.setAndroidInfo(info['release'] ?? '', info['commit'] ?? '');
+    } catch (_) {}
+  }
+
+  static void track(CrashActivity activity) {
+    if (!enabled || _active == null) return;
+    final now = _uptime.elapsedMilliseconds;
+    if (_trail.isNotEmpty &&
+        _trail.last.activity == activity &&
+        now - _trail.last.at < 500)
+      return;
+    if (_trail.length == 10) _trail.removeAt(0);
+    _trail.add((activity: activity, at: now));
   }
 
   static Future<void> _openKey() async {
@@ -128,6 +209,7 @@ final class CrashReports {
     _failures = 0;
     _active = null;
     _pending.clear();
+    _trail.clear();
   }
 
   static void _purge() {
@@ -207,7 +289,20 @@ final class CrashReports {
     _stop();
   }
 
-  static void capture(Object error, StackTrace? stack, {required bool fatal}) {
+  static String _describe(Object? value) {
+    try {
+      return value?.toString() ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static void capture(
+    Object error,
+    StackTrace? stack, {
+    required bool fatal,
+    String? library,
+  }) {
     if (!enabled || _reporting || _directory == null) return;
     _reporting = true;
     try {
@@ -222,11 +317,38 @@ final class CrashReports {
         _count = 0;
       }
       if (++_count > (fatal ? 10 : 5)) return;
+      final context = switch (library) {
+        'gesture library' ||
+        'gestures library' => CrashActivity.gestureCallback,
+        'widgets library' => CrashActivity.widgetCallback,
+        'rendering library' => CrashActivity.renderingCallback,
+        'scheduler library' => CrashActivity.schedulerCallback,
+        _ => null,
+      };
+      if (context != null) track(context);
+      final now = _uptime.elapsedMilliseconds;
+      final trace = _describe(stack);
+      String fallback = '';
+      if (error is Error) {
+        try {
+          if (!identical(error.stackTrace, stack))
+            fallback = _describe(error.stackTrace);
+        } catch (_) {}
+      }
       final event = CrashEvent.encode(
         stage: fatal ? 'platform' : 'flutter',
         type: error.runtimeType.toString(),
-        message: error.toString(),
-        trace: stack?.toString() ?? '',
+        message: _describe(error),
+        trace: trace,
+        errorTrace: fallback,
+        uptimeMs: now,
+        trail: [
+          for (final item in _trail)
+            {
+              'name': item.activity.name,
+              'ago': (now - item.at).clamp(0, 315360000000),
+            },
+        ],
       );
       if (_key == null) {
         if (_pending.length >= 8) _pending.removeAt(0);
@@ -298,7 +420,7 @@ final class CrashReports {
     try {
       if (marker.lengthSync() > 320) return;
       final parts = marker.readAsLinesSync();
-      if (parts.length != 4 ||
+      if ((parts.length != 4 && parts.length != 5) ||
           parts[0] != owner ||
           !_binding.hasMatch(owner + '\n' + parts[1]))
         return;
@@ -332,6 +454,7 @@ final class CrashReports {
           trace: trace,
           timestamp: timestamp,
           release: parts[1],
+          originalBuild: parts.length == 5 ? parts[4] : null,
           id: parts[3].substring(0, 32),
         ),
       );

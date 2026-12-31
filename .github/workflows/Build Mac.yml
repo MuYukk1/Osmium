@@ -67,7 +67,7 @@ jobs:
           "$build/osmium_host_protocol_test"
 
       - name: Build Release app
-        run: flutter build macos --release --no-pub
+        run: flutter build macos --release --dart-define="OSMIUM_GIT_HASH=$GITHUB_SHA" --no-pub
 
       - name: Verify built universal app
         run: |

@@ -1,4 +1,5 @@
 #include "HostPrivacyScreen.h"
+#include "HostInputInjector.h"
 #include "OsmiumCommon.h"
 
 #include <objidl.h>
@@ -334,7 +335,11 @@ namespace osmium
                 GetWindowDisplayAffinity(window, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE &&
                 RegisterHotKey(window, kExitHotkey, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'P') &&
                 SetTimer(window, kCoverTimer, 80, nullptr) && cursor.Hide();
-            if (configured) m_Active.store(true);
+            if (configured)
+            {
+                m_Injector.SetSuppressTouchFeedback(true);
+                m_Active.store(true);
+            }
             if (configured && CoverDesktop(window, true))
             {
                 UpdateWindow(window);
@@ -351,6 +356,7 @@ namespace osmium
             if (IsWindow(window)) DestroyWindow(window);
             cursor.Restore();
             m_Active.store(false);
+            if (configured) m_Injector.SetSuppressTouchFeedback(false);
             UnregisterClassW(kWindowClass, instance);
         });
         m_ThreadId = started.get();

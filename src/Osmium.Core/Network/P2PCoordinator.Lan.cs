@@ -312,6 +312,7 @@ public sealed partial class P2PCoordinator
             finally { _hostNativeHandleLock.ExitReadLock(); }
         }, log: _log)
         {
+            AcceptSessionSignOut = config.AllowInputControl != 0 && Environment.UserInteractive,
             GetHostAllowsFileTransfer = () => config.AllowInputControl != 0 && _hostSessionEstablished &&
                 EffectiveAllowInputControl && _settings.SessionClipboardAllowed && _settings.Settings.HostAllowFileTransfer,
             ValidateIncomingTransfer = (_, _) => AuxTransferRejectReason.Disabled

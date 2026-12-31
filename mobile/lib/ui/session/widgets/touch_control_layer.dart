@@ -287,8 +287,10 @@ class TouchControlLayerState extends State<TouchControlLayer>
   @visibleForTesting
   double get debugLift => _lift;
 
+  bool get _acceptsPointerEvents => mounted && widget.gesturesEnabled;
+
   bool get _showDock =>
-      widget.gesturesEnabled &&
+      _acceptsPointerEvents &&
       widget.controlMode == ControlMode.precisionMouse &&
       widget.showPrecisionDock;
 
@@ -391,7 +393,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) return;
+    if (!mounted || state == AppLifecycleState.resumed) return;
     setState(() => _cancelGestures(widget.controller));
     _setLoupe(false);
   }
@@ -739,7 +741,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   Offset _relativeFraction = Offset.zero;
 
   void _moveMappedCursor(Offset step, Size viewport) {
-    if (!widget.gesturesEnabled) return;
+    if (!_acceptsPointerEvents) return;
     final rect = _computeVideoRect(viewport);
     if (rect.isEmpty) return;
     final host = widget.signals.hostStatus.value;
@@ -854,13 +856,19 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerHover(PointerHoverEvent e, Size viewport) {
-    if (!_isPhysicalMouse(e) || widget.controller.pointerCaptureActive) return;
+    if (!_acceptsPointerEvents ||
+        !_isPhysicalMouse(e) ||
+        widget.controller.pointerCaptureActive) {
+      return;
+    }
     _pointAt(e.localPosition, viewport);
     _syncPhysicalMouseButtons(e.buttons);
   }
 
   void _onPointerSignal(PointerSignalEvent e) {
-    if (e is! PointerScrollEvent || widget.controller.pointerCaptureActive) {
+    if (!_acceptsPointerEvents ||
+        e is! PointerScrollEvent ||
+        widget.controller.pointerCaptureActive) {
       return;
     }
     widget.onUserInteraction();
@@ -876,6 +884,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerDown(PointerDownEvent e, Size viewport) {
+    if (!_acceptsPointerEvents) return;
     widget.onUserInteraction();
     if (_isPhysicalMouse(e)) {
       if (widget.controller.pointerCaptureActive) return;
@@ -1013,6 +1022,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerMove(PointerMoveEvent e, Size viewport) {
+    if (!_acceptsPointerEvents) return;
     if (_isPhysicalMouse(e)) {
       if (widget.controller.pointerCaptureActive) return;
       _pointAt(e.localPosition, viewport);
@@ -1150,6 +1160,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerUp(PointerUpEvent e, Size viewport) {
+    if (!_acceptsPointerEvents) return;
     if (_isPhysicalMouse(e)) {
       if (widget.controller.pointerCaptureActive) return;
       _pointAt(e.localPosition, viewport);
@@ -1219,6 +1230,7 @@ class TouchControlLayerState extends State<TouchControlLayer>
   }
 
   void _onPointerCancel(PointerCancelEvent e, Size viewport) {
+    if (!_acceptsPointerEvents) return;
     if (_isPhysicalMouse(e)) {
       if (!widget.controller.pointerCaptureActive) _syncPhysicalMouseButtons(0);
       return;

@@ -3,6 +3,10 @@ import 'package:osmium_mobile/core/i18n/osmium_l10n.dart';
 
 Map<String, String> terminalLabels(BuildContext context) => {
   'Title': context.l10n.termTitle,
+  'Compose': context.l10n.terminalCommandEditor,
+  'Select': context.l10n.terminalSelectText,
+  'SelectAll': context.l10n.terminalSelectEverything,
+  'Cut': context.l10n.terminalCutText,
   'Admin': context.l10n.termAdmin,
   'AdminHost': context.l10n.termAdminHost,
   'AdminPrompt': context.l10n.termAdminPrompt,

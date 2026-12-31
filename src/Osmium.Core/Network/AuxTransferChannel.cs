@@ -68,7 +68,8 @@ public sealed record AuxFeatureConfig(
     FileTransferDirection FileTransferDirection,
     int MaxFileTransferMb,
     int MaxClipboardMb,
-    bool RequestDesktopWallpaper = false);
+    bool RequestDesktopWallpaper = false,
+    bool SignOutAfterSession = false);
 
 public sealed record AuxTransferProgress(
     bool IsOutgoing,
@@ -223,6 +224,13 @@ public sealed class AuxTransferChannel : IDisposable
     }
 
     internal Func<bool>? GetHostAllowsClipboard { get; set; }
+    internal bool AcceptSessionSignOut { get; init; }
+    internal bool SignOutAfterSession => AcceptSessionSignOut && Volatile.Read(ref _remoteConfig)?.SignOutAfterSession == true;
+    private bool? _acknowledgedSignOut;
+    public bool? AcknowledgedSignOut
+    {
+        get { lock (_configLock) return _acknowledgedSignOut; }
+    }
 
     public Func<bool>? GetHostAllowsFileTransfer
     {
@@ -862,7 +870,8 @@ public sealed class AuxTransferChannel : IDisposable
             if (unchecked((int)(seq - _lastRecvConfigSeq)) > 0)
             {
                 cfg = new AuxFeatureConfig(sharedClipboard, fileTransfer, direction, maxFileMb, maxClipMb,
-                    RequestDesktopWallpaper: data.Length > 12 && (data[12] & DesktopWallpaperCapability) != 0);
+                    RequestDesktopWallpaper: data.Length > 12 && (data[12] & DesktopWallpaperCapability) != 0,
+                    SignOutAfterSession: AcceptSessionSignOut && ReadSignOutExtension(data, 12) == true);
                 _lastRecvConfigSeq = seq;
                 _remoteConfig = cfg;
                 retryClipboard = ReadClipboardCapabilities(data, 12);
@@ -896,6 +905,7 @@ public sealed class AuxTransferChannel : IDisposable
         {
             if (seq != _pendingConfigSeq || _pendingConfig == null) return;
             _ackedConfigSeq = seq;
+            _acknowledgedSignOut = ReadSignOutExtension(data, 6);
             _hostAllowsFiles = hostAllows;
             bool? allowed = HostAllowsClipboard;
             retryClipboard = ReadClipboardCapabilities(data, 6);
@@ -1793,9 +1803,23 @@ public sealed class AuxTransferChannel : IDisposable
         return packet;
     }
 
+    private static bool? ReadSignOutExtension(ReadOnlySpan<byte> packet, int offset)
+    {
+        if (packet.Length != offset + 24 || !packet.Slice(offset + 19, 4).SequenceEqual("SLO1"u8)) return null;
+        return packet[offset + 23] switch { 0 => false, 1 => true, _ => null };
+    }
+
+    private static byte[] WithSignOutExtension(byte[] packet, int offset, bool enabled)
+    {
+        Array.Resize(ref packet, offset + 24);
+        "SLO1"u8.CopyTo(packet.AsSpan(offset + 19));
+        packet[offset + 23] = enabled ? (byte)1 : (byte)0;
+        return packet;
+    }
+
     private void TransmitFeatureConfigPacket(uint seq, AuxFeatureConfig cfg)
     {
-        byte[] buf = ClipboardFeaturePacket(12);
+        byte[] buf = WithSignOutExtension(ClipboardFeaturePacket(12), 12, cfg.SignOutAfterSession);
         buf[0] = KindFeatureConfig;
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(1, 4), seq);
         buf[5] = (byte)(cfg.SharedClipboardEnabled ? 1 : 0);
@@ -1809,6 +1833,7 @@ public sealed class AuxTransferChannel : IDisposable
     private void TransmitFeatureConfigAckPacket(uint seq, bool hostAllowsFileTransfer)
     {
         byte[] buf = ClipboardFeaturePacket(6);
+        if (AcceptSessionSignOut) buf = WithSignOutExtension(buf, 6, SignOutAfterSession);
         buf[0] = KindFeatureConfigAck;
         BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(1, 4), seq);
         buf[5] = (byte)(hostAllowsFileTransfer ? 1 : 0);

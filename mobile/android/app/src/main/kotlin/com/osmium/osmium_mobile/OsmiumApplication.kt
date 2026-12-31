@@ -39,7 +39,8 @@ class OsmiumApplication : Application() {
         val digest = MessageDigest.getInstance("SHA-256").digest(record)
             .joinToString("") { (it.toInt() and 255).toString(16).padStart(2, '0') }
         val marker = File(directory, "jvm.tmp")
-        marker.writeText(binding + "\n" + System.currentTimeMillis() / 1000 + "\n" + digest)
+        val build = BuildConfig.GIT_COMMIT_HASH.take(12)
+        marker.writeText(binding + "\n" + System.currentTimeMillis() / 1000 + "\n" + digest + "\n" + build)
         if (disabled.exists() || !marker.renameTo(File(directory, "jvm.pending"))) marker.delete()
     }
 }

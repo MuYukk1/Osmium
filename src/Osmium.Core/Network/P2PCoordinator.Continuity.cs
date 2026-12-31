@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Services;
@@ -11,13 +10,14 @@ public sealed partial class P2PCoordinator
         OsmiumVirtualDisplayInfo Info);
 
     private sealed class HostGrace(string peer, string? account, DisplayLease? display,
-        WindowsEnergySaverSession? power, bool lockScreen)
+        WindowsEnergySaverSession? power, bool lockScreen, bool signOut)
     {
         public readonly string Peer = peer;
         public readonly string? Account = account;
         public DisplayLease? Display = display;
         public readonly WindowsEnergySaverSession? Power = power;
         public readonly bool LockScreen = lockScreen;
+        public readonly bool SignOut = signOut;
         public readonly long Deadline = Environment.TickCount64 + 15000;
     }
 
@@ -33,10 +33,10 @@ public sealed partial class P2PCoordinator
         NetworkInterruption(reason) || reason == "HOST_VIDEO_STALLED";
 
     private long HoldHostEnvironment(string peer, string? account, uint? slot,
-        WindowsEnergySaverSession? power, bool lockScreen)
+        WindowsEnergySaverSession? power, bool lockScreen, bool signOut)
     {
         var lease = _displayLease?.Info.SlotId == slot ? _displayLease : null;
-        var grace = new HostGrace(peer, account, lease, power, lockScreen);
+        var grace = new HostGrace(peer, account, lease, power, lockScreen, signOut);
         lock (_graceLock)
         {
             EndHostGraceLocked();
@@ -63,8 +63,7 @@ public sealed partial class P2PCoordinator
     {
         if (_hostGrace is not { } grace) return;
         _hostGrace = null;
-        if (grace.LockScreen && !LockWorkStation())
-            _log.Warn($"Windows deferred screen-lock request failed: {Marshal.GetLastPInvokeError()}");
+        FinishDesktopSession(grace.SignOut && Volatile.Read(ref _activeHostHandle) == IntPtr.Zero, grace.LockScreen);
         grace.Power?.Dispose();
         RestoreHostDisplayBehavior(grace.Display?.Info.SlotId);
     }

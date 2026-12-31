@@ -9,6 +9,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "session_clipboard.cc"
+  "agreement_window.cc"
   "feedback_window.cc"
   "osmium_plugin.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"

@@ -15,6 +15,7 @@ using Microsoft.UI.Xaml.Media.Animation;
 using ShapesPath = Microsoft.UI.Xaml.Shapes.Path;
 using Osmium.App.Helpers;
 using Osmium.App.Services;
+using Osmium.Core.Services;
 using Osmium.Core.Interop;
 using Osmium.Core.Models;
 using Osmium.Core.Network;
@@ -279,6 +280,7 @@ public sealed partial class RemoteSessionWindow : Window
 
     private RemoteSessionWindow()
     {
+        CrashReports.TrackView(typeof(RemoteSessionWindow), CrashUiAction.Creating);
         InitializeComponent();
 
         _uiTimer = DispatcherQueue.CreateTimer();
@@ -365,6 +367,7 @@ public sealed partial class RemoteSessionWindow : Window
         _displayIndex = _savedProfile?.DisplayIndex ?? -1;
         _displayKey = _savedProfile?.DisplayKey;
         _privacyScreenWanted = !IsViewOnly && _savedProfile?.PrivacyScreen == true;
+        _signOutAfterSession = !IsViewOnly && _savedProfile?.SignOutAfterSession == true;
         _enableHdr = launchArgs.InitialConfig.EnableHdr != 0;
         _enableYuv444 = launchArgs.InitialConfig.EnableYuv444 != 0;
         _enableVsync = launchArgs.InitialConfig.EnableVsync != 0;
@@ -476,7 +479,7 @@ public sealed partial class RemoteSessionWindow : Window
             }
         };
 
-        SetSessionWindowIcon(_appWindow);
+        WindowManagerHelper.TrySetAppIcon(this);
 
         var pref = App.Engine.SettingsService.Settings.UiTheme;
         RootSessionGrid.RequestedTheme = pref switch
@@ -1128,6 +1131,7 @@ public sealed partial class RemoteSessionWindow : Window
         if (profile.SharedClipboard == s.EnableSharedClipboard) profile.SharedClipboard = null;
         if (profile.FileTransfer == s.EnableFileTransfer) profile.FileTransfer = null;
         if (profile.PrivacyScreen == false) profile.PrivacyScreen = null;
+        if (profile.SignOutAfterSession == false) profile.SignOutAfterSession = null;
     }
 
     private void SaveSessionProfile()
@@ -1176,6 +1180,7 @@ public sealed partial class RemoteSessionWindow : Window
             _displayIndex = -1;
             _displayKey = null;
             _privacyScreenWanted = false;
+            _signOutAfterSession = false;
 
             HdrMenuItem.IsChecked = _enableHdr;
             Yuv444MenuItem.IsChecked = _enableYuv444;
@@ -1184,6 +1189,7 @@ public sealed partial class RemoteSessionWindow : Window
             UpdateMicMenuItem();
             RefreshLocalMicList();
             RefreshSessionClipboardControls();
+            SyncSignOutMenu();
             if (!ShareClipboardFiles)
             {
                 Volatile.Read(ref _auxChannel)?.CancelAllFileTransfers();

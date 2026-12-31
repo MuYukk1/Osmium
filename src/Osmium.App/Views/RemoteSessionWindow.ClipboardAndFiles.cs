@@ -202,7 +202,8 @@ public sealed partial class RemoteSessionWindow : Window
 
             DispatcherQueue.TryEnqueue(() =>
             {
-                if (_isClosed) return;
+                if (_isClosed || !ReferenceEquals(channel, _auxChannel)) return;
+                SyncSignOutMenu();
                 UpdateTransferStatusHintUi();
                 if (ShareClipboard && (!hadBefore || hostAllows != prev))
                     clipboard.Check(refreshFiles: true);
@@ -286,13 +287,6 @@ public sealed partial class RemoteSessionWindow : Window
         }
         var window = new ShellAssistanceWindow(mapping, _launchArgs.TargetDeviceId, resume);
         _shellAssistance = window;
-        window.SystemTerminalOpened += () =>
-        {
-            if (_isClosed || _remoteSessionEnded || _shellAssistance != window) return;
-            bool focus = !_hiddenByBossKey && IsShellWindowForeground();
-            window.Close();
-            if (focus && AppWindow.IsVisible) Activate();
-        };
         window.Closed += (_, _) => Interlocked.CompareExchange(ref _shellAssistance, null, window);
         window.Activate();
     }
@@ -309,7 +303,8 @@ public sealed partial class RemoteSessionWindow : Window
             FileTransferEnabled: ShareClipboardFiles,
             FileTransferDirection: s.FileTransferDirection,
             MaxFileTransferMb: Math.Clamp(s.FileTransferMaxSizeMb, 1, 4096),
-            MaxClipboardMb: Math.Clamp(s.SharedClipboardMaxSizeMb, 1, 64));
+            MaxClipboardMb: Math.Clamp(s.SharedClipboardMaxSizeMb, 1, 64),
+            SignOutAfterSession: _signOutAfterSession && _launchArgs.Encrypted && !IsViewOnly && !_lanClipboardDenied);
 
         if (!force && Equals(_lastSentFeatureConfig, cfg)) return;
         _lastSentFeatureConfig = cfg;

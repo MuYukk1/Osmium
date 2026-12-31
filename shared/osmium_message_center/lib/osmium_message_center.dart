@@ -66,7 +66,8 @@ bool _isShare(Map json) =>
     (json['id'] as int) < 0 &&
     !_isRejection(json) &&
     json['kind'] != 'login_ip' &&
-    json['kind'] != 'feedback_mention';
+    json['kind'] != 'feedback_mention' &&
+    json['kind'] != 'mail_rejected';
 
 typedef ReviewNotice = ({String title, String body}) Function(String kind);
 
@@ -704,6 +705,7 @@ class MessageCenter extends ChangeNotifier {
               ...?query,
               'loginAlerts': _language() == 'zh' ? 'zh' : 'en',
               'feedbackMentions': '1',
+              'mailDelivery': '1',
             }
           : query,
     );

@@ -104,11 +104,40 @@ class HostTerminals {
 }
 
 class _Term {
-  _Term(this.id, this.owner, this.kind, this.process);
+  _Term(this.id, this.owner, this.kind, this._base);
   final int id;
   final TerminalOwner? owner;
   final ShellKind kind;
-  final PosixTerminal process;
+  final PosixTerminal _base;
+  PosixTerminal? _admin;
+  PosixTerminal get process => _admin ?? _base;
+  int _columns = 80, _rows = 24;
+
+  void resize(int columns, int rows) {
+    _columns = columns;
+    _rows = rows;
+    process.resize(columns, rows);
+  }
+
+  void _publish(Uint8List chunk) {
+    history.add(chunk);
+    bytes += chunk.length;
+    while (bytes > 96 * 1024 || history.length > 1024) {
+      bytes -= history.removeFirst().length;
+    }
+    lease?.push(chunk);
+  }
+
+  bool requestAdministrator(_Lease caller) {
+    if (closed || caller != lease || caller.detached || !caller.ready || !caller.owner.allowed()) return false;
+    if (_admin != null) return true;
+    final child = PosixTerminal.openAdministrator();
+    if (child == null) return false;
+    _admin = child;
+    child.resize(_columns, _rows);
+    _publish(Uint8List.fromList('\x1b[?1049h\x1b[H\x1b[2J'.codeUnits));
+    return true;
+  }
   final age = Stopwatch()..start();
   final detached = Stopwatch()..start();
   final history = Queue<Uint8List>();
@@ -130,16 +159,18 @@ class _Term {
       for (var i = 0; i < 4; i++) {
         final chunk = process.read(8192);
         if (chunk == null) {
+          if (_admin != null) {
+            _admin!.close();
+            _admin = null;
+            _base.resize(_columns, _rows);
+            _publish(Uint8List.fromList('\x1b[?1049l'.codeUnits));
+            continue;
+          }
           remove();
           return;
         }
         if (chunk.isEmpty) break;
-        history.add(chunk);
-        bytes += chunk.length;
-        while (bytes > 96 * 1024 || history.length > 1024) {
-          bytes -= history.removeFirst().length;
-        }
-        lease?.push(chunk);
+        _publish(chunk);
       }
       _readTimer = Timer(
         Duration(milliseconds: lease == null ? 125 : 16),
@@ -155,7 +186,9 @@ class _Term {
     closed = true;
     _readTimer?.cancel();
     lease?.detach(notify: true);
-    process.close();
+    _admin?.close();
+    _admin = null;
+    _base.close();
     history.clear();
     bytes = 0;
   }
@@ -185,13 +218,14 @@ class _Lease {
     if (!ready || detached || !owner.allowed() || queuedInput >= 32) {
       return false;
     }
+    final target = term.process;
     queuedInput++;
     pending = pending
         .then((_) async {
-          if (detached || !owner.allowed()) return;
+          if (detached || !owner.allowed() || target != term.process) return;
           final b = ByteData.sublistView(packet);
           if (packet[0] == TerminalWire.resize) {
-            term.process.resize(
+            term.resize(
               b.getUint16(5, Endian.little).clamp(2, 1000),
               b.getUint16(7, Endian.little).clamp(2, 600),
             );
@@ -279,7 +313,7 @@ class TerminalPeer {
     try {
       final request = requestAdmin;
       if (request != null && current()) {
-        ok = await request(session.released.future, current);
+        ok = await request(session.released.future, current) && current() && session.term.requestAdministrator(session);
       }
     } catch (_) {
       ok = false;

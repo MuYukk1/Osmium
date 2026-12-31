@@ -14,6 +14,10 @@ internal class NativeCrashDiagnostics(private val context: Context, messenger: B
 
     init {
         channel.setMethodCallHandler { call, result ->
+            if (call.method == "runtimeInfo") {
+                result.success(mapOf("release" to Build.VERSION.RELEASE, "commit" to BuildConfig.GIT_COMMIT_HASH))
+                return@setMethodCallHandler
+            }
             if (call.method != "nativeFailures") {
                 result.notImplemented()
                 return@setMethodCallHandler

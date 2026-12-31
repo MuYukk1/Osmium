@@ -10,6 +10,39 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get remoteFloatWindow => "Mini window";
+
+  @override
+  String get remoteFloatPermission => "Allow the remote window";
+
+  @override
+  String get remoteFloatPermissionHint => "Allow Osmium to display over other apps in system settings. Tap, drag, hold to right-click or scroll with two fingers. Use the top-right button to return to full screen.";
+
+  @override
+  String get remoteFloatOpenSettings => "Open settings";
+
+  @override
+  String get remoteFloatDenied => "Permission was not granted. The session will stay in full screen.";
+
+  @override
+  String get remoteFloatFailed => "Unable to open the mini window. The session will stay in full screen.";
+
+  @override
+  String get sessionSignOut => "Sign out after control ends";
+
+  @override
+  String get sessionSignOutConfirm => "This will request a system sign-out and close apps when this and future control sessions on this computer end. Save your work first. You can turn this off at any time.";
+
+  @override
+  String get sessionSignOutUnavailable => "Sign-out unavailable on this connection";
+
+  @override
+  String get sessionSignOutPending => "Wait for the remote computer to confirm before disconnecting.";
+
+  @override
+  String get sessionSignOutHint => "Applies only to this computer. Signing out closes open apps.";
+
+  @override
   String get factorEmailSend => 'Send an email code';
 
   @override
@@ -133,19 +166,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get termAdmin => 'Request administrator access';
 
   @override
-  String get termAdminHost => 'Open an administrator terminal here';
+  String get termAdminHost => "Request administrator access here";
 
   @override
-  String get termAdminPrompt => 'The controller requests an administrator terminal on this computer. Allow only if you trust the user. The system may ask you to confirm or enter a password locally. Close the administrator terminal to end this access.';
+  String get termAdminPrompt => "The controller is requesting administrator access in this terminal. Allow only a trusted controller. System authorization is still required. Enter exit to return to the regular shell.";
 
   @override
-  String get termAdminInfo => 'Authorize in the system window on the remote computer. Osmium never stores or fills in your system password. After reconnecting, you can continue in the same system window while it remains open and authorized.';
+  String get termAdminInfo => "Stay in this terminal after approval. Confirm the Windows authorization prompt on the host, or follow the prompt here for macOS and Linux. Enter exit to return to the regular shell.";
 
   @override
   String get termAdminDenied => 'Authorization was denied or unavailable on this computer.';
 
   @override
-  String get termAdminRequested => 'System authorization requested. Continue in the system terminal.';
+  String get termAdminRequested => "Authorization requested. Follow the system prompt.";
 
   @override
   String get termLeftKey => '←';
@@ -322,7 +355,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get termQuick => 'Quick keys';
 
   @override
-  String get termAuth => 'Allow creating, resuming and stopping terminals during this encrypted session. Detached processes remain until the idle timeout. A new connection requires fresh approval.';
+  String get termAuth => "Allow terminal management during this encrypted session. Detached processes remain until the idle timeout. Only verified same-account connections skip repeated approval.";
 
   @override
   String get termLocalInfo => 'Manage terminals kept on this computer. Terminating a session ends its running tasks.';
@@ -488,6 +521,114 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get steamRestart => 'Steam could not switch modes safely. Exit Steam normally on the target PC and try again.';
+
+  @override
+  String get accountPickerTitle => "Switch accounts";
+
+  @override
+  String get accountPickerAdd => "Add account";
+
+  @override
+  String get accountPickerCurrent => "Current account";
+
+  @override
+  String get accountPickerSwitch => "Switch";
+
+  @override
+  String get accountPickerRemove => "Remove from device";
+
+  @override
+  String get accountPickerForget => "You will need to sign in again on this device. Your account and cloud data will be kept.";
+
+  @override
+  String get accountPickerFailed => "Could not verify the account or save the session. Try again later.";
+
+  @override
+  String get accountPickerBusy => "Finish the remote session or account operation first.";
+
+  @override
+  String get accountPickerExpired => "Session expired. Sign in again.";
+
+  @override
+  String get accountPickerNoEmail => "No linked email";
+
+  @override
+  String get accountPickerEmpty => "No other accounts saved on this device.";
+
+  @override
+  String get terminalCommandEditor => "Edit command";
+
+  @override
+  String get terminalSelectText => "Select text";
+
+  @override
+  String get terminalSelectEverything => "Select all";
+
+  @override
+  String get terminalEditHint => "Enter a command and press Return";
+
+  @override
+  String get terminalCutText => "Cut";
+
+  @override
+  String get quickAppNew => "Add app";
+
+  @override
+  String get quickAppHint => "Choose an app on an online computer in this account. Hold a shortcut to remove it.";
+
+  @override
+  String get quickAppPickDevice => "Select a computer";
+
+  @override
+  String get quickAppNoDevices => "No computers available. Enable Quick Launch on a computer in this account and keep it online.";
+
+  @override
+  String get quickAppBrowser => "Choose an application";
+
+  @override
+  String get quickAppPath => "File or folder path";
+
+  @override
+  String get quickAppVerify => "Check path";
+
+  @override
+  String get quickAppRoot => "All locations";
+
+  @override
+  String get quickAppUp => "Parent folder";
+
+  @override
+  String get quickAppNoFiles => "No applications here";
+
+  @override
+  String get quickAppLabel => "Shortcut name";
+
+  @override
+  String get quickAppLabelLimit => "Enter 1 to 80 characters";
+
+  @override
+  String get quickAppFailed => "Cannot read this application. Check the path and device permissions.";
+
+  @override
+  String get quickAppSaveFailed => "Could not save the shortcut. Check whether it was already added.";
+
+  @override
+  String get quickAppRemoveTitle => "Remove shortcut";
+
+  @override
+  String get quickAppRemoveNote => "Only the shortcut is removed. The application stays on the computer.";
+
+  @override
+  String get quickAppRemoved => "Shortcut removed";
+
+  @override
+  String get quickAppDeleteError => "Could not remove the shortcut. Try again later.";
+
+  @override
+  String get quickAppSaved => "Shortcut added";
+
+  @override
+  String get steamOfflineUnavailable => "Steam did not confirm offline mode. Sign in on the target PC and finish updating the game first.";
 
   @override
   String get steamInvalidClient => 'The Steam client could not be verified as signed by Valve. Launch cancelled.';
@@ -3168,6 +3309,18 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get thisServerHasnTConfiguredEmailDeliveryYet =>
       'This server hasn\'t configured email delivery yet';
+
+  @override
+  String get mailRejected => 'The recipient’s mail server rejected the email. Check the address or use another verification method.';
+
+  @override
+  String get errorCodeReference => 'Error code reference';
+
+  @override
+  String get errorCodeReferenceOpen => 'View reference';
+
+  @override
+  String get errorCodeReferenceUnavailable => 'Could not load the local error code reference.';
 
   @override
   String get couldnTSendTheCodeEmailTryAgainLater =>

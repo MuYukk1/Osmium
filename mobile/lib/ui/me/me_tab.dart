@@ -12,6 +12,7 @@ import 'package:osmium_mobile/core/theme/osmium_motion.dart';
 import 'package:osmium_mobile/core/theme/osmium_theme.dart';
 import 'package:osmium_mobile/services/update/mobile_update_service.dart';
 import 'package:osmium_mobile/state/app_controller.dart';
+import 'package:osmium_mobile/ui/auth/account_picker.dart';
 import 'package:osmium_mobile/ui/auth/login_page.dart';
 import 'package:osmium_mobile/ui/devices/lan_devices_page.dart';
 import 'package:osmium_mobile/ui/layouts/layout_exchange_page.dart';
@@ -353,6 +354,12 @@ class _MeTabState extends ConsumerState<MeTab> {
                         badgeCount:
                             app.isLoggedIn && !app.isProfileComplete ? 1 : 0,
                         onTap: () => _openAccountPage(app),
+                      ),
+                      const MobileDivider(indent: 52),
+                      MobileListTile(
+                        icon: Icons.switch_account_outlined,
+                        title: context.l10n.accountPickerTitle,
+                        onTap: () => showAccountPicker(context, app, openLogin: _openLogin),
                       ),
                       const MobileDivider(indent: 52),
                       MobileListTile(

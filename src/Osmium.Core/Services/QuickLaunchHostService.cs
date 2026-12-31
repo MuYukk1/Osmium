@@ -638,7 +638,7 @@ public sealed partial class QuickLaunchHostService : IDisposable
             IsLocalLaunch = false
         });
 
-        var (pid, reused) = await WaitForForegroundAsync(job, exePath, token);
+        var (pid, reused) = await WaitForLaunchAsync(job, exePath, token);
         using var existing = reused;
         token.ThrowIfCancellationRequested();
         if (pid <= 0)
@@ -671,11 +671,37 @@ public sealed partial class QuickLaunchHostService : IDisposable
         await MonitorProcessExitLoopAsync(guard, job, existing);
     }
 
-    private static async Task<(int Pid, Process? Reused)> WaitForForegroundAsync(
+    private static Process? FindRunningInstance(string exePath)
+    {
+        using var current = Process.GetCurrentProcess();
+        var candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exePath));
+        Process? found = null;
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                if (found == null && candidate.SessionId == current.SessionId &&
+                    string.Equals(TryGetProcessImagePath(candidate.Id), exePath, StringComparison.OrdinalIgnoreCase) &&
+                    !candidate.HasExited)
+                {
+                    found = candidate;
+                    continue;
+                }
+            }
+            catch (InvalidOperationException) {}
+            catch (System.ComponentModel.Win32Exception) {}
+            candidate.Dispose();
+        }
+        return found;
+    }
+
+    private static async Task<(int Pid, Process? Reused)> WaitForLaunchAsync(
         SafeFileHandle job, string exePath, CancellationToken token)
     {
         var sw = Stopwatch.StartNew();
         int promoteAttempts = 0;
+        int stablePid = 0;
+        long stableSince = 0;
         while (sw.ElapsedMilliseconds < 35000)
         {
             token.ThrowIfCancellationRequested();
@@ -686,9 +712,6 @@ public sealed partial class QuickLaunchHostService : IDisposable
                 GetWindowThreadProcessId(foreground, out uint rawPid);
                 int pid = (int)rawPid;
                 if (pids.Contains(pid)) return (pid, null);
-                if (pids.Count == 0 && pid > 0 &&
-                    string.Equals(TryGetProcessImagePath(pid), exePath, StringComparison.OrdinalIgnoreCase))
-                    return (pid, Process.GetProcessById(pid));
             }
 
             if (promoteAttempts < 12)
@@ -702,7 +725,27 @@ public sealed partial class QuickLaunchHostService : IDisposable
                 }
             }
 
-            if (pids.Count == 0 && sw.ElapsedMilliseconds >= 2500) return (0, null);
+            if (pids.Count > 0)
+            {
+                if (!pids.Contains(stablePid))
+                {
+                    stablePid = pids.Min();
+                    stableSince = sw.ElapsedMilliseconds;
+                }
+                else if (sw.ElapsedMilliseconds - stableSince >= 1500)
+                {
+                    return (stablePid, null);
+                }
+            }
+            else
+            {
+                stablePid = 0;
+                if (sw.ElapsedMilliseconds >= 2500)
+                {
+                    var running = FindRunningInstance(exePath);
+                    return (running?.Id ?? 0, running);
+                }
+            }
             await Task.Delay(120, token);
         }
         return (-1, null);
@@ -1101,20 +1144,20 @@ public sealed partial class QuickLaunchHostService : IDisposable
         return string.IsNullOrWhiteSpace(fallback) ? "App" : fallback;
     }
 
-    public static async Task<string?> TryExtractExeIconDataUriAsync(string exePath)
+    internal static byte[]? ReadExecutableIcon(string exePath, int size, bool shellFallback)
     {
         IntPtr hIcon = IntPtr.Zero;
         try
         {
             IntPtr[] icons = new IntPtr[1];
             uint[] ids = new uint[1];
-            uint extracted = PrivateExtractIconsW(exePath, 0, IconSize, IconSize, icons, ids, 1, 0);
+            uint extracted = PrivateExtractIconsW(exePath, 0, size, size, icons, ids, 1, 0);
             if (extracted > 0 && icons[0] != IntPtr.Zero)
             {
                 hIcon = icons[0];
             }
 
-            if (hIcon == IntPtr.Zero)
+            if (shellFallback && hIcon == IntPtr.Zero)
             {
                 var shfi = new SHFILEINFOW();
                 if (SHGetFileInfoW(exePath, 0, ref shfi, (uint)Marshal.SizeOf<SHFILEINFOW>(),
@@ -1126,7 +1169,23 @@ public sealed partial class QuickLaunchHostService : IDisposable
 
             if (hIcon == IntPtr.Zero) return null;
 
-            byte[]? bgra = RenderIconToBgra(hIcon, IconSize);
+            return RenderIconToBgra(hIcon, size);
+        }
+        catch (Exception) { return null; }
+        finally
+        {
+            if (hIcon != IntPtr.Zero)
+            {
+                DestroyIcon(hIcon);
+            }
+        }
+    }
+
+    public static async Task<string?> TryExtractExeIconDataUriAsync(string exePath)
+    {
+        try
+        {
+            byte[]? bgra = ReadExecutableIcon(exePath, IconSize, true);
             if (bgra == null) return null;
 
             using var outStream = new InMemoryRandomAccessStream();
@@ -1151,13 +1210,6 @@ public sealed partial class QuickLaunchHostService : IDisposable
         catch
         {
             return null;
-        }
-        finally
-        {
-            if (hIcon != IntPtr.Zero)
-            {
-                DestroyIcon(hIcon);
-            }
         }
     }
 
@@ -1245,7 +1297,7 @@ public sealed partial class QuickLaunchHostService : IDisposable
         }
     }
 
-    private static string? TryGetProcessImagePath(int pid)
+    internal static string? TryGetProcessImagePath(int pid)
     {
         IntPtr hProc = OpenProcess(ProcessQueryLimitedInformation, false, (uint)pid);
         if (hProc == IntPtr.Zero) return null;

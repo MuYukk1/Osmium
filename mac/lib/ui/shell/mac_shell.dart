@@ -164,6 +164,7 @@ class _MacShellState extends ConsumerState<MacShell>
     });
     _host.confirmIncoming = _confirmIncoming;
     _account.solveReadCaptcha = _solveReadCaptcha;
+    _account.mailDelivery.onRejected = _showMailRejection;
     _host.confirmPortMapping = _confirmPortMapping;
     _host.confirmShell = _confirmShell;
     _host.confirmSystemTerminal = _confirmSystemTerminal;
@@ -178,8 +179,16 @@ class _MacShellState extends ConsumerState<MacShell>
     });
   }
 
+  void _showMailRejection() {
+    if (mounted) OsmiumToast.show(context, appStrings.mailRejected);
+  }
+
   @override
   void dispose() {
+    if (_account.mailDelivery.onRejected == _showMailRejection) {
+      _account.mailDelivery.onRejected = null;
+      _account.mailDelivery.cancel();
+    }
     _lan.dispose();
     _fileWindows.dispose();
     _sideScrollController.dispose();

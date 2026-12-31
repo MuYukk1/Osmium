@@ -23,6 +23,7 @@ internal static class SteamPreferencesDialog
         "STEAM_BUSY" => "Busy",
         "STEAM_CLIENT_INVALID" => "InvalidClient",
         "STEAM_RESTART_REQUIRED" => "Restart",
+        "STEAM_OFFLINE_UNAVAILABLE" => "OfflineUnavailable",
         _ => "Unavailable"
     });
 

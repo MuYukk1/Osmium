@@ -29,7 +29,12 @@ internal sealed partial class PortMappingHost
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token, lifetime);
             deadline.CancelAfter(TimeSpan.FromSeconds(60));
             if (context.Current() && WindowsPseudoConsole.IsInteractiveDesktop() && context.RequestAdmin != null)
-                approved = await context.RequestAdmin(deadline.Token).ConfigureAwait(false);
+            {
+                approved = await context.RequestAdmin(deadline.Token).ConfigureAwait(false) &&
+                    !deadline.IsCancellationRequested && context.Current() &&
+                    ReferenceEquals(current, Volatile.Read(ref _attachment)) &&
+                    current.Lease?.RequestAdministrator(deadline.Token) == true;
+            }
         }
         catch { }
         finally
@@ -58,6 +63,8 @@ internal sealed partial class PortMappingHost
                     if (connection.Ready) _attachment = null;
                     return true;
                 }
+                if (connection.Ready && access?.Current() == true && connection.Lease?.HasAdminRequest == true &&
+                    !WindowsPseudoConsole.IsInteractiveDesktop()) return true;
                 if (!connection.Ready || !allowed ||
                     (command == Command.TerminalInput ? packet.Length <= 5 : packet.Length != 9)) return false;
                 if (connection.Lease?.Send(packet) == true) return true;
@@ -179,7 +186,14 @@ internal sealed partial class PortMappingHost
             async Task WatchAccessAsync()
             {
                 using var tick = new PeriodicTimer(TimeSpan.FromSeconds(1));
-                while (await tick.WaitForNextTickAsync(ct).ConfigureAwait(false) && Current()) { }
+                long blockedSince = 0;
+                while (await tick.WaitForNextTickAsync(ct).ConfigureAwait(false) && access.Current())
+                {
+                    if (WindowsPseudoConsole.IsInteractiveDesktop()) { blockedSince = 0; continue; }
+                    if (!lease.HasAdminRequest) break;
+                    if (blockedSince == 0) blockedSince = Environment.TickCount64;
+                    if (Environment.TickCount64 - blockedSince > 60000) break;
+                }
             }
         }
         catch (OperationCanceledException) { }

@@ -13,7 +13,8 @@ internal static partial class WindowsProcessJob
     private const int BasicProcessIdList = 3;
     private const int ExtendedLimitInformation = 9;
 
-    internal static SafeFileHandle Start(string executable, StringBuilder command, string? directory, nint attributes = 0, bool standardUser = false)
+    internal static unsafe SafeFileHandle Start(string executable, StringBuilder command, string? directory,
+        nint attributes = 0, bool standardUser = false, string? environment = null)
     {
         var childJob = CreateJobObjectW(0, null);
         try
@@ -35,9 +36,14 @@ internal static partial class WindowsProcessJob
             }
             using var restricted = standardUser ? StandardUserToken() : null;
             ProcessInfo child;
-            bool created = restricted == null
-                ? CreateProcessW(executable, command, 0, 0, false, flags, 0, directory, ref startup, out child)
-                : CreateProcessAsUserW(restricted, executable, command, 0, 0, false, flags, 0, directory, ref startup, out child);
+            if (environment != null) flags |= 0x00000400;
+            bool created;
+            fixed (char* block = environment)
+            {
+                created = restricted == null
+                    ? CreateProcessW(executable, command, 0, 0, false, flags, (nint)block, directory, ref startup, out child)
+                    : CreateProcessAsUserW(restricted, executable, command, 0, 0, false, flags, (nint)block, directory, ref startup, out child);
+            }
             if (!created) throw new Win32Exception();
             using var process = new SafeFileHandle(child.Process, ownsHandle: true);
             using var thread = new SafeFileHandle(child.Thread, ownsHandle: true);

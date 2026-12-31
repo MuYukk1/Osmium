@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'package:osmium_network/terminal_manager.dart';
-import 'package:osmium_mobile/ui/session/terminal_labels.dart';
+import 'package:osmium_mobile/ui/session/mobile_terminal.dart';
 
+import 'package:osmium_network/crash_reports.dart';
 import 'package:osmium_network/session_hint.dart';
 import 'dart:convert';
 
@@ -87,6 +87,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
   @override
   void initState() {
     super.initState();
+    CrashReports.track(CrashActivity.sessionOpening);
     final app = _appController = ref.read(appControllerProvider);
     _touchAccountService = app.accountService;
     _hintScope = SessionHint.scope(app.accountService.session?.userId, app.accountService.apiBaseUrl);
@@ -371,6 +372,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
 
   @override
   void dispose() {
+    CrashReports.track(CrashActivity.sessionClosing);
     _launchFailureExit?.cancel();
     _releaseQuickLaunch();
     _session.removeListener(_onSessionEnded);
@@ -390,7 +392,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
       _openedTerminal = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_closing && _session.terminalLink != null) {
-          unawaited(openTerminals(context, () => _session.terminalLink, terminalLabels(context)));
+          unawaited(openMobileTerminal(context, _session));
         }
       });
     }
@@ -648,6 +650,34 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
     gameMode: _touchGameMode,
     accountScope: _touchStorageScope,
   );
+
+  bool get _canSendRemotePower {
+    final request = widget.request;
+    if (!request.sameAccount || request.lanPeer != null ||
+        request.extendedDisplay || request.viewOnly) {
+      return false;
+    }
+    final device = _appController.findAccountDevice(request.targetDeviceId);
+    return device != null && device.isComputerDevice && device.allowRemotePower;
+  }
+
+  Future<void> _sendRemotePower(String action) async {
+    if (!mounted || _closing || !_canSendRemotePower || _session.viewOnly ||
+        _session.viewOnlyLocked || !_session.hasReceivedFirstFrame ||
+        _session.phase != SessionPhase.streaming ||
+        _session.targetDeviceId != widget.request.targetDeviceId ||
+        (action != 'restart' && action != 'shutdown')) {
+      return;
+    }
+    final device = _appController.findAccountDevice(_session.targetDeviceId);
+    if (device == null) return;
+    try {
+      final result = await _appController.executeRemotePowerAction(device, action);
+      if (mounted && !_closing) showMiuixToast(context, result.message);
+    } catch (_) {
+      if (mounted && !_closing) showMiuixToast(context, context.l10n.remotePowerActionFailed);
+    }
+  }
 
   void _showTouchNotice(String message) {
     if (!mounted) return;
@@ -1052,6 +1082,7 @@ class _RemoteSessionPageState extends ConsumerState<RemoteSessionPage> {
               panelOpen: _panelOpen,
               portMappingOpen: _portMappingOpen,
               onOpenPortMapping: _openPortMapping,
+              onPowerAction: _canSendRemotePower ? _sendRemotePower : null,
               onClosePortMapping: _closePortMapping,
               keyboardMode: _keyboardMode,
               onOpenPanel: _openPanel,

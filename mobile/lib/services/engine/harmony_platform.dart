@@ -55,6 +55,12 @@ class HarmonyPlatform {
       await channel.invokeMethod<bool>('verify', {'url': url.toString()}) ??
       false;
 
+  static Future<bool> openAgreementWebView(Uri document, String title) async =>
+      await channel.invokeMethod<bool>('openAgreementWebView', {
+        'url': document.toString(),
+        'title': title,
+      }) ?? false;
+
   static Future<bool> openFeedbackWebView(FeedbackEntry entry) async =>
       await channel.invokeMethod<bool>('openFeedbackWebView', {
         'ticket': entry.ticket ?? '',

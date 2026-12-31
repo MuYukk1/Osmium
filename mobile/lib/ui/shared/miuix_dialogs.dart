@@ -515,8 +515,9 @@ VoidCallback? showMiuixToast(
   BuildContext context,
   String message, {
   Duration duration = const Duration(milliseconds: 2200),
+  OverlayState? targetOverlay,
 }) {
-  final overlay = Overlay.maybeOf(context, rootOverlay: true);
+  final overlay = targetOverlay ?? Overlay.maybeOf(context, rootOverlay: true);
   if (overlay == null) return null;
 
   _dismissActiveToast?.call();

@@ -553,6 +553,7 @@
   <data name="Crash_ErrorCaption" xml:space="preserve"><value>Osmium Error</value></data>
   <data name="Crash_ErrorTitleFmt" xml:space="preserve"><value>Osmium encountered an error ({0})</value></data>
   <data name="Crash_InnerExceptionFmt" xml:space="preserve"><value>Inner error: {0}: {1}</value></data>
+  <data name="Crash_PageResourceMissing" xml:space="preserve"><value>A file needed to open this page is missing. You can still use other pages. If the problem persists, reinstall Osmium from the official installer.</value></data>
   <data name="Update_WindowTitle" xml:space="preserve"><value>What's new</value></data>
   <data name="Update_TitleFmt" xml:space="preserve"><value>Osmium {0} is available</value></data>
   <data name="Update_NoNotes" xml:space="preserve"><value>A new version is available.</value></data>
@@ -625,6 +626,10 @@
   <data name="Session_SysControlTitle" xml:space="preserve"><value>System Control</value></data>
   <data name="Session_ScreenLocked" xml:space="preserve"><value>Screen Locked</value></data>
   <data name="Session_LockPin" xml:space="preserve"><value>Automatic PIN unlock</value></data>
+  <data name="Session_SignOutAfter" xml:space="preserve"><value>Sign out of the remote computer after control ends</value></data>
+  <data name="Session_SignOutConfirm" xml:space="preserve"><value>This will request a system sign-out and close apps when this and future control sessions on this computer end. Save your work first. You can turn this off at any time.</value></data>
+  <data name="Session_SignOutUnavailable" xml:space="preserve"><value>Sign out after control ends (unavailable on this connection)</value></data>
+  <data name="Session_SignOutPending" xml:space="preserve"><value>Wait for the remote computer to confirm before disconnecting.</value></data>
   <data name="Session_LockPinHint" xml:space="preserve"><value>Store this PC’s numeric Windows Hello PIN encrypted on this device only. On future connections, fill it once if the PC is locked and PIN sign-in is selected.</value></data>
   <data name="Session_LockPinEnabled" xml:space="preserve"><value>Enabled. The PIN is encrypted on this device only. Enter a new PIN to replace it or delete it to turn off automatic unlock.</value></data>
   <data name="Session_LockPinPaused" xml:space="preserve"><value>The last unlock was not confirmed. Autofill is paused. Check and save the PIN again, or delete it from this device.</value></data>
@@ -859,6 +864,8 @@
   <data name="Acc_WizardCurrentEmail" xml:space="preserve"><value>Current Email</value></data>
   <data name="Acc_WizardNewEmail" xml:space="preserve"><value>New Email</value></data>
   <data name="Acc_ErrSmtpSendFailed" xml:space="preserve"><value>Failed to send verification email; please try again later</value></data>
+  <data name="Acc_ErrSmtpRejected" xml:space="preserve"><value>The recipient’s mail server rejected the email. Check the address or use another verification method.</value></data>
+  <data name="Acc_MailRejectedTitle" xml:space="preserve"><value>Verification email rejected</value></data>
   <data name="Acc_ErrServiceBusy" xml:space="preserve"><value>Cloud service is temporarily unavailable; please try again later</value></data>
   <data name="Acc_ErrNetwork" xml:space="preserve"><value>Network connection failed; please check your connection</value></data>
   <data name="Conn_TargetOffline" xml:space="preserve"><value>Target device is currently offline</value></data>
@@ -2047,7 +2054,7 @@
   <data name="Term_Expired" xml:space="preserve"><value>This terminal has ended. Refresh the list.</value></data>
   <data name="Term_DefaultInfo" xml:space="preserve"><value>Prefer PowerShell and fall back to cmd.</value></data>
   <data name="Term_Quick" xml:space="preserve"><value>Quick keys</value></data>
-  <data name="Term_Auth" xml:space="preserve"><value>Allow creating, resuming and stopping terminals during this encrypted session. Detached processes remain until the idle timeout. A new connection requires fresh approval.</value></data>
+  <data name="Term_Auth" xml:space="preserve"><value>Allow terminal management during this encrypted session. Detached processes remain until the idle timeout. Only verified same-account connections skip repeated approval.</value></data>
   <data name="Term_LocalInfo" xml:space="preserve"><value>Manage terminals kept on this computer. Terminating a session ends its running tasks.</value></data>
   <data name="Term_More" xml:space="preserve"><value>More actions</value></data>
   <data name="Term_Ctrl" xml:space="preserve"><value>Ctrl</value></data>
@@ -2062,13 +2069,212 @@
   <data name="Term_Session" xml:space="preserve"><value>Session</value></data>
   <data name="Term_LocalOnly" xml:space="preserve"><value>Host terminals can only be managed locally.</value></data>
   <data name="Term_Admin" xml:space="preserve"><value>Request administrator access</value></data>
-  <data name="Term_AdminHost" xml:space="preserve"><value>Open an administrator terminal here</value></data>
-  <data name="Term_AdminPrompt" xml:space="preserve"><value>The controller requests an administrator terminal on this computer. Allow only if you trust the user. The system may ask you to confirm or enter a password locally. Close the administrator terminal to end this access.</value></data>
-  <data name="Term_AdminInfo" xml:space="preserve"><value>Authorize in the system window on the remote computer. Osmium never stores or fills in your system password. After reconnecting, you can continue in the same system window while it remains open and authorized.</value></data>
+  <data name="Term_AdminHost" xml:space="preserve"><value>Request administrator access here</value></data>
+  <data name="Term_AdminPrompt" xml:space="preserve"><value>The controller is requesting administrator access in this terminal. Allow only a trusted controller. System authorization is still required. Enter exit to return to the regular shell.</value></data>
+  <data name="Term_AdminInfo" xml:space="preserve"><value>Stay in this terminal after approval. Confirm the Windows authorization prompt on the host, or follow the prompt here for macOS and Linux. Enter exit to return to the regular shell.</value></data>
   <data name="Term_AdminDenied" xml:space="preserve"><value>Authorization was denied or unavailable on this computer.</value></data>
-  <data name="Term_AdminRequested" xml:space="preserve"><value>System authorization requested. Continue in the system terminal.</value></data>
+  <data name="Term_AdminRequested" xml:space="preserve"><value>Authorization requested. Follow the system prompt.</value></data>
   <data name="Term_LeftKey" xml:space="preserve"><value>←</value></data>
   <data name="Term_RightKey" xml:space="preserve"><value>→</value></data>
   <data name="Term_UpKey" xml:space="preserve"><value>↑</value></data>
   <data name="Term_DownKey" xml:space="preserve"><value>↓</value></data>
+  <data name="Steam_OfflineUnavailable" xml:space="preserve"><value>Steam did not confirm offline mode. Sign in on the target PC and finish updating the game first.</value></data>
+  <data name="Gamepad_AxisConflict" xml:space="preserve"><value>Multiple sticks or triggers use the same input axis. Check the axis numbers.</value></data>
+  <data name="Gamepad_MappingDeviceMismatch" xml:space="preserve"><value>This mapping does not match the selected gamepad. Check the device and GUID.</value></data>
+  <data name="Acc_PickerTitle" xml:space="preserve"><value>Switch accounts</value></data>
+  <data name="Acc_PickerAdd" xml:space="preserve"><value>Add account</value></data>
+  <data name="Acc_PickerCurrent" xml:space="preserve"><value>Current account</value></data>
+  <data name="Acc_PickerSwitch" xml:space="preserve"><value>Switch</value></data>
+  <data name="Acc_PickerRemove" xml:space="preserve"><value>Remove from device</value></data>
+  <data name="Acc_PickerForget" xml:space="preserve"><value>You will need to sign in again on this device. Your account and cloud data will be kept.</value></data>
+  <data name="Acc_PickerFailed" xml:space="preserve"><value>Could not verify the account or save the session. Try again later.</value></data>
+  <data name="Acc_PickerBusy" xml:space="preserve"><value>Finish the remote session or account operation first.</value></data>
+  <data name="Acc_PickerExpired" xml:space="preserve"><value>Session expired. Sign in again.</value></data>
+  <data name="Acc_PickerNoEmail" xml:space="preserve"><value>No linked email</value></data>
+  <data name="Acc_PickerEmpty" xml:space="preserve"><value>No other accounts saved on this device.</value></data>
+  <data name="CodeRef_Title" xml:space="preserve"><value>Error code reference</value></data>
+  <data name="CodeRef_Count" xml:space="preserve"><value>{0} results. Select a row to copy its code.</value></data>
+  <data name="CodeRef_Unavailable" xml:space="preserve"><value>Could not load the local error code reference.</value></data>
+  <data name="CodeRef_View" xml:space="preserve"><value>View reference</value></data>
+  <data name="CodeRef_Search" xml:space="preserve"><value>Search codes or keywords</value></data>
+  <data name="CodeRef_Empty" xml:space="preserve"><value>No matching codes. Check the number or prefix.</value></data>
+  <data name="CodeRef_All" xml:space="preserve"><value>All</value></data>
+  <data name="CodeRef_Copy" xml:space="preserve"><value>Copy code</value></data>
+  <data name="CodeRef_Copied" xml:space="preserve"><value>Code copied</value></data>
+  <data name="CodeRef_Code" xml:space="preserve"><value>Code</value></data>
+  <data name="CodeRef_Meaning" xml:space="preserve"><value>Meaning and next steps</value></data>
+  <data name="CodeRef_Local" xml:space="preserve"><value>Client and updates</value></data>
+  <data name="CodeRef_Progress" xml:space="preserve"><value>Status and prompts</value></data>
+  <data name="CodeRef_Input" xml:space="preserve"><value>Input and formats</value></data>
+  <data name="CodeRef_Account" xml:space="preserve"><value>Account and access</value></data>
+  <data name="CodeRef_Verify" xml:space="preserve"><value>Sign-in and verification</value></data>
+  <data name="CodeRef_Device" xml:space="preserve"><value>Connections and limits</value></data>
+  <data name="CodeRef_Service" xml:space="preserve"><value>Services and email</value></data>
+  <data name="CodeRef_CP" xml:space="preserve"><value>Contributor portal</value></data>
+  <data name="CodeRef_RP" xml:space="preserve"><value>Release and review</value></data>
+  <data name="CodeRef_AP" xml:space="preserve"><value>Admin API</value></data>
+  <data name="CodeRef_Item__1" xml:space="preserve"><value>Could not connect to the server. Check your network and server address.</value></data>
+  <data name="CodeRef_Item__2" xml:space="preserve"><value>Invalid server response. Check your proxy or gateway.</value></data>
+  <data name="CodeRef_Item__3" xml:space="preserve"><value>Unable to parse the response. Check the app and server versions.</value></data>
+  <data name="CodeRef_Item__4" xml:space="preserve"><value>The upstream service is unavailable. Try again later.</value></data>
+  <data name="CodeRef_Item_UP_001" xml:space="preserve"><value>The update did not finish. Restart the update.</value></data>
+  <data name="CodeRef_Item_0" xml:space="preserve"><value>The operation succeeded.</value></data>
+  <data name="CodeRef_Item_100" xml:space="preserve"><value>Complete human verification.</value></data>
+  <data name="CodeRef_Item_101" xml:space="preserve"><value>Waiting for verification.</value></data>
+  <data name="CodeRef_Item_102" xml:space="preserve"><value>Complete two-step verification.</value></data>
+  <data name="CodeRef_Item_1001" xml:space="preserve"><value>Invalid input. Check required fields and formats.</value></data>
+  <data name="CodeRef_Item_1002" xml:space="preserve"><value>Unsupported media type. Choose a supported format.</value></data>
+  <data name="CodeRef_Item_1003" xml:space="preserve"><value>Payload too large. Compress the file or send less data.</value></data>
+  <data name="CodeRef_Item_1004" xml:space="preserve"><value>Invalid email address. Check the spelling.</value></data>
+  <data name="CodeRef_Item_1005" xml:space="preserve"><value>The password does not meet the requirements. Choose a new one.</value></data>
+  <data name="CodeRef_Item_1006" xml:space="preserve"><value>Invalid verification code format. Enter the required digits.</value></data>
+  <data name="CodeRef_Item_1007" xml:space="preserve"><value>Invalid username. Check its length and content.</value></data>
+  <data name="CodeRef_Item_1008" xml:space="preserve"><value>Invalid avatar format or size. Choose another image.</value></data>
+  <data name="CodeRef_Item_1009" xml:space="preserve"><value>Invalid device ID. Sign in again on this device.</value></data>
+  <data name="CodeRef_Item_1010" xml:space="preserve"><value>Invalid identifier. Check the value and try again.</value></data>
+  <data name="CodeRef_Item_1011" xml:space="preserve"><value>Account deletion requires confirmation. Review the deletion prompt.</value></data>
+  <data name="CodeRef_Item_1012" xml:space="preserve"><value>Invalid email headers. Check the recipient information.</value></data>
+  <data name="CodeRef_Item_1013" xml:space="preserve"><value>Resource not found. Refresh and check that it still exists.</value></data>
+  <data name="CodeRef_Item_1014" xml:space="preserve"><value>Unsupported sign-in provider. Choose another method.</value></data>
+  <data name="CodeRef_Item_1015" xml:space="preserve"><value>The password must differ from the account name.</value></data>
+  <data name="CodeRef_Item_1016" xml:space="preserve"><value>Review and accept the current terms and privacy policy.</value></data>
+  <data name="CodeRef_Item_2001" xml:space="preserve"><value>Access denied. Check sign-in and permissions.</value></data>
+  <data name="CodeRef_Item_2002" xml:space="preserve"><value>Invalid credentials. Check your sign-in details.</value></data>
+  <data name="CodeRef_Item_2003" xml:space="preserve"><value>Email already registered. Sign in or recover your password.</value></data>
+  <data name="CodeRef_Item_2004" xml:space="preserve"><value>Account not found. Check the account details.</value></data>
+  <data name="CodeRef_Item_2005" xml:space="preserve"><value>Account locked. Unlock it before continuing.</value></data>
+  <data name="CodeRef_Item_2006" xml:space="preserve"><value>Account already locked. No further action is needed.</value></data>
+  <data name="CodeRef_Item_2007" xml:space="preserve"><value>The account is not locked.</value></data>
+  <data name="CodeRef_Item_2008" xml:space="preserve"><value>The email does not match the linked address.</value></data>
+  <data name="CodeRef_Item_2009" xml:space="preserve"><value>Device limit reached. Remove unused devices.</value></data>
+  <data name="CodeRef_Item_2010" xml:space="preserve"><value>Sign-in required or session expired. Sign in again.</value></data>
+  <data name="CodeRef_Item_2011" xml:space="preserve"><value>The host has blocked this account. Contact the device owner.</value></data>
+  <data name="CodeRef_Item_2012" xml:space="preserve"><value>Complete your account by adding an email and password.</value></data>
+  <data name="CodeRef_Item_2013" xml:space="preserve"><value>Link an email address before continuing.</value></data>
+  <data name="CodeRef_Item_2014" xml:space="preserve"><value>A password is already set. Use Change Password.</value></data>
+  <data name="CodeRef_Item_2015" xml:space="preserve"><value>This external account is already linked. Check the selected account.</value></data>
+  <data name="CodeRef_Item_2016" xml:space="preserve"><value>A sign-in method for this provider is already linked.</value></data>
+  <data name="CodeRef_Item_2017" xml:space="preserve"><value>Two-step verification is already enabled.</value></data>
+  <data name="CodeRef_Item_2018" xml:space="preserve"><value>Enable two-step verification first.</value></data>
+  <data name="CodeRef_Item_2019" xml:space="preserve"><value>The sign-in key is invalid or revoked. Set it up again.</value></data>
+  <data name="CodeRef_Item_2020" xml:space="preserve"><value>No recovery email is linked. Choose another method.</value></data>
+  <data name="CodeRef_Item_2021" xml:space="preserve"><value>The recovery email is already in use.</value></data>
+  <data name="CodeRef_Item_2022" xml:space="preserve"><value>Use a recovery email different from your primary email.</value></data>
+  <data name="CodeRef_Item_3001" xml:space="preserve"><value>Human verification expired. Start verification again.</value></data>
+  <data name="CodeRef_Item_3002" xml:space="preserve"><value>Verification request not found. Start again.</value></data>
+  <data name="CodeRef_Item_3003" xml:space="preserve"><value>Page verification expired. Refresh before retrying.</value></data>
+  <data name="CodeRef_Item_3004" xml:space="preserve"><value>Human verification failed. Complete it again.</value></data>
+  <data name="CodeRef_Item_3005" xml:space="preserve"><value>Verification provider unavailable. Try again later.</value></data>
+  <data name="CodeRef_Item_3006" xml:space="preserve"><value>One-time ticket expired. Start the operation again.</value></data>
+  <data name="CodeRef_Item_3007" xml:space="preserve"><value>Email code expired. Request a new code.</value></data>
+  <data name="CodeRef_Item_3008" xml:space="preserve"><value>Incorrect email code. Use the most recent code.</value></data>
+  <data name="CodeRef_Item_3009" xml:space="preserve"><value>Too many incorrect attempts. Request a new code.</value></data>
+  <data name="CodeRef_Item_3010" xml:space="preserve"><value>Code requests are too frequent. Wait for the countdown.</value></data>
+  <data name="CodeRef_Item_3011" xml:space="preserve"><value>QR code expired. Refresh the code.</value></data>
+  <data name="CodeRef_Item_3012" xml:space="preserve"><value>QR request not found. Generate a new code.</value></data>
+  <data name="CodeRef_Item_3013" xml:space="preserve"><value>Invalid QR signature. Scan a fresh code from the app.</value></data>
+  <data name="CodeRef_Item_3014" xml:space="preserve"><value>The QR session changed. Scan again.</value></data>
+  <data name="CodeRef_Item_3015" xml:space="preserve"><value>Too many QR confirmations. Wait before retrying.</value></data>
+  <data name="CodeRef_Item_3016" xml:space="preserve"><value>QR sign-in was canceled. Scan again to sign in.</value></data>
+  <data name="CodeRef_Item_3017" xml:space="preserve"><value>External sign-in expired. Authorize again.</value></data>
+  <data name="CodeRef_Item_3018" xml:space="preserve"><value>External authorization failed. Check your provider and network.</value></data>
+  <data name="CodeRef_Item_3019" xml:space="preserve"><value>Two-step verification failed. Check the code and device time.</value></data>
+  <data name="CodeRef_Item_3020" xml:space="preserve"><value>Two-step verification expired. Sign in again.</value></data>
+  <data name="CodeRef_Item_3021" xml:space="preserve"><value>Account recovery expired. Restart the recovery process.</value></data>
+  <data name="CodeRef_Item_3022" xml:space="preserve"><value>Too many email confirmation attempts. Start again.</value></data>
+  <data name="CodeRef_Item_4001" xml:space="preserve"><value>Too many requests. Wait before trying again.</value></data>
+  <data name="CodeRef_Item_4002" xml:space="preserve"><value>Daily account limit reached. Wait for the next reset.</value></data>
+  <data name="CodeRef_Item_4003" xml:space="preserve"><value>Another operation is in progress. Wait for it to finish.</value></data>
+  <data name="CodeRef_Item_4004" xml:space="preserve"><value>Service quota exhausted. Try again later.</value></data>
+  <data name="CodeRef_Item_4005" xml:space="preserve"><value>Connection cooldown in effect. Wait before reconnecting.</value></data>
+  <data name="CodeRef_Item_4006" xml:space="preserve"><value>Device offline. Check its power and network.</value></data>
+  <data name="CodeRef_Item_4007" xml:space="preserve"><value>Remote access is off. Enable it on the host.</value></data>
+  <data name="CodeRef_Item_4008" xml:space="preserve"><value>You cannot connect to this device itself.</value></data>
+  <data name="CodeRef_Item_4009" xml:space="preserve"><value>Duplicate remote session. Check active connections.</value></data>
+  <data name="CodeRef_Item_4010" xml:space="preserve"><value>Invalid signaling data. Check both client versions.</value></data>
+  <data name="CodeRef_Item_4011" xml:space="preserve"><value>Remote power controls are disabled on the host.</value></data>
+  <data name="CodeRef_Item_4012" xml:space="preserve"><value>The host does not support this power action.</value></data>
+  <data name="CodeRef_Item_4013" xml:space="preserve"><value>Power action cooldown in effect. Wait and retry.</value></data>
+  <data name="CodeRef_Item_4014" xml:space="preserve"><value>Name changed recently. Wait before editing again.</value></data>
+  <data name="CodeRef_Item_4015" xml:space="preserve"><value>Avatar changed recently. Wait before editing again.</value></data>
+  <data name="CodeRef_Item_4016" xml:space="preserve"><value>Email changed recently. Wait before changing it again.</value></data>
+  <data name="CodeRef_Item_4017" xml:space="preserve"><value>Password reset cooldown in effect. Wait and retry.</value></data>
+  <data name="CodeRef_Item_4018" xml:space="preserve"><value>Enable quick launch on the target device.</value></data>
+  <data name="CodeRef_Item_4019" xml:space="preserve"><value>Launch item not found. Check the path or add it again.</value></data>
+  <data name="CodeRef_Item_4020" xml:space="preserve"><value>Quick launch limit reached. Remove unused items.</value></data>
+  <data name="CodeRef_Item_4021" xml:space="preserve"><value>Quick launch unsupported. Check the device platform and version.</value></data>
+  <data name="CodeRef_Item_4022" xml:space="preserve"><value>Sign-in key limit reached. Revoke unused keys.</value></data>
+  <data name="CodeRef_Item_4023" xml:space="preserve"><value>Unsupported client version. Update the app.</value></data>
+  <data name="CodeRef_Item_4024" xml:space="preserve"><value>Device ID conflict. Check for duplicate instances.</value></data>
+  <data name="CodeRef_Item_4025" xml:space="preserve"><value>Recovery email changed recently. Wait before changing it again.</value></data>
+  <data name="CodeRef_Item_4026" xml:space="preserve"><value>Daily registration limit reached. Try again tomorrow.</value></data>
+  <data name="CodeRef_Item_4027" xml:space="preserve"><value>Key layout limit reached. Remove unused layouts.</value></data>
+  <data name="CodeRef_Item_4028" xml:space="preserve"><value>A reverse session exists. Disconnect it first.</value></data>
+  <data name="CodeRef_Item_4029" xml:space="preserve"><value>Daily key layout sharing limit reached.</value></data>
+  <data name="CodeRef_Item_4030" xml:space="preserve"><value>Daily public layout upload limit reached.</value></data>
+  <data name="CodeRef_Item_4031" xml:space="preserve"><value>Key text was rejected. Edit the labels before submitting.</value></data>
+  <data name="CodeRef_Item_5001" xml:space="preserve"><value>Internal service error. Keep the code and time for troubleshooting.</value></data>
+  <data name="CodeRef_Item_5002" xml:space="preserve"><value>Server configuration is incomplete. Contact the administrator.</value></data>
+  <data name="CodeRef_Item_5003" xml:space="preserve"><value>Human verification is not configured. Contact the administrator.</value></data>
+  <data name="CodeRef_Item_5004" xml:space="preserve"><value>Email delivery is not configured. Contact the administrator.</value></data>
+  <data name="CodeRef_Item_5005" xml:space="preserve"><value>Email submission failed. Try again later.</value></data>
+  <data name="CodeRef_Item_5006" xml:space="preserve"><value>Mail server timed out. Check for the email before retrying.</value></data>
+  <data name="CodeRef_Item_5007" xml:space="preserve"><value>This provider is not configured. Choose another sign-in method.</value></data>
+  <data name="CodeRef_Item_5008" xml:space="preserve"><value>The recipient’s mail server rejected the email. Check the address or use another verification method.</value></data>
+  <data name="CodeRef_Item_CP_000" xml:space="preserve"><value>The request did not complete. Check your connection.</value></data>
+  <data name="CodeRef_Item_CP_400" xml:space="preserve"><value>Invalid input. Check required fields and formats.</value></data>
+  <data name="CodeRef_Item_CP_401" xml:space="preserve"><value>Authentication failed or the session expired. Authenticate again.</value></data>
+  <data name="CodeRef_Item_CP_403" xml:space="preserve"><value>Access denied. Check permissions and verification.</value></data>
+  <data name="CodeRef_Item_CP_404" xml:space="preserve"><value>Resource not found. Refresh and check that it still exists.</value></data>
+  <data name="CodeRef_Item_CP_409" xml:space="preserve"><value>The data changed. Refresh and check it before submitting again.</value></data>
+  <data name="CodeRef_Item_CP_429" xml:space="preserve"><value>Too many requests. Wait before trying again.</value></data>
+  <data name="CodeRef_Item_CP_500" xml:space="preserve"><value>Internal service error. Keep the code and the time of the error.</value></data>
+  <data name="CodeRef_Item_CP_503" xml:space="preserve"><value>This service is unavailable. Try again later or contact the administrator.</value></data>
+  <data name="CodeRef_Item_CP_1015" xml:space="preserve"><value>The password must differ from the account name.</value></data>
+  <data name="CodeRef_Item_CP_4026" xml:space="preserve"><value>Daily registration limit reached. Try again tomorrow.</value></data>
+  <data name="CodeRef_Item_RP_000" xml:space="preserve"><value>The request did not complete. Check your connection.</value></data>
+  <data name="CodeRef_Item_RP_400" xml:space="preserve"><value>Invalid input. Check required fields and formats.</value></data>
+  <data name="CodeRef_Item_RP_401" xml:space="preserve"><value>Authentication failed or the session expired. Authenticate again.</value></data>
+  <data name="CodeRef_Item_RP_403" xml:space="preserve"><value>Access denied. Check permissions and verification.</value></data>
+  <data name="CodeRef_Item_RP_404" xml:space="preserve"><value>Resource not found. Refresh and check that it still exists.</value></data>
+  <data name="CodeRef_Item_RP_405" xml:space="preserve"><value>Unsupported request method. Update the client.</value></data>
+  <data name="CodeRef_Item_RP_409" xml:space="preserve"><value>The data changed. Refresh and check it before submitting again.</value></data>
+  <data name="CodeRef_Item_RP_410" xml:space="preserve"><value>The resource or operation expired. Start again.</value></data>
+  <data name="CodeRef_Item_RP_411" xml:space="preserve"><value>Content length is missing. Select the file again.</value></data>
+  <data name="CodeRef_Item_RP_413" xml:space="preserve"><value>Payload too large. Compress the file or send less data.</value></data>
+  <data name="CodeRef_Item_RP_415" xml:space="preserve"><value>Unsupported media type. Choose a supported format.</value></data>
+  <data name="CodeRef_Item_RP_426" xml:space="preserve"><value>Unsupported client version. Update the app.</value></data>
+  <data name="CodeRef_Item_RP_429" xml:space="preserve"><value>Too many requests. Wait before trying again.</value></data>
+  <data name="CodeRef_Item_RP_500" xml:space="preserve"><value>Internal service error. Keep the code and the time of the error.</value></data>
+  <data name="CodeRef_Item_RP_502" xml:space="preserve"><value>The upstream service is unavailable. Try again later.</value></data>
+  <data name="CodeRef_Item_RP_503" xml:space="preserve"><value>This service is unavailable. Try again later or contact the administrator.</value></data>
+  <data name="CodeRef_Item_RP_1015" xml:space="preserve"><value>The password must differ from the account name.</value></data>
+  <data name="CodeRef_Item_RP_2001" xml:space="preserve"><value>The data changed. Refresh and check it before submitting again.</value></data>
+  <data name="CodeRef_Item_RP_2003" xml:space="preserve"><value>Invalid storage path. Check the file name and directory.</value></data>
+  <data name="CodeRef_Item_RP_2004" xml:space="preserve"><value>Storage bucket unavailable. Check the binding.</value></data>
+  <data name="CodeRef_Item_RP_2005" xml:space="preserve"><value>Storage request failed. Check access permissions and connectivity.</value></data>
+  <data name="CodeRef_Item_RP_2006" xml:space="preserve"><value>Upload or chunk exceeds the size limit.</value></data>
+  <data name="CodeRef_Item_RP_2007" xml:space="preserve"><value>Upload cache full. Try again later.</value></data>
+  <data name="CodeRef_Item_RP_2008" xml:space="preserve"><value>Upload ticket or cached file expired. Upload again.</value></data>
+  <data name="CodeRef_Item_RP_2009" xml:space="preserve"><value>Stored object conflict. Verify the file digest.</value></data>
+  <data name="CodeRef_Item_RP_2101" xml:space="preserve"><value>Invalid Windows package or version. Check the package format.</value></data>
+  <data name="CodeRef_Item_RP_2102" xml:space="preserve"><value>Invalid archive paths or file sizes. Rebuild the archive.</value></data>
+  <data name="CodeRef_Item_RP_2103" xml:space="preserve"><value>The Windows binary does not match the selected architecture.</value></data>
+  <data name="CodeRef_Item_RP_2104" xml:space="preserve"><value>Release signing is unavailable. Check signing settings.</value></data>
+  <data name="CodeRef_Item_RP_2105" xml:space="preserve"><value>Release version or revision conflict. Refresh the version details.</value></data>
+  <data name="CodeRef_Item_RP_2111" xml:space="preserve"><value>Package format does not match the selected platform.</value></data>
+  <data name="CodeRef_Item_RP_2120" xml:space="preserve"><value>Upload verification failed. Check file integrity and upload again.</value></data>
+  <data name="CodeRef_Item_RP_2121" xml:space="preserve"><value>File processor connection or response verification failed.</value></data>
+  <data name="CodeRef_Item_RP_3004" xml:space="preserve"><value>Human verification failed. Complete it again.</value></data>
+  <data name="CodeRef_Item_RP_3006" xml:space="preserve"><value>Two-step verification failed. Check the code and device time.</value></data>
+  <data name="CodeRef_Item_AP_000" xml:space="preserve"><value>The request did not complete. Check your connection.</value></data>
+  <data name="CodeRef_Item_AP_400" xml:space="preserve"><value>Invalid input. Check required fields and formats.</value></data>
+  <data name="CodeRef_Item_AP_401" xml:space="preserve"><value>Authentication failed or the session expired. Authenticate again.</value></data>
+  <data name="CodeRef_Item_AP_403" xml:space="preserve"><value>Access denied. Check permissions and verification.</value></data>
+  <data name="CodeRef_Item_AP_404" xml:space="preserve"><value>Resource not found. Refresh and check that it still exists.</value></data>
+  <data name="CodeRef_Item_AP_409" xml:space="preserve"><value>The data changed. Refresh and check it before submitting again.</value></data>
+  <data name="CodeRef_Item_AP_413" xml:space="preserve"><value>Payload too large. Compress the file or send less data.</value></data>
+  <data name="CodeRef_Item_AP_429" xml:space="preserve"><value>Too many requests. Wait before trying again.</value></data>
+  <data name="CodeRef_Item_AP_500" xml:space="preserve"><value>Internal service error. Keep the code and the time of the error.</value></data>
+  <data name="CodeRef_Item_AP_503" xml:space="preserve"><value>This service is unavailable. Try again later or contact the administrator.</value></data>
 </root>
