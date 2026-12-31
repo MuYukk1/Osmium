@@ -329,6 +329,7 @@ public sealed partial class RemoteSessionWindow : Window
         if (_isClosed || HasAttachedSession) throw new InvalidOperationException(nameof(AttachSession));
 
         _launchArgs = launchArgs;
+        InvalidateRouteAdapterCache();
         InitializeLockPin();
         _videoParamsRoute = launchArgs.TransportRoute;
         bool reusingConnectionWindow = !ReferenceEquals(Content, RootSessionGrid);

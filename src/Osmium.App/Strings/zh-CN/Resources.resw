@@ -701,6 +701,15 @@
   <data name="Session_RouteLan" xml:space="preserve"><value>局域网直连</value></data>
   <data name="Session_RouteIpv6" xml:space="preserve"><value>IPv6公网直连</value></data>
   <data name="Session_RouteDirect" xml:space="preserve"><value>直接连接</value></data>
+  <data name="Session_RouteOfficialRelay" xml:space="preserve"><value>官方中继</value></data>
+  <data name="Session_RouteCustomRelay" xml:space="preserve"><value>自建中继</value></data>
+  <data name="Session_RoutePublicP2p" xml:space="preserve"><value>公网 P2P</value></data>
+  <data name="Session_RouteVirtualLan" xml:space="preserve"><value>虚拟局域网</value></data>
+  <data name="Session_RouteVirtualLanFmt" xml:space="preserve"><value>虚拟局域网 ({0})</value></data>
+  <data name="Session_RouteEasyTier" xml:space="preserve"><value>EasyTier</value></data>
+  <data name="Session_RouteEasyTierDirect" xml:space="preserve"><value>EasyTier 直连</value></data>
+  <data name="Session_RouteEasyTierRelay" xml:space="preserve"><value>EasyTier 中继</value></data>
+  <data name="Session_RouteEasyTierAdapterFmt" xml:space="preserve"><value>EasyTier ({0})</value></data>
   <data name="Session_OsdSignalHttp" xml:space="preserve"><value>信令{0}</value></data>
   <data name="Session_OsdRelayHttp" xml:space="preserve"><value>中继{0}</value></data>
   <data name="Session_OsdConnTypeFmt" xml:space="preserve"><value>连接类型: {0}</value></data>

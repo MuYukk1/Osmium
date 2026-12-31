@@ -10,7 +10,8 @@ public sealed record LanNetworkRouteInfo(
     string AdapterName,
     string LocalAddress,
     bool IsVirtual,
-    bool IsBuiltInVirtualLan);
+    bool IsBuiltInVirtualLan,
+    bool IsEasyTier = false);
 
 public sealed record SelectableNetworkAdapter(
     string Id,
@@ -39,7 +40,8 @@ public static class LanNetwork
         string AdapterName = "",
         bool IsVirtual = false,
         bool IsBuiltInVirtualLan = false,
-        bool IsPreferred = false)
+        bool IsPreferred = false,
+        bool IsEasyTier = false)
     {
         public void Bind(Socket socket)
         {
@@ -127,7 +129,8 @@ public static class LanNetwork
                 string.IsNullOrWhiteSpace(iface.AdapterName) ? iface.Address.ToString() : iface.AdapterName,
                 iface.Address.ToString(),
                 iface.IsVirtual,
-                iface.IsBuiltInVirtualLan));
+                iface.IsBuiltInVirtualLan,
+                iface.IsEasyTier));
         }
         return result;
     }
@@ -170,7 +173,8 @@ public static class LanNetwork
                 string.IsNullOrWhiteSpace(matched.AdapterName) ? matched.Address.ToString() : matched.AdapterName,
                 matched.Address.ToString(),
                 matched.IsVirtual,
-                matched.IsBuiltInVirtualLan);
+                matched.IsBuiltInVirtualLan,
+                matched.IsEasyTier);
         }
 
         if (IsCgnat(peerIp))
@@ -179,6 +183,99 @@ public static class LanNetwork
         }
 
         return null;
+    }
+
+    public static LanNetworkRouteInfo? DescribeEndpointNetwork(string? peerIpText, string? localIpText)
+    {
+        IPAddress? peerIp = TryParseIpv4(peerIpText);
+        var peerRoute = peerIp != null ? DescribePeerNetwork(peerIp.ToString()) : null;
+        if (peerRoute != null && !string.Equals(peerRoute.AdapterName, "CGNAT", StringComparison.OrdinalIgnoreCase))
+            return peerRoute;
+
+        bool peerIsPublic = peerIp != null && !IsPrivate(peerIp) && !IsCgnat(peerIp) && !IPAddress.IsLoopback(peerIp);
+        IPAddress? localIp = TryParseIpv4(localIpText);
+        if (localIp != null && (localIp.Equals(IPAddress.Any) || localIp.Equals(IPAddress.None)))
+            localIp = null;
+
+        bool needCgnatFallback = peerIp != null && IsCgnat(peerIp);
+        if (localIp == null && !needCgnatFallback)
+            return peerRoute;
+
+        NetworkInterface[] adapters;
+        try { adapters = NetworkInterface.GetAllNetworkInterfaces(); }
+        catch (NetworkInformationException) { return peerRoute; }
+
+        LanNetworkRouteInfo? uniqueCgnat = null;
+        int cgnatMatchCount = 0;
+
+        foreach (var adapter in adapters)
+        {
+            if (adapter.OperationalStatus != OperationalStatus.Up ||
+                adapter.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+                continue;
+
+            UnicastIPAddressInformationCollection unicast;
+            try { unicast = adapter.GetIPProperties().UnicastAddresses; }
+            catch (NetworkInformationException) { continue; }
+
+            bool isBuiltIn = IsBuiltInVirtualLanAdapter(adapter);
+            bool isVirtualMesh = isBuiltIn || IsVirtualMeshAdapter(adapter);
+            string adapterName = string.IsNullOrWhiteSpace(adapter.Name) ? adapter.Description : adapter.Name;
+
+            if (localIp != null)
+            {
+                foreach (var entry in unicast)
+                {
+                    if (entry.Address.AddressFamily != AddressFamily.InterNetwork || !entry.Address.Equals(localIp))
+                        continue;
+
+                    bool isVirtual = isVirtualMesh || IsCgnat(localIp);
+                    if (peerIsPublic && !isVirtual)
+                        return null;
+
+                    bool isEasyTier = isBuiltIn || (isVirtual && IsEasyTierAdapter(adapter.Name, adapter.Description));
+                    return new LanNetworkRouteInfo(adapterName, localIp.ToString(), isVirtual, isBuiltIn, isEasyTier);
+                }
+            }
+
+            if (needCgnatFallback && isVirtualMesh)
+            {
+                IPAddress? cgnatAddr = null;
+                foreach (var entry in unicast)
+                {
+                    if (entry.Address.AddressFamily == AddressFamily.InterNetwork && IsCgnat(entry.Address))
+                    {
+                        cgnatAddr = entry.Address;
+                        break;
+                    }
+                }
+
+                if (cgnatAddr != null)
+                {
+                    cgnatMatchCount++;
+                    if (cgnatMatchCount == 1)
+                    {
+                        bool isEasyTier = isBuiltIn || IsEasyTierAdapter(adapter.Name, adapter.Description);
+                        uniqueCgnat = new LanNetworkRouteInfo(adapterName, cgnatAddr.ToString(), IsVirtual: true, isBuiltIn, isEasyTier);
+                    }
+                }
+            }
+        }
+
+        if (needCgnatFallback && cgnatMatchCount == 1 && uniqueCgnat != null)
+            return uniqueCgnat;
+
+        return peerRoute;
+    }
+
+    private static IPAddress? TryParseIpv4(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        if (!IPAddress.TryParse(text.Trim(), out var ip)) return null;
+        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
+        if (ip.AddressFamily != AddressFamily.InterNetwork || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.None))
+            return null;
+        return ip;
     }
 
     internal static Interface[] GetInterfaces()
@@ -208,6 +305,7 @@ public static class LanNetwork
 
             bool isBuiltIn = IsBuiltInVirtualLanAdapter(adapter);
             bool isVirtualMesh = isBuiltIn || IsVirtualMeshAdapter(adapter);
+            bool isEasyTier = isBuiltIn || (isVirtualMesh && IsEasyTierAdapter(adapter.Name, adapter.Description));
             if (!isPreferred && !isVirtualMesh &&
                 (adapter.NetworkInterfaceType == NetworkInterfaceType.Tunnel || IsHypervisorAdapter(adapter)))
                 continue;
@@ -230,7 +328,7 @@ public static class LanNetwork
                 uint mask = uint.MaxValue << (32 - entry.PrefixLength);
                 uint network = ToNumber(entry.Address) & mask;
                 var broadcast = entry.PrefixLength == 31 ? IPAddress.None : FromNumber(network | ~mask);
-                var iface = new Interface(entry.Address, broadcast, network, mask, index, adapterName, isVirtualMesh, isBuiltIn, isPreferred);
+                var iface = new Interface(entry.Address, broadcast, network, mask, index, adapterName, isVirtualMesh, isBuiltIn, isPreferred, isEasyTier);
                 if (isPreferred) preferredAddresses.Add(iface);
                 else addresses.Add(iface);
                 if (preferredAddresses.Count + addresses.Count == MaxAddresses) break;
@@ -250,6 +348,30 @@ public static class LanNetwork
 
     private static bool IsBuiltInVirtualLanAdapter(NetworkInterface adapter) =>
         string.Equals(adapter.Name, "OsmiumLAN", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsEasyTierAdapter(string? name, string? description)
+    {
+        if (string.Equals(name?.Trim(), "OsmiumLAN", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (name != null && name.Contains("easytier", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (description != null && description.Contains("easytier", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        string trimmed = name?.Trim() ?? string.Empty;
+        if (trimmed.Length < 3 || !trimmed.StartsWith("et", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        int idx = 2;
+        if (trimmed[idx] is '_' or '-') idx++;
+        if (idx >= trimmed.Length) return false;
+        for (int i = idx; i < trimmed.Length; i++)
+        {
+            if (!char.IsAsciiDigit(trimmed[i]))
+                return false;
+        }
+        return true;
+    }
 
     private static bool IsLocalProxyAdapter(NetworkInterface adapter)
     {
